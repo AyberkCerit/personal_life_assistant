@@ -353,10 +353,14 @@ class Server:
             self.proc.kill()
 
 
-def ask(ref, text):
-    body = {"messages": messages(ref, text), "temperature": 0, "max_tokens": 400, "cache_prompt": True,
+def request_body(ref, text):
+    return {"messages": messages(ref, text), "temperature": 0, "max_tokens": 400, "cache_prompt": True,
             "response_format": {"type": "json_schema", "json_schema": {"name": "extraction", "schema": SCHEMA}},
             "chat_template_kwargs": {"enable_thinking": False}}
+
+
+def ask(ref, text):
+    body = request_body(ref, text)
     t = time.perf_counter()
     r = requests.post(f"{BASE}/v1/chat/completions", json=body, timeout=300)
     dt = time.perf_counter() - t

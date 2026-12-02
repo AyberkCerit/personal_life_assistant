@@ -86,3 +86,8 @@ dist-release/
 research/mobile-spike/.cache/
 research/mobile-spike/out/
 research/mobile-spike/models/
+research/mobile-spike/fgs-app/app/src/main/jniLibs/
+research/mobile-spike/fgs-app/app/build/
+research/mobile-spike/fgs-app/.gradle/
+research/mobile-spike/results/*.answers.jsonl
+research/mobile-spike/results/*.server.log

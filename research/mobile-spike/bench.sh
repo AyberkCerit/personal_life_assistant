@@ -26,7 +26,7 @@ THREADS="2 4"; [ "$CORES" -ge 8 ] && THREADS="2 4 6"
 
 for model in "$MODELS_DIR"/*.gguf; do
   name="$(basename "$model")"
-  "$ADB" shell "[ -f $DEV_DIR/$name ]" || "$ADB" push "$model" "$DEV_DIR/$name"
+  "$ADB" shell "[ -f $DEV_DIR/$name ]" || "$ADB" push "$(readlink -f "$model")" "$DEV_DIR/$name"
   out="$RESULTS/bench-${name%.gguf}-$VARIANT.csv"
   : > "$out"
   for t in $THREADS; do

@@ -16,7 +16,7 @@ TAG=".phone-$(echo "${MODEL%.gguf}" | sed 's/.*-it-//')-t$THREADS-$VARIANT.test"
 
 "$ADB" shell mkdir -p "$DEV_DIR"
 "$ADB" push "$SPIKE/out/$VARIANT/llama-server" "$DEV_DIR/" >/dev/null
-"$ADB" shell "[ -f $DEV_DIR/$MODEL ]" || "$ADB" push "$MODELS_DIR/$MODEL" "$DEV_DIR/$MODEL"
+"$ADB" shell "[ -f $DEV_DIR/$MODEL ]" || "$ADB" push "$(readlink -f "$MODELS_DIR/$MODEL")" "$DEV_DIR/$MODEL"
 "$ADB" shell "pkill -f llama-server" 2>/dev/null || true
 "$ADB" shell "cd $DEV_DIR && nohup ./llama-server -m $MODEL -t $THREADS $SERVER_FLAGS --host 127.0.0.1 --port $DEV_PORT > server.log 2>&1 &"
 "$ADB" forward "tcp:$HOST_PORT" "tcp:$DEV_PORT"
