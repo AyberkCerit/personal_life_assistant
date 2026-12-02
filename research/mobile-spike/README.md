@@ -34,6 +34,16 @@ Then on the phone: Settings → About → tap Build number 7 times → Developer
 ./thermal.sh gemma-4-E2B-it-Q3_K_M.gguf 4 10        # Task 0.5: 10 minutes sustained, thermal status every 15 s
 ```
 
+Task 0.6, inside a real app (needs `build-tools` and `platforms;android-36`; Gradle 9.9.3 is fetched into `.cache/` with its checksum):
+
+```bash
+./app-run.sh fg     gemma-4-E2B-it-Q3_K_M.gguf 4 10   # app in front
+./app-run.sh fgs    gemma-4-E2B-it-Q3_K_M.gguf 4 10   # dataSync foreground service; turn the screen off when told
+./app-run.sh worker gemma-4-E2B-it-Q3_K_M.gguf 4 8    # WorkManager job; phone on the charger, screen off
+```
+
+Each prints the note p95 (10 consecutive blocks), peak RSS, max thermal headroom/status, whether the server survived, and the server's cpuset.
+
 `./build-llama-android.sh opencl` adds the Adreno GPU build (only Q4_0/Q4_K/Q8_0 benefit; Q3_K is not an OpenCL type).
 
 Ports: the phone's server listens on 8765; `adb forward` maps it to **18765** on the PC because AnkiConnect holds 8765 here.
