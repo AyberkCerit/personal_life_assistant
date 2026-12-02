@@ -81,3 +81,8 @@ docs/superpowers/
 
 # Release installers (npm run release)
 dist-release/
+
+# M0 mobile spike: sources, builds and models fetched by scripts
+research/mobile-spike/.cache/
+research/mobile-spike/out/
+research/mobile-spike/models/
