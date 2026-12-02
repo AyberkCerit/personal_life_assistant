@@ -34,6 +34,9 @@ TAG = os.environ.get("TAG", "")
 DATA = os.environ.get("DATA", "eval")
 WHICH_DEFAULT = os.environ.get("WHICH_DEFAULT") == "1"  # SRS FR-EXT-028
 PROMPT = os.environ.get("PROMPT", "v1")
+# M0 mobile spike: an already running llama-server (e.g. on a phone behind `adb forward`); nothing is started or stopped.
+REMOTE = os.environ.get("REMOTE", "").rstrip("/")
+BASE = REMOTE or f"http://127.0.0.1:{PORT}"
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 DAY_NAMES = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]
 
@@ -291,6 +294,9 @@ def score(example, pred_items):
 # ------------------------------------------------------------------ sunucu
 class Server:
     def __init__(self, model_file):
+        if REMOTE:
+            self._remote()
+            return
         args = [str(BIN), "-m", str(HERE / "models" / model_file), "-t", str(THREADS), "-c", str(CTX),
                 "-ngl", "0", "-np", "1", "--host", "127.0.0.1", "--port", str(PORT), "--no-webui", "--reasoning", "off", *EXTRA]
         self.t0 = time.perf_counter()
@@ -311,6 +317,21 @@ class Server:
             raise RuntimeError("server did not become healthy")
         self.load_s = time.perf_counter() - self.t0
 
+    def _remote(self):
+        """REMOTE mode: wait for the server to answer; memory is measured on the device, not here."""
+        self.proc, self.peak_ws, self.peak_private, self.stop = None, 0, 0, True
+        self.t0 = time.perf_counter()
+        for _ in range(600):
+            try:
+                if requests.get(f"{BASE}/health", timeout=1).status_code == 200:
+                    break
+            except requests.RequestException:
+                pass
+            time.sleep(0.1)
+        else:
+            raise RuntimeError(f"remote server {BASE} did not become healthy")
+        self.load_s = 0.0
+
     def _watch(self):
         while not self.stop:
             try:
@@ -323,6 +344,8 @@ class Server:
 
     def close(self):
         self.stop = True
+        if self.proc is None:
+            return
         self.proc.terminate()
         try:
             self.proc.wait(10)
@@ -335,7 +358,7 @@ def ask(ref, text):
             "response_format": {"type": "json_schema", "json_schema": {"name": "extraction", "schema": SCHEMA}},
             "chat_template_kwargs": {"enable_thinking": False}}
     t = time.perf_counter()
-    r = requests.post(f"http://127.0.0.1:{PORT}/v1/chat/completions", json=body, timeout=300)
+    r = requests.post(f"{BASE}/v1/chat/completions", json=body, timeout=300)
     dt = time.perf_counter() - t
     r.raise_for_status()
     j = r.json()
@@ -373,8 +396,11 @@ def run(key):
         for r in rows:
             f.write(json.dumps(r, ensure_ascii=False) + "\n")
 
-    summ = {"model": key, "file": MODELS[key], "size_gb": round((HERE / "models" / MODELS[key]).stat().st_size / 1e9, 2),
+    local = HERE / "models" / MODELS[key]
+    summ = {"model": key, "file": MODELS[key], "size_gb": round(local.stat().st_size / 1e9, 2) if local.exists() else None,
             "load_s": round(srv.load_s, 2), "peak_ws_gb": round(srv.peak_ws / 1e9, 2), "peak_private_gb": round(srv.peak_private / 1e9, 2)}
+    if REMOTE:
+        summ["remote"] = REMOTE
     for lang in ("tr", "en", "all"):
         rs = [r for r in rows if lang == "all" or r["lang"] == lang]
         gold_items = [it for r in rs for it in r["score"]["items"]]
