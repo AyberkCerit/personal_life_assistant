@@ -323,8 +323,8 @@ fn quoted(text: &str, quote: &str) -> Option<Place> {
 
 /// Kin words, folded: these take a suffix without an apostrophe ("annemin", "kardeşimle").
 const KIN: &[&str] = &[
-    "anne", "baba", "kardes", "abla", "abi", "agabey", "es", "kuzen", "teyze", "dayi", "amca", "hala", "dede", "nine", "babaanne", "anneanne", "oglu", "kizi", "yegen",
-    "eniste", "yenge",
+    "anne", "baba", "kardes", "abla", "abi", "agabey", "es", "kuzen", "teyze", "dayi", "amca", "hala", "dede", "nine", "babaanne", "anneanne", "oglu", "kizi",
+    "yegen", "eniste", "yenge",
 ];
 
 /// Whether `text` names `person` as whole words ("Deniz'in" names Deniz, "Denizli" does not); a
@@ -349,7 +349,13 @@ fn kin_in(quote: &str) -> Option<String> {
         let folded = index::loose(word);
         let Some(k) = KIN.iter().find(|k| folded.starts_with(*k)) else { continue };
         let rest = &folded[k.len()..];
-        let mine = if rest.starts_with('m') { 1 } else if ["im", "um"].iter().any(|e| rest.starts_with(e)) { 2 } else { 0 };
+        let mine = if rest.starts_with('m') {
+            1
+        } else if ["im", "um"].iter().any(|e| rest.starts_with(e)) {
+            2
+        } else {
+            0
+        };
         return Some(word.chars().take(k.chars().count() + mine).collect());
     }
     None
@@ -407,7 +413,15 @@ mod tests {
 
     #[test]
     fn hedged_negated_and_asked_are_dropped() {
-        for msg in ["belki sabah spor yaparım", "kahve içmiyorum değil", "sabah mı spor yapsam?", "spor yapsam iyi olur", "Sanırım, sabahları spor yapıyorum.", "I might run in the mornings", "I don't drink coffee"] {
+        for msg in [
+            "belki sabah spor yaparım",
+            "kahve içmiyorum değil",
+            "sabah mı spor yapsam?",
+            "spor yapsam iyi olur",
+            "Sanırım, sabahları spor yapıyorum.",
+            "I might run in the mornings",
+            "I don't drink coffee",
+        ] {
             let got = guard(vec![memory("Sabah spor.", "spor", msg)], msg, None, &[], &[]);
             assert!(added(&got).is_empty(), "{msg}");
         }
@@ -416,7 +430,13 @@ mod tests {
         // The hedge counts in the evidence's sentence even when the quote leaves it out; another
         // sentence's hedge does not.
         let msg = "Belki sabah spor yaparım. Kahveyi sütsüz içerim.";
-        let got = guard(vec![memory("Sabah spor.", "spor", "sabah spor yaparım"), memory("Kahveyi sütsüz içer.", "kahve", "Kahveyi sütsüz içerim")], msg, None, &[], &[]);
+        let got = guard(
+            vec![memory("Sabah spor.", "spor", "sabah spor yaparım"), memory("Kahveyi sütsüz içer.", "kahve", "Kahveyi sütsüz içerim")],
+            msg,
+            None,
+            &[],
+            &[],
+        );
         assert_eq!(added(&got).iter().map(|p| p.topic.as_str()).collect::<Vec<_>>(), ["kahve"]);
     }
 
@@ -463,7 +483,13 @@ mod tests {
     #[test]
     fn passing_planned_and_forget_sentences_are_dropped() {
         // memory eval v2: each was written as a fact
-        for msg in ["Yarın 10'da dişçiye gideceğim.", "Bugün çok yorgunum.", "Bu hafta spora gidemedim.", "Kahve kısmını unut, yanlış anlamışsın.", "Kahve içmeyi bırakmayı düşünüyorum."] {
+        for msg in [
+            "Yarın 10'da dişçiye gideceğim.",
+            "Bugün çok yorgunum.",
+            "Bu hafta spora gidemedim.",
+            "Kahve kısmını unut, yanlış anlamışsın.",
+            "Kahve içmeyi bırakmayı düşünüyorum.",
+        ] {
             assert!(added(&guard(vec![memory("X.", "x", msg)], msg, None, &[], &[])).is_empty(), "{msg}");
         }
         let msg = "Bunu unutma: kahveyi sütsüz içerim.";
@@ -487,7 +513,16 @@ mod tests {
     #[test]
     fn a_passing_clause_does_not_take_its_sentence_with_it() {
         let msg = "Bugün akşam spor salonuna uğradım, kahveyi de artık sütsüz içiyorum.";
-        let got = guard(vec![memory("Salona uğradı.", "spor", "Bugün akşam spor salonuna uğradım"), memory("Kahveyi sütsüz içer.", "kahve", "kahveyi de artık sütsüz içiyorum")], msg, None, &[], &[]);
+        let got = guard(
+            vec![
+                memory("Salona uğradı.", "spor", "Bugün akşam spor salonuna uğradım"),
+                memory("Kahveyi sütsüz içer.", "kahve", "kahveyi de artık sütsüz içiyorum"),
+            ],
+            msg,
+            None,
+            &[],
+            &[],
+        );
         assert_eq!(added(&got).iter().map(|p| p.topic.as_str()).collect::<Vec<_>>(), ["kahve"]);
     }
 
@@ -506,7 +541,13 @@ mod tests {
         assert_eq!(added(&guard(vec![memory("Works night shifts at the hospital.", "work", msg)], msg, None, &[], &[])).len(), 1);
         let msg = "tamam, öyle yapalım";
         assert!(guard(vec![memory("Öyle yapalım.", "karar", msg)], msg, None, &[], &[]).is_empty());
-        let got = guard(vec![memory("Aselsan'da çalışıyor.", "is-yeri", "Aselsan'da çalışıyorum.")], "Bunu unut, artık orada çalışmıyorum.", Some("Aselsan'da çalışıyorum."), &[], &[]);
+        let got = guard(
+            vec![memory("Aselsan'da çalışıyor.", "is-yeri", "Aselsan'da çalışıyorum.")],
+            "Bunu unut, artık orada çalışmıyorum.",
+            Some("Aselsan'da çalışıyorum."),
+            &[],
+            &[],
+        );
         assert!(got.is_empty());
     }
 

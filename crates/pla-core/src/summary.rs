@@ -417,9 +417,16 @@ mod tests {
     fn memory_notes_are_not_a_source_of_their_day() {
         let (_t, conn) = cache();
         let f = Folders::default();
-        index_note(&conn, "notes/Plan.md", "# Plan
+        index_note(
+            &conn,
+            "notes/Plan.md",
+            "# Plan
 
-Karar.", noon(d("2026-10-06")), 1).unwrap();
+Karar.",
+            noon(d("2026-10-06")),
+            1,
+        )
+        .unwrap();
         index_note(&conn, "memory/Durum.md", "# Durum", noon(d("2026-10-06")), 1).unwrap();
         index_note(&conn, "Memory/Kişi.md", "# Kişi", noon(d("2026-10-06")), 1).unwrap();
         let day = sources(&conn, &f, d("2026-10-06")).unwrap();

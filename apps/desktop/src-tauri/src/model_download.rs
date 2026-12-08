@@ -51,16 +51,15 @@ pub struct AlreadyRunning;
 
 /// Downloads `entry` into `dir` as the app does: progress every second, and a connection silent
 /// for a minute gives up with the part kept (FR-MDL-001…007).
-pub fn download(entry: &CatalogEntry, dir: &std::path::Path, policy: &dyn UrlPolicy, cancel: &AtomicBool, report: &mut dyn FnMut(Progress)) -> Result<PathBuf, DownloadError> {
-    let req = dl::Request {
-        entry,
-        dir,
-        policy,
-        free_space: &dl::free_space,
-        cancel,
-        progress_every: Duration::from_secs(1),
-        stall_after: Duration::from_secs(60),
-    };
+pub fn download(
+    entry: &CatalogEntry,
+    dir: &std::path::Path,
+    policy: &dyn UrlPolicy,
+    cancel: &AtomicBool,
+    report: &mut dyn FnMut(Progress),
+) -> Result<PathBuf, DownloadError> {
+    let req =
+        dl::Request { entry, dir, policy, free_space: &dl::free_space, cancel, progress_every: Duration::from_secs(1), stall_after: Duration::from_secs(60) };
     dl::download(&req, report)
 }
 

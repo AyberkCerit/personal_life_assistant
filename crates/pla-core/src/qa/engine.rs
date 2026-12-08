@@ -227,7 +227,8 @@ fn write_instruction(lang: &str, calls: &[ToolRecord], persona: &Persona) -> Str
     };
     // user test 2026-10-25: a refused complete_task was answered "hallettiniz". Only after a refusal:
     // said after every answer with no write, the model read it out ("Nothing was added…")
-    let refused = calls.iter().filter(|c| !c.ok && WRITES.contains(&c.tool.as_str())).map(|c| c.tool.as_str()).find(|t| !calls.iter().any(|c| c.ok && c.tool == *t));
+    let refused =
+        calls.iter().filter(|c| !c.ok && WRITES.contains(&c.tool.as_str())).map(|c| c.tool.as_str()).find(|t| !calls.iter().any(|c| c.ok && c.tool == *t));
     let unchanged = refused.map(|t| format!(" Your {t} call failed, so it was not done: do not say it was.")).unwrap_or_default();
     // the voice again where a small model reads last; "sen" is how it speaks anyway
     let mut voice = String::new();
@@ -288,7 +289,8 @@ fn with_hedge(text: String, recall: &Recall, question: &str, lang: &str) -> Stri
     if HEDGES.iter().any(|h| lower.contains(h)) {
         return text;
     }
-    let words = |s: &str| -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4).map(str::to_owned).collect() };
+    let words =
+        |s: &str| -> Vec<String> { s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() >= 4).map(str::to_owned).collect() };
     let said: Vec<String> = words(&text);
     let uses = |e: &crate::recall::Entry| {
         let note = e.source.as_deref().unwrap_or("").split('#').next().unwrap_or("").rsplit('/').next().unwrap_or("").trim_end_matches(".md").to_owned();
@@ -597,9 +599,15 @@ fn fallback(question: &str, turns: &[Turn], done: &[ToolRecord]) -> Option<(Stri
 fn asks_to_move(question: &str, turns: &[Turn]) -> bool {
     let w = words(question);
     let when = question.chars().any(|c| c.is_ascii_digit())
-        || w.iter().any(|x| ["yarın", "yarin", "bugün", "bugun", "akşam", "aksam", "sabah", "tomorrow", "today", "tonight", "morning", "evening"].iter().any(|d| x.starts_with(d)));
+        || w.iter().any(|x| {
+            ["yarın", "yarin", "bugün", "bugun", "akşam", "aksam", "sabah", "tomorrow", "today", "tonight", "morning", "evening"]
+                .iter()
+                .any(|d| x.starts_with(d))
+        });
     let moving = w.iter().any(|x| {
-        ["çek", "cek", "kaydır", "kaydir", "ertele", "değiştir", "degistir", "taşı", "tasi", "move", "reschedule", "postpone", "push"].iter().any(|v| x.starts_with(v))
+        ["çek", "cek", "kaydır", "kaydir", "ertele", "değiştir", "degistir", "taşı", "tasi", "move", "reschedule", "postpone", "push"]
+            .iter()
+            .any(|v| x.starts_with(v))
             || ["olsun", "yap", "change"].contains(&x.as_str())
     });
     !turns.is_empty() && !asks(question) && w.len() <= 6 && when && moving
@@ -608,7 +616,8 @@ fn asks_to_move(question: &str, turns: &[Turn]) -> bool {
 /// What is said instead of the model's answer when it was asked to move a task and wrote nothing.
 fn cannot_move(lang: &str, persona: &Persona) -> String {
     if lang == "en" {
-        return "I can't change the day or time of a task from here, so nothing was changed. You can change it with the task's Edit button in the Tasks panel.".into();
+        return "I can't change the day or time of a task from here, so nothing was changed. You can change it with the task's Edit button in the Tasks panel."
+            .into();
     }
     let can = if persona.formality == Formality::Formal { "değiştirebilirsiniz" } else { "değiştirebilirsin" };
     format!("Bir görevin gününü ya da saatini buradan değiştiremiyorum, bu yüzden hiçbir şey değişmedi. Görevler panelinde görevin Düzenle düğmesiyle {can}.")
@@ -974,7 +983,14 @@ mod tests {
         let a = answer(
             &mut model,
             &tool_env,
-            &Question { text: "Yarın saat 10'da doktor randevum var, hatırlat", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &Question {
+                text: "Yarın saat 10'da doktor randevum var, hatırlat",
+                turns: &[],
+                memory: None,
+                recall: None,
+                ui_lang: "tr",
+                persona: &Persona::default(),
+            },
             &AtomicBool::new(false),
             &mut |p| events.push(p),
         )
@@ -1003,7 +1019,14 @@ mod tests {
         tools::run(&tool_env, "log_metric", &json!({ "kind": "weight", "date": "2026-10-05", "value": 130, "unit": "kg" })).unwrap();
         let mut model = scripted(&["{\"tool\":\"answer\"}"], "Kilon 130 kg.");
         let ask = |model: &mut Scripted, text: &str| {
-            answer(model, &tool_env, &Question { text, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap()
+            answer(
+                model,
+                &tool_env,
+                &Question { text, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )
+            .unwrap()
         };
         let a = ask(&mut model, "sağlık durumum nasıl");
         assert_eq!(a.tools.len(), 1);
@@ -1060,9 +1083,14 @@ mod tests {
         // final review C1: the task stays, so its undo must too
         let e = env();
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
-        let err =
-            answer(&mut Breaks, &tool_env, &Question { text: "Yarın doktor", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {})
-                .unwrap_err();
+        let err = answer(
+            &mut Breaks,
+            &tool_env,
+            &Question { text: "Yarın doktor", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap_err();
         let QaError::Model { tools, .. } = err else { panic!("expected a model error") };
         assert_eq!(tools.len(), 1);
         assert!(tools[0].undo.is_some());
@@ -1074,11 +1102,17 @@ mod tests {
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let cancel = AtomicBool::new(false);
         let mut model = scripted(&["{\"tool\":\"add_task\",\"args\":{\"title\":\"x\",\"date\":\"2026-10-07\"}}"], "");
-        let err = answer(&mut model, &tool_env, &Question { text: "x ekle", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &cancel, &mut |p| {
-            if matches!(p, Progress::Working(None)) {
-                cancel.store(true, Ordering::SeqCst); // Stop lands while the model decides
-            }
-        });
+        let err = answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "x ekle", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &cancel,
+            &mut |p| {
+                if matches!(p, Progress::Working(None)) {
+                    cancel.store(true, Ordering::SeqCst); // Stop lands while the model decides
+                }
+            },
+        );
         assert!(matches!(err, Err(QaError::Stopped { .. })));
         let n: i64 = e.pla.query_row("SELECT count(*) FROM task", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 0);
@@ -1111,8 +1145,14 @@ mod tests {
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let bad = "{\"tool\":\"add_task\",\"args\":{\"title\":\"x\",\"date\":\"yarın\"}}";
         let mut model = scripted(&[bad, bad], "Ekleyemedim.");
-        let a =
-            answer(&mut model, &tool_env, &Question { text: "x ekle", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let a = answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "x ekle", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(a.tools.len(), 1, "only the second refusal reaches the user");
         assert!(a.tools[0].error.as_deref().unwrap().contains("not a date"));
         let second = model.bodies[1]["messages"].as_array().unwrap();
@@ -1126,8 +1166,14 @@ mod tests {
         let q = |list: &str| format!("{{\"tool\":\"query_tasks\",\"args\":{{\"list\":\"{list}\"}}}}");
         let calls = [q("today"), q("upcoming"), q("completed"), q("all"), q("today")];
         let mut model = scripted(&calls.iter().map(String::as_str).collect::<Vec<_>>(), "Tamam.");
-        let a = answer(&mut model, &tool_env, &Question { text: "görevlerim", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {})
-            .unwrap();
+        let a = answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "görevlerim", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(a.tools.len(), MAX_CALLS);
     }
 
@@ -1139,14 +1185,20 @@ mod tests {
         let cancel = AtomicBool::new(false);
         let mut model = scripted(&[], "bir iki üç dört beş");
         let mut seen = 0;
-        let err = answer(&mut model, &tool_env, &Question { text: "say", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &cancel, &mut |p| {
-            if matches!(p, Progress::Token(_)) {
-                seen += 1;
-                if seen == 2 {
-                    cancel.store(true, Ordering::SeqCst);
+        let err = answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "say", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &cancel,
+            &mut |p| {
+                if matches!(p, Progress::Token(_)) {
+                    seen += 1;
+                    if seen == 2 {
+                        cancel.store(true, Ordering::SeqCst);
+                    }
                 }
-            }
-        })
+            },
+        )
         .unwrap_err();
         let QaError::Stopped { partial, .. } = err else { panic!("expected Stopped") };
         assert_eq!(partial, "bir iki ");
@@ -1164,7 +1216,14 @@ mod tests {
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let persona = Persona { name: "Atlas".into(), address: "Ayberk Bey".into(), formality: Formality::Formal };
         let mut model = scripted(&[], "Bugün bir şey bulamadım Ayberk Bey.");
-        answer(&mut model, &tool_env, &Question { text: "Bugün ne yaptım?", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &persona }, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "Bugün ne yaptım?", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &persona },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         for body in &model.bodies {
             let system = body["messages"][0]["content"].as_str().unwrap();
             assert!(system.starts_with("You are Atlas, a private assistant in the PLA app"), "{system}");
@@ -1222,9 +1281,14 @@ mod tests {
         // nothing to say: no empty headings
         let bare = system(&Context::default(), now());
         assert!(!bare.contains("from memory") && !bare.contains("People mentioned"), "{bare}");
-        assert!(bare.contains("
+        assert!(
+            bare.contains(
+                "
 (No notes matched this question.)
-"), "{bare}");
+"
+            ),
+            "{bare}"
+        );
         // memory without notes: the notes are missing, but the prompt points to the memory
         let only_memory = system(&Context { memory: ctx.memory.clone(), ..Default::default() }, now());
         assert!(only_memory.contains("(No notes matched this question. Answer from the memory above if it holds the answer.)"), "{only_memory}");
@@ -1235,7 +1299,12 @@ mod tests {
     #[test]
     fn a_memory_change_keeps_the_prompt_up_to_the_recent_notes() {
         let recent = "Note [[Bugün]], last changed 2026-10-10:\nToplantı notları.\n\n".to_owned();
-        let a = Context { recent: recent.clone(), memory: "About the user:\n- Kahve sever".into(), found: "Note [[Sınav]]:\nCuma.\n\n".into(), ..Default::default() };
+        let a = Context {
+            recent: recent.clone(),
+            memory: "About the user:\n- Kahve sever".into(),
+            found: "Note [[Sınav]]:\nCuma.\n\n".into(),
+            ..Default::default()
+        };
         let b = Context {
             recent: recent.clone(),
             memory: "About the user:\n- Çay sever".into(),
@@ -1251,26 +1320,53 @@ mod tests {
 
     #[test]
     fn the_rules_tell_how_to_use_memory() {
-        let s = system(&Context { memory: "About the user:
-- Kahve sever".into(), ..Default::default() }, now());
+        let s = system(
+            &Context {
+                memory: "About the user:
+- Kahve sever"
+                    .into(),
+                ..Default::default()
+            },
+            now(),
+        );
         assert!(s.contains("2. Use only the memory, notes, tool results and earlier turns below. If they do not hold the answer, say plainly that you could not find it in the notes."), "{s}");
         assert!(s.contains("7. Never say you added, saved, completed or recorded something unless a tool result shows it.
 8. The memory section holds what the user told you earlier or what was inferred from their notes. A line that starts with \"According to your notes\" was inferred and is not confirmed: say it the same way in the user's language (Turkish: \"notlarına göre ... görünüyor\") and cite its note. Answer in your own words; never copy memory lines, their labels or dates.
 "), "{s}");
-        assert!(s.contains("9. If memory and a note disagree, go with the more recent one and say that they disagree.
+        assert!(
+            s.contains(
+                "9. If memory and a note disagree, go with the more recent one and say that they disagree.
 
-Tools you may call:"), "{s}");
+Tools you may call:"
+            ),
+            "{s}"
+        );
         // people alone switch the rules on too
-        let p = system(&Context { people: "About people mentioned:
+        let p = system(
+            &Context {
+                people: "About people mentioned:
 Deniz:
-- Kardeşi".into(), ..Default::default() }, now());
+- Kardeşi"
+                    .into(),
+                ..Default::default()
+            },
+            now(),
+        );
         assert!(p.contains("8. The memory section") && p.contains("9. If memory"), "{p}");
     }
 
     #[test]
     fn a_search_result_points_back_to_the_memory() {
-        let search = ToolRecord { tool: "search_notes".into(), args: json!({ "query": "Ali yemek" }), ok: true, result: json!({ "notes": [] }), error: None, undo: None };
-        let result = |ctx: &Context| messages(ctx, "Ali'nin en sevdiği yemek?", std::slice::from_ref(&search), now(), "")[3]["content"].as_str().unwrap().to_owned();
+        let search = ToolRecord {
+            tool: "search_notes".into(),
+            args: json!({ "query": "Ali yemek" }),
+            ok: true,
+            result: json!({ "notes": [] }),
+            error: None,
+            undo: None,
+        };
+        let result =
+            |ctx: &Context| messages(ctx, "Ali'nin en sevdiği yemek?", std::slice::from_ref(&search), now(), "")[3]["content"].as_str().unwrap().to_owned();
         let with = result(&Context { people: "About people mentioned:\nAli:\n- En sevdiği yemek mantı".into(), ..Default::default() });
         assert_eq!(with, "Tool result: {\"notes\":[]}\nIf these notes do not answer the question, the memory sections above may: answer from them. Memory is not a note: give it no [[link]].");
         // without memory the result is as it was
@@ -1298,7 +1394,10 @@ Deniz:
         );
         // only the citation: still the inferred line; a name keeps its capital
         assert_eq!(with_hedge("Skywalker X8 [[Sabit Kanat İHA Seçimi]].".into(), &recall, q, "tr"), "Notlarına göre, Skywalker X8 [[Sabit Kanat İHA Seçimi]].");
-        assert_eq!(with_hedge("Skywalker X8 is ahead [[Sabit Kanat İHA Seçimi]].".into(), &recall, "which body?", "en"), "According to your notes, Skywalker X8 is ahead [[Sabit Kanat İHA Seçimi]].");
+        assert_eq!(
+            with_hedge("Skywalker X8 is ahead [[Sabit Kanat İHA Seçimi]].".into(), &recall, "which body?", "en"),
+            "According to your notes, Skywalker X8 is ahead [[Sabit Kanat İHA Seçimi]]."
+        );
         // hedged already, about something else, or no inferred line: as it was
         for (text, r) in [
             ("Notlarına göre Skywalker X8 öne çıkıyor gibi görünüyor.", &recall),
@@ -1312,7 +1411,14 @@ Deniz:
         let e = env();
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let mut model = scripted(&[], "Bitirme projesinde Skywalker X8 öne çıkıyor.");
-        let a = answer(&mut model, &tool_env, &Question { text: q, turns: &[], memory: None, recall: Some(&recall), ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let a = answer(
+            &mut model,
+            &tool_env,
+            &Question { text: q, turns: &[], memory: None, recall: Some(&recall), ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         assert_eq!(a.text, "Notlarına göre, bitirme projesinde Skywalker X8 öne çıkıyor.");
     }
 
@@ -1331,9 +1437,14 @@ Deniz:
         let s = system(&Context::default(), now());
         assert!(s.contains(original), "{s}");
         assert!(!s.contains("memory") && !s.contains("8. ") && !s.contains("People mentioned"), "{s}");
-        assert!(s.contains("
+        assert!(
+            s.contains(
+                "
 (No notes matched this question.)
-"), "{s}");
+"
+            ),
+            "{s}"
+        );
     }
 
     #[test]
@@ -1349,7 +1460,14 @@ Deniz:
             &[r#"{"tool":"delete_task","args":{"task_id":"*"}}"#, &format!(r#"{{"tool":"add_task","args":{{"title":"{}"}}}}"#, "x".repeat(300))],
             "Yapamam.",
         );
-        let a = answer(&mut model, &tool_env, &Question { text: "Notlarımda ne var?", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let a = answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "Notlarımda ne var?", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         // the grammar the model is held to names the fixed tools, whatever the notes say
         let schema = model.bodies[0]["response_format"]["json_schema"]["schema"].to_string();
         assert!(model.bodies[0]["messages"][0]["content"].as_str().unwrap().contains("delete_task"), "the note was read");
@@ -1371,7 +1489,14 @@ Deniz:
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let mut model = scripted(&[], "Bütçeyi konuştunuz.");
         warm(&mut model, &e.cache, &Persona::default(), now() - chrono::Duration::minutes(2), &Recall::default(), "memory", &AtomicBool::new(false)).unwrap();
-        answer(&mut model, &tool_env, &Question { text: "Toplantıda ne konuştuk?", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "Toplantıda ne konuştuk?", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         let (warmed, asked) = (&model.bodies[0], &model.bodies[1]);
         assert_eq!(warmed["max_tokens"], 1);
         assert_eq!(warmed["cache_prompt"], true);
@@ -1399,7 +1524,14 @@ Deniz:
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let mut model = scripted(&[], "Bütçeyi konuştunuz.");
         warm(&mut model, &e.cache, &Persona::default(), now() - chrono::Duration::minutes(2), &recall, "memory", &AtomicBool::new(false)).unwrap();
-        answer(&mut model, &tool_env, &Question { text: "Toplantıda ne konuştuk?", turns: &[], memory: None, recall: Some(&recall), ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "Toplantıda ne konuştuk?", turns: &[], memory: None, recall: Some(&recall), ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         let (w, a) = (model.bodies[0]["messages"][0]["content"].as_str().unwrap(), model.bodies[1]["messages"][0]["content"].as_str().unwrap());
         let end = w.find("Sabah erken kalkar").expect("memory in the warmed prompt") + "Sabah erken kalkar".len();
         assert_eq!(w[..end], a[..end], "the question's prompt starts with what was warmed, memory included");
@@ -1440,7 +1572,14 @@ Deniz:
         let e = env();
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let mut model = scripted(&[], "Selam!");
-        answer(&mut model, &tool_env, &Question { text: "selam", turns: &[], memory: None, recall: None, ui_lang: "en", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "selam", turns: &[], memory: None, recall: None, ui_lang: "en", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         let last = model.bodies[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
         assert!(last.ends_with("Write it in Turkish."), "{last}");
         let offer = ToolRecord { tool: "suggest_note".into(), args: json!({}), ok: true, result: json!({}), error: None, undo: None };
@@ -1606,9 +1745,17 @@ Deniz:
         )
         .unwrap();
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
-        let last_instruction = |model: &Scripted| model.bodies.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
+        let last_instruction =
+            |model: &Scripted| model.bodies.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
         let ask = |model: &mut Scripted, text: &str| {
-            answer(model, &tool_env, &Question { text, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap()
+            answer(
+                model,
+                &tool_env,
+                &Question { text, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+                &AtomicBool::new(false),
+                &mut |_| {},
+            )
+            .unwrap()
         };
         let query = "{\"tool\":\"query_tasks\",\"args\":{\"list\":\"upcoming\"}}";
         let task_id: String = e.pla.query_row("SELECT task_id FROM task", [], |r| r.get(0)).unwrap();
@@ -1629,7 +1776,8 @@ Deniz:
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let earlier = [turn("yarın kuaföre gideceğim")];
         let ask = |model: &mut Scripted, text: &str, turns: &[Turn], persona: &Persona| {
-            answer(model, &tool_env, &Question { text, turns, memory: None, recall: None, ui_lang: "tr", persona }, &AtomicBool::new(false), &mut |_| {}).unwrap()
+            answer(model, &tool_env, &Question { text, turns, memory: None, recall: None, ui_lang: "tr", persona }, &AtomicBool::new(false), &mut |_| {})
+                .unwrap()
         };
         let a = ask(&mut scripted(&[], "Saat 5'e çekildi."), "saati 5e çek", &earlier, &Persona::default());
         assert!(!a.text.contains("çekildi") && a.text.contains("Düzenle"), "{}", a.text);
@@ -1680,7 +1828,14 @@ Deniz:
         let a = answer(
             &mut model,
             &tool_env,
-            &Question { text: "sen karar ver", turns: &[turn("yarın öğleden sonra toplantı ekle")], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &Question {
+                text: "sen karar ver",
+                turns: &[turn("yarın öğleden sonra toplantı ekle")],
+                memory: None,
+                recall: None,
+                ui_lang: "tr",
+                persona: &Persona::default(),
+            },
             &AtomicBool::new(false),
             &mut |_| {},
         )
@@ -1772,8 +1927,14 @@ Deniz:
             ],
             "Tamam.",
         );
-        answer(&mut model, &tool_env, &Question { text: "cuma kargoyu al", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {})
-            .unwrap();
+        answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "cuma kargoyu al", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         let open: i64 = e.pla.query_row("SELECT count(*) FROM task WHERE status = 'open'", [], |r| r.get(0)).unwrap();
         assert_eq!(open, 1);
     }
@@ -1791,9 +1952,14 @@ Deniz:
         .unwrap();
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
         let mut model = scripted(&["{\"tool\":\"query_tasks\",\"args\":{\"list\":\"all\",\"text\":\"faturayı ödedim\"}}"], "Tamam.");
-        let a =
-            answer(&mut model, &tool_env, &Question { text: "faturayı ödedim", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {})
-                .unwrap();
+        let a = answer(
+            &mut model,
+            &tool_env,
+            &Question { text: "faturayı ödedim", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         assert!(a.tools.iter().any(|t| t.tool == "complete_task" && t.ok && t.undo.is_some()), "{:?}", a.tools);
         let mut model = scripted(&["{\"tool\":\"query_tasks\",\"args\":{\"list\":\"all\",\"text\":\"fatura\"}}"], "Evet.");
         let asked = answer(
@@ -1830,7 +1996,14 @@ Deniz:
         let chat = answer(
             &mut model,
             &tool_env,
-            &Question { text: "sen karar ver", turns: &[turn("akşam ne yesek bilemedim")], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &Question {
+                text: "sen karar ver",
+                turns: &[turn("akşam ne yesek bilemedim")],
+                memory: None,
+                recall: None,
+                ui_lang: "tr",
+                persona: &Persona::default(),
+            },
             &AtomicBool::new(false),
             &mut |_| {},
         )
@@ -1889,7 +2062,14 @@ Deniz:
         );
         model.extraction = r#"{"items":[{"type":"task","title":"Annemi ara","when":{"day_offset":1,"time":"08:00"}},{"type":"task","title":"Kahvaltıya git","when":{"day_offset":1,"time":"10:00"}}]}"#.into();
         let q = "yarın annemi arayacağım 8 de sonra da 10 da hep birlikte kahvaltıya gideceğiz";
-        let a = answer(&mut model, &tool_env, &Question { text: q, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() }, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        let a = answer(
+            &mut model,
+            &tool_env,
+            &Question { text: q, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() },
+            &AtomicBool::new(false),
+            &mut |_| {},
+        )
+        .unwrap();
         let added: Vec<(&str, &str, &str)> = a
             .tools
             .iter()

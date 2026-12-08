@@ -144,8 +144,7 @@ pub fn process_queue_with(
     queue.sort_by_key(|note| vault.root.join(note).exists());
     for note in queue {
         // A rename in the UI moves the queue row meanwhile (fileops); the new path is queued under its own name.
-        let Some(generation) =
-            conn.query_row("SELECT generation FROM extraction_queue WHERE note_path = ?1", [&note], |r| r.get::<_, i64>(0)).optional()?
+        let Some(generation) = conn.query_row("SELECT generation FROM extraction_queue WHERE note_path = ?1", [&note], |r| r.get::<_, i64>(0)).optional()?
         else {
             continue;
         };
