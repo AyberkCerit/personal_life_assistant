@@ -1,7 +1,7 @@
 # M0 — mobile feasibility spike
 
 Does Gemma 4 E2B, with the JSON-schema grammar PLA uses, run on the reference phone fast, cool and accurately enough?
-Spec: `docs/superpowers/specs/2026-11-23-pla-mobile-android-design.md` §18 (M0 exit criteria a–f). Plan: `docs/superpowers/plans/2026-11-23-pla-mobile-android.md` Tasks 0.1–0.8. Both files are local (gitignored).
+Spec: `docs/superpowers/specs/2026-11-23-pla-mobile-android-design.md` §18 (M0 exit criteria a–f). Plan: `docs/superpowers/plans/2026-11-23-pla-mobile-android.md` Tasks 0.1–0.8. Both are in the repo under `docs/superpowers/`.
 
 Nothing here is product code. Builds, sources and models land in `.cache/`, `out/` and `models/` (gitignored); measurements in `results/`.
 
