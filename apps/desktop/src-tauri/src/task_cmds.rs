@@ -186,7 +186,8 @@ mod tests {
         let id = apply(&vault, &db, &[Change::Add(said)], now(), lang, &|_| {}).unwrap()[0].id.clone();
         let own = crate::watcher::SelfWrites::new();
         undo_memory(&vault, &db, &id, &own).unwrap();
-        let (state, reason): (String, String) = db.query_row("SELECT state, reason FROM memory_entry WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        let (state, reason): (String, String) =
+            db.query_row("SELECT state, reason FROM memory_entry WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((state.as_str(), reason.as_str()), ("rejected", "undone"));
         let memory = tmp.path().join("memory");
         let archive = std::fs::read_to_string(memory.join(Role::Archive.file_name(lang))).unwrap();

@@ -175,8 +175,23 @@ const ALL_DAYS: [Weekday; 7] = [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekda
 /// copied the days of the habit before it in the same paragraph (the owner's report).
 fn every_day(sentence: &str) -> bool {
     const DAYS: [&str; 17] = [
-        "pazar", "sali", "salı", "carsamba", "çarsamba", "persembe", "cuma", "hafta", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday",
-        "weekday", "weekend",
+        "pazar",
+        "sali",
+        "salı",
+        "carsamba",
+        "çarsamba",
+        "persembe",
+        "cuma",
+        "hafta",
+        "monday",
+        "tuesday",
+        "wednesday",
+        "thursday",
+        "friday",
+        "saturday",
+        "sunday",
+        "weekday",
+        "weekend",
     ];
     let w = words(sentence);
     let names_a_day = w.iter().any(|x| DAYS.iter().any(|d| x.starts_with(d)));

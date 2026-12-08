@@ -29,13 +29,72 @@ impl Rng {
 }
 
 const WORDS_TR: [&str; 40] = [
-    "proje", "toplantı", "rapor", "bütçe", "tasarım", "ders", "sınav", "kitap", "fikir", "plan", "müşteri", "sunum", "taslak", "karar", "hafta", "sistem",
-    "veri", "model", "arayüz", "test", "hata", "sürüm", "ekip", "görüşme", "notlar", "özet", "konu", "bölüm", "örnek", "liste", "hedef", "süreç", "kaynak",
-    "sonuç", "yöntem", "deneme", "çalışma", "okuma", "tekrar", "akşam",
+    "proje",
+    "toplantı",
+    "rapor",
+    "bütçe",
+    "tasarım",
+    "ders",
+    "sınav",
+    "kitap",
+    "fikir",
+    "plan",
+    "müşteri",
+    "sunum",
+    "taslak",
+    "karar",
+    "hafta",
+    "sistem",
+    "veri",
+    "model",
+    "arayüz",
+    "test",
+    "hata",
+    "sürüm",
+    "ekip",
+    "görüşme",
+    "notlar",
+    "özet",
+    "konu",
+    "bölüm",
+    "örnek",
+    "liste",
+    "hedef",
+    "süreç",
+    "kaynak",
+    "sonuç",
+    "yöntem",
+    "deneme",
+    "çalışma",
+    "okuma",
+    "tekrar",
+    "akşam",
 ];
 const WORDS_EN: [&str; 24] = [
-    "project", "meeting", "report", "budget", "design", "course", "exam", "book", "idea", "plan", "client", "draft", "decision", "system", "data", "model",
-    "interface", "release", "team", "summary", "chapter", "example", "goal", "result",
+    "project",
+    "meeting",
+    "report",
+    "budget",
+    "design",
+    "course",
+    "exam",
+    "book",
+    "idea",
+    "plan",
+    "client",
+    "draft",
+    "decision",
+    "system",
+    "data",
+    "model",
+    "interface",
+    "release",
+    "team",
+    "summary",
+    "chapter",
+    "example",
+    "goal",
+    "result",
 ];
 const FOLDERS: [&str; 6] = ["notes/projeler", "notes/dersler", "notes/kitaplar", "notes/iş", "notes/kişisel", "inbox"];
 const TASKS: [&str; 10] = [
@@ -50,7 +109,8 @@ const TASKS: [&str; 10] = [
     "Kütüphaneye kitabı iade et.",
     "Haftaya proje toplantısı var.",
 ];
-const METRICS: [&str; 6] = ["Dün gece 7 saat uyudum.", "Bugün 2 litre su içtim.", "10 bin adım attım.", "Sabah 78 kiloydum.", "Squat 4x5 100 kg yaptım.", "Slept 6 hours."];
+const METRICS: [&str; 6] =
+    ["Dün gece 7 saat uyudum.", "Bugün 2 litre su içtim.", "10 bin adım attım.", "Sabah 78 kiloydum.", "Squat 4x5 100 kg yaptım.", "Slept 6 hours."];
 
 fn sentence(rng: &mut Rng, base: usize, spread: usize) -> String {
     let words = base + rng.below(spread);
@@ -175,12 +235,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             ],
         )?;
     }
-    let kinds = [("sleep", "h", 5.0, 9.0), ("water", "ml", 500.0, 3000.0), ("steps", "count", 2000.0, 15000.0), ("weight", "kg", 70.0, 85.0), ("workout", "kg", 20.0, 120.0)];
+    let kinds = [
+        ("sleep", "h", 5.0, 9.0),
+        ("water", "ml", 500.0, 3000.0),
+        ("steps", "count", 2000.0, 15000.0),
+        ("weight", "kg", 70.0, 85.0),
+        ("workout", "kg", 20.0, 120.0),
+    ];
     for i in 0..50_000 {
         let (kind, unit, lo, hi) = kinds[i % kinds.len()];
         let date = today - Duration::days(rng.below(1825) as i64);
         let value = lo + (hi - lo) * (rng.below(1000) as f64 / 1000.0);
-        let json = if kind == "workout" { format!(r#"{{"value":{value:.1},"exercise":"squat","sets":4,"reps":5}}"#) } else { format!(r#"{{"value":{value:.1}}}"#) };
+        let json =
+            if kind == "workout" { format!(r#"{{"value":{value:.1},"exercise":"squat","sets":4,"reps":5}}"#) } else { format!(r#"{{"value":{value:.1}}}"#) };
         conn.execute(
             "INSERT INTO metric_record (metric_id, type, value_json, unit, date, origin, created_at) VALUES (?1, ?2, ?3, ?4, ?5, 'manual', ?6)",
             params![format!("ref-metric-{i}"), kind, json, unit, date.to_string(), format!("{date}T21:00:00+03:00")],

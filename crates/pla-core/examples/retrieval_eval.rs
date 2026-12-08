@@ -51,7 +51,15 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         pla_core::recall::Recall::default()
     };
-    println!("memory: {} (about {}, rules {}, state {}, people {}; warnings {:?})", if with_memory { "on" } else { "off" }, recall.about.len(), recall.rules.len(), recall.state.len(), recall.people.len(), recall.warnings);
+    println!(
+        "memory: {} (about {}, rules {}, state {}, people {}; warnings {:?})",
+        if with_memory { "on" } else { "off" },
+        recall.about.len(),
+        recall.rules.len(),
+        recall.state.len(),
+        recall.people.len(),
+        recall.warnings
+    );
     let dbs_dir = tmp.path().join("data");
     std::fs::create_dir_all(&dbs_dir)?;
     let dbs = pla_core::db::open_databases(&dbs_dir)?;
@@ -128,7 +136,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 n.0 += 1;
                 n.1 += tokens(&ctx.found);
                 n.2 += ctx.sources.len();
-                writeln!(out, "{}", json!({"id": case["id"], "mode": name, "pass": true, "missing": Vec::<&str>::new(), "sources": ctx.sources, "found_tokens": tokens(&ctx.found), "memory_tokens": tokens(&ctx.memory)}))?;
+                writeln!(
+                    out,
+                    "{}",
+                    json!({"id": case["id"], "mode": name, "pass": true, "missing": Vec::<&str>::new(), "sources": ctx.sources, "found_tokens": tokens(&ctx.found), "memory_tokens": tokens(&ctx.memory)})
+                )?;
                 continue;
             }
             if linked_case {
@@ -140,7 +152,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             tot.4 += tokens(&ctx.found);
             tot.5 += took;
-            writeln!(out, "{}", json!({"id": case["id"], "mode": name, "pass": pass, "missing": missing, "sources": ctx.sources, "found_tokens": tokens(&ctx.found)}))?;
+            writeln!(
+                out,
+                "{}",
+                json!({"id": case["id"], "mode": name, "pass": pass, "missing": missing, "sources": ctx.sources, "found_tokens": tokens(&ctx.found)})
+            )?;
             if !pass {
                 println!("  {name:11} FAIL {:22} missing {missing:?} | sources {:?}", case["id"].as_str().unwrap(), ctx.sources);
             }
@@ -150,21 +166,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let scored = cases - none[0].0;
     println!("\n| Mod | Bağlı | Doğrudan | Toplam | Ort. bulunan token | Ort. süre |\n| --- | --- | --- | --- | --- | --- |");
     for ((name, ..), (pl, l, pd, d, tok, took)) in modes.iter().zip(&totals) {
-        println!(
-            "| {name} | {pl}/{l} | {pd}/{d} | {}/{} | {} | {:.1} ms |",
-            pl + pd,
-            l + d,
-            tok / scored,
-            took.as_secs_f64() * 1000.0 / scored as f64
-        );
+        println!("| {name} | {pl}/{l} | {pd}/{d} | {}/{} | {} | {:.1} ms |", pl + pd, l + d, tok / scored, took.as_secs_f64() * 1000.0 / scored as f64);
     }
-    println!("
+    println!(
+        "
 | Mod | `none` vakaları | Ort. bulunan token | Ort. kaynak not |
-| --- | --- | --- | --- |");
+| --- | --- | --- | --- |"
+    );
     for ((name, ..), (n, tok, src)) in modes.iter().zip(&none) {
         println!("| {name} | {n} | {} | {:.1} |", tok / (*n).max(1), *src as f64 / (*n).max(1) as f64);
     }
-    println!("
-memory block: {} tokens", tokens(&pla_core::recall::block(&recall)));
+    println!(
+        "
+memory block: {} tokens",
+        tokens(&pla_core::recall::block(&recall))
+    );
     Ok(())
 }

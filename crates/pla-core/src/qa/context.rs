@@ -140,7 +140,14 @@ pub const LINKED: usize = 3;
 /// question's words (the project note names it, its decisions note answers it). Only the links a
 /// note makes: a hub's backlinks are mostly daily notes that mention it, and taking them too gained
 /// nothing in the retrieval eval.
-fn with_linked(cache: &Connection, question: &str, memory: Memory<'_>, hits: Vec<crate::memory::ChunkHit>, limit: usize, memory_folder: &str) -> rusqlite::Result<Vec<crate::memory::ChunkHit>> {
+fn with_linked(
+    cache: &Connection,
+    question: &str,
+    memory: Memory<'_>,
+    hits: Vec<crate::memory::ChunkHit>,
+    limit: usize,
+    memory_folder: &str,
+) -> rusqlite::Result<Vec<crate::memory::ChunkHit>> {
     let mut seeds: Vec<&str> = Vec::new();
     let mut at = hits.len();
     for (i, h) in hits.iter().enumerate() {
@@ -173,13 +180,32 @@ fn with_linked(cache: &Connection, question: &str, memory: Memory<'_>, hits: Vec
 
 /// Builds the context for `question` with the earlier `turns` (oldest first).
 #[allow(clippy::too_many_arguments)]
-pub fn build(cache: &Connection, question: &str, turns: &[Turn], now: DateTime<FixedOffset>, memory: Memory<'_>, reports: &str, recall: &Recall, memory_folder: &str) -> rusqlite::Result<Context> {
+pub fn build(
+    cache: &Connection,
+    question: &str,
+    turns: &[Turn],
+    now: DateTime<FixedOffset>,
+    memory: Memory<'_>,
+    reports: &str,
+    recall: &Recall,
+    memory_folder: &str,
+) -> rusqlite::Result<Context> {
     build_with(cache, question, turns, now, memory, reports, LINKED, recall, memory_folder)
 }
 
 /// `build` with at most `linked` notes brought in by links (0: none), for measuring what they add.
 #[allow(clippy::too_many_arguments)]
-pub fn build_with(cache: &Connection, question: &str, turns: &[Turn], now: DateTime<FixedOffset>, memory: Memory<'_>, reports: &str, linked: usize, recall: &Recall, memory_folder: &str) -> rusqlite::Result<Context> {
+pub fn build_with(
+    cache: &Connection,
+    question: &str,
+    turns: &[Turn],
+    now: DateTime<FixedOffset>,
+    memory: Memory<'_>,
+    reports: &str,
+    linked: usize,
+    recall: &Recall,
+    memory_folder: &str,
+) -> rusqlite::Result<Context> {
     let room = WINDOW - RESERVED - tokens(question).min(700);
     let tool_budget = room / 5;
     let mut found_budget = room - RECENT_TOKENS - recall::MEMORY_TOKENS - tool_budget;
@@ -367,7 +393,9 @@ mod tests {
         let long = "kelime ".repeat(2500);
         index::index_note(&conn, "notes/yeni.md", &format!("# Yeni\n\nYENİ {long}"), ms - 3_600_000, 10).unwrap();
         let short = build(&conn, "ne?", &[], now(), None, "reports", &Recall::default(), "memory").unwrap();
-        let long_q = build(&conn, &"bu hafta neler yaptım ".repeat(30), &[turn("bir", &"a ".repeat(800))], now(), None, "reports", &Recall::default(), "memory").unwrap();
+        let long_q =
+            build(&conn, &"bu hafta neler yaptım ".repeat(30), &[turn("bir", &"a ".repeat(800))], now(), None, "reports", &Recall::default(), "memory")
+                .unwrap();
         assert_eq!(short.recent, long_q.recent);
         assert_eq!(long_q.turns.len(), 1, "the follow-up still fits");
     }
@@ -451,9 +479,18 @@ mod tests {
         lots_of_notes(&conn);
         let ms = now().timestamp_millis();
         let long = "kelime ".repeat(2500); // more than the recent share
-        index::index_note(&conn, "notes/yeni.md", &format!("# Yeni
+        index::index_note(
+            &conn,
+            "notes/yeni.md",
+            &format!(
+                "# Yeni
 
-YENİ {long}"), ms - 3_600_000, 10).unwrap();
+YENİ {long}"
+            ),
+            ms - 3_600_000,
+            10,
+        )
+        .unwrap();
         let q = "Deniz ile bütçe kararı toplantı";
         let turns = [turn("bir", &"a ".repeat(500))];
         let turn_cost = tokens("bir") + tokens(&turns[0].answer) + 8;

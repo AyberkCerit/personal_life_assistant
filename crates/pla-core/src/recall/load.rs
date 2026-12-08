@@ -197,9 +197,10 @@ pub fn people_block(r: &Recall, question: &str, turns: &[Turn]) -> String {
     let mut hits: Vec<((usize, usize), &str)> = Vec::new();
     for n in names {
         let aliases: Vec<&str> = r.aliases.iter().filter(|(name, _)| name == n).map(|(_, a)| a.as_str()).collect();
-        let found = sources.iter().enumerate().find_map(|(si, s)| {
-            std::iter::once(n).chain(aliases.iter().copied()).filter_map(|c| mention_pos(c, s)).min().map(|p| (si, p))
-        });
+        let found = sources
+            .iter()
+            .enumerate()
+            .find_map(|(si, s)| std::iter::once(n).chain(aliases.iter().copied()).filter_map(|c| mention_pos(c, s)).min().map(|p| (si, p)));
         if let Some(pos) = found {
             hits.push((pos, n));
         }
@@ -248,7 +249,15 @@ mod tests {
     }
 
     fn turn(q: &str, a: &str) -> Turn {
-        Turn { turn_id: "t".into(), question: q.into(), answer: a.into(), tools: Vec::new(), created_at: String::new(), status: "done".into(), new_topic: false }
+        Turn {
+            turn_id: "t".into(),
+            question: q.into(),
+            answer: a.into(),
+            tools: Vec::new(),
+            created_at: String::new(),
+            status: "done".into(),
+            new_topic: false,
+        }
     }
 
     #[test]
@@ -297,7 +306,9 @@ mod tests {
     fn the_budget_keeps_manual_lines_then_the_newest() {
         let mut md = String::from("- Elle yazılmış önemli satır.\n");
         for d in 1..=28 {
-            md.push_str(&format!("- Söz numarası {d} ve biraz uzun bir cümle daha ekleyelim burada. <!-- pla:id=i{d} konu=k{d} tür=söz tarih=2026-09-{d:02} -->\n"));
+            md.push_str(&format!(
+                "- Söz numarası {d} ve biraz uzun bir cümle daha ekleyelim burada. <!-- pla:id=i{d} konu=k{d} tür=söz tarih=2026-09-{d:02} -->\n"
+            ));
         }
         let r = load(&vault_with(&[("Hakkımda.md", &md)]).1);
         let b = block(&r);

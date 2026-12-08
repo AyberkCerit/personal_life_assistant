@@ -43,11 +43,12 @@ Runs on other hardware help, especially slower laptops and AMD CPUs. The command
 The [README](README.md#install) covers setup. Before opening a pull request, run:
 
 ```bash
+cargo fmt --all --check
 cargo test --workspace
 cd apps/desktop && npm run check && npm test
 ```
 
-Some Rust files don't match `rustfmt.toml` yet, so don't run `cargo fmt` across the repository. Keep formatting changes to the code you touched.
+Run `cargo fmt --all` before committing Rust changes. CI checks it against `rustfmt.toml`.
 
 For anything larger than a small fix, open an issue first so we can agree on the approach.
 

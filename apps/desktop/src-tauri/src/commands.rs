@@ -805,8 +805,15 @@ mod tests {
     #[test]
     fn the_assistant_gets_a_name_and_a_form_of_address() {
         let mut s = AppSettings::default();
-        apply_setting(&mut s, "assistant_name", &serde_json::json!("  Atlas
-")).unwrap();
+        apply_setting(
+            &mut s,
+            "assistant_name",
+            &serde_json::json!(
+                "  Atlas
+"
+            ),
+        )
+        .unwrap();
         apply_setting(&mut s, "user_address", &serde_json::json!("Ayberk Bey")).unwrap();
         apply_setting(&mut s, "formality", &serde_json::json!("formal")).unwrap();
         assert_eq!(s.persona, Persona { name: "Atlas".into(), address: "Ayberk Bey".into(), formality: Formality::Formal });

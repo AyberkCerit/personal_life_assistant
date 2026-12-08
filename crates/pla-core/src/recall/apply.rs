@@ -61,7 +61,14 @@ pub enum RecallError {
 /// Writes `changes` into the memory files and records them in `memory_entry`. Returns the new
 /// lines written; `wrote` gets the vault path of every file written (for `self_writes`). An
 /// unreadable memory file stops the whole write: nothing is overwritten.
-pub fn apply(vault: &Vault, db: &Connection, changes: &[Change], now: DateTime<FixedOffset>, lang: Lang, wrote: &dyn Fn(&str)) -> Result<Vec<Entry>, RecallError> {
+pub fn apply(
+    vault: &Vault,
+    db: &Connection,
+    changes: &[Change],
+    now: DateTime<FixedOffset>,
+    lang: Lang,
+    wrote: &dyn Fn(&str),
+) -> Result<Vec<Entry>, RecallError> {
     apply_with(vault, db, changes, now, lang, wrote, &mut || {})
 }
 
@@ -96,7 +103,8 @@ fn apply_with(
             None => HashSet::new(),
         };
         first.get_or_insert(seen);
-        let mut plan = Plan { files, pinned: &pinned, vault, lang, today: now.date_naive(), stamp: now.to_rfc3339(), known: known.clone(), out: Outcome::default() };
+        let mut plan =
+            Plan { files, pinned: &pinned, vault, lang, today: now.date_naive(), stamp: now.to_rfc3339(), known: known.clone(), out: Outcome::default() };
         for c in changes {
             match c {
                 Change::Add(p) => plan.add(p),
@@ -253,7 +261,11 @@ impl Why {
     }
 
     fn state(self) -> &'static str {
-        if self == Why::Rejected { "rejected" } else { "archived" }
+        if self == Why::Rejected {
+            "rejected"
+        } else {
+            "archived"
+        }
     }
 }
 
@@ -298,7 +310,11 @@ fn stored_topic(role: Role, topic: &str, person: Option<&str>) -> String {
     match (role, person) {
         (Role::People, Some(p)) => {
             let pk = topic_key(p);
-            if key == pk || key.starts_with(&format!("{pk}-")) { key } else { format!("{pk}-{key}") }
+            if key == pk || key.starts_with(&format!("{pk}-")) {
+                key
+            } else {
+                format!("{pk}-{key}")
+            }
         }
         _ => key,
     }
@@ -445,7 +461,8 @@ impl Plan<'_> {
             }
         }
         let id = self.new_id(&key, text);
-        let mut entry = Entry { id, text: text.to_string(), kind: p.kind, topic: key, source: p.source.clone(), date: self.today, person: None, notes: Vec::new() };
+        let mut entry =
+            Entry { id, text: text.to_string(), kind: p.kind, topic: key, source: p.source.clone(), date: self.today, person: None, notes: Vec::new() };
         let target = self.target(p.role);
         let same_person = |e: &Entry| p.role != Role::People || e.person.as_deref().map(index::key) == person.map(index::key);
         let in_place = found.iter().find(|(f, _, e)| *f == target && same_person(e)).map(|(f, b, _)| (*f, *b));
@@ -569,7 +586,8 @@ impl Plan<'_> {
     /// The block to move out of file `f` next, if it is over its limit.
     fn over(&self, f: usize) -> Option<usize> {
         let file = &self.files[f];
-        let entries: Vec<(usize, &Entry)> = file.doc.blocks.iter().enumerate().filter_map(|(i, b)| if let Block::Entry(e) = b { Some((i, e)) } else { None }).collect();
+        let entries: Vec<(usize, &Entry)> =
+            file.doc.blocks.iter().enumerate().filter_map(|(i, b)| if let Block::Entry(e) = b { Some((i, e)) } else { None }).collect();
         let groups: Vec<Vec<(usize, &Entry)>> = match file.role {
             Role::People => {
                 let mut names: Vec<Option<String>> = Vec::new();
@@ -592,11 +610,8 @@ impl Plan<'_> {
                 continue;
             }
             let movable = g.iter().filter(|(_, e)| e.kind != Kind::Manual && !self.pinned.contains(&e.id) && !self.out.added.iter().any(|(_, a)| a.id == e.id));
-            let victim = if file.role == Role::State {
-                movable.min_by_key(|(_, e)| e.date)
-            } else {
-                movable.min_by_key(|(_, e)| (e.kind != Kind::Inferred, e.date))
-            };
+            let victim =
+                if file.role == Role::State { movable.min_by_key(|(_, e)| e.date) } else { movable.min_by_key(|(_, e)| (e.kind != Kind::Inferred, e.date)) };
             if let Some((b, _)) = victim {
                 return Some(*b);
             }

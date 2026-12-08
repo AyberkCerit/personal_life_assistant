@@ -365,7 +365,11 @@ fn cosine(a: &[f32], b: &[f32]) -> f64 {
         na += f64::from(*x) * f64::from(*x);
         nb += f64::from(*y) * f64::from(*y);
     }
-    if na == 0.0 || nb == 0.0 { 0.0 } else { dot / (na.sqrt() * nb.sqrt()) }
+    if na == 0.0 || nb == 0.0 {
+        0.0
+    } else {
+        dot / (na.sqrt() * nb.sqrt())
+    }
 }
 
 /// The chunk of `note` closest to `question`, its `score` how close: the cosine to `query` when the

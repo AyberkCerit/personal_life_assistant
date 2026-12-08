@@ -185,7 +185,13 @@ fn assistant_case(model: &mut ModelHost, case: &Value, with_memory: bool) -> Res
     let q = case["q"].as_str().unwrap();
     // name, address and formality as the settings store them; none = the default
     let persona: pla_core::settings::Persona = case.get("persona").map(|p| serde_json::from_value(p.clone())).transpose()?.unwrap_or_default();
-    let answer = engine::answer(model, &env, &engine::Question { text: q, turns: &turns, memory: None, recall: Some(&recall), ui_lang: lang, persona: &persona }, &AtomicBool::new(false), &mut |_| {})?;
+    let answer = engine::answer(
+        model,
+        &env,
+        &engine::Question { text: q, turns: &turns, memory: None, recall: Some(&recall), ui_lang: lang, persona: &persona },
+        &AtomicBool::new(false),
+        &mut |_| {},
+    )?;
 
     let want = &case["expect"];
     let mut fails = Vec::new();
@@ -312,14 +318,17 @@ fn extraction_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, 
 
 /// `text` folded without Turkish letters, the way the memory cases spell `has` and `not`.
 fn loose(text: &str) -> String {
-    pla_core::index::key(text).chars().map(|c| match c {
-        'ç' => 'c',
-        'ğ' => 'g',
-        'ş' => 's',
-        'ö' => 'o',
-        'ü' => 'u',
-        c => c,
-    }).collect()
+    pla_core::index::key(text)
+        .chars()
+        .map(|c| match c {
+            'ç' => 'c',
+            'ğ' => 'g',
+            'ş' => 's',
+            'ö' => 'o',
+            'ü' => 'u',
+            c => c,
+        })
+        .collect()
 }
 
 /// Whether `got` is one of the `|`-separated `alternatives`.
@@ -345,7 +354,11 @@ fn stored_topic(p: &pla_core::recall::Proposal) -> String {
     match &p.person {
         Some(name) if p.role == pla_core::recall::Role::People => {
             let pk = topic_key(name);
-            if key == pk || key.starts_with(&format!("{pk}-")) { key } else { format!("{pk}-{key}") }
+            if key == pk || key.starts_with(&format!("{pk}-")) {
+                key
+            } else {
+                format!("{pk}-{key}")
+            }
         }
         _ => key,
     }
@@ -382,7 +395,8 @@ fn memory_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, Valu
 
     let want = &case["expect"];
     let adds = want["adds"].as_array().cloned().unwrap_or_default();
-    let forgets: Vec<String> = want["forget"].as_array().cloned().unwrap_or_default().iter().filter_map(|t| t.as_str().map(pla_core::recall::topic_key)).collect();
+    let forgets: Vec<String> =
+        want["forget"].as_array().cloned().unwrap_or_default().iter().filter_map(|t| t.as_str().map(pla_core::recall::topic_key)).collect();
     let mut taken = vec![false; adds.len()];
     let mut forgot = vec![false; forgets.len()];
     let mut fails = Vec::new();
@@ -393,7 +407,12 @@ fn memory_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, Valu
                 shown.push(json!({ "add": p.text, "file": role_name(p.role), "person": p.person, "topic": stored_topic(p) }));
                 match (0..adds.len()).find(|&i| !taken[i] && wanted_add(&adds[i], p)) {
                     Some(i) => taken[i] = true,
-                    None => fails.push(format!("wrong write: {} ({}{})", p.text, role_name(p.role), p.person.as_deref().map(|n| format!(", {n}")).unwrap_or_default())),
+                    None => fails.push(format!(
+                        "wrong write: {} ({}{})",
+                        p.text,
+                        role_name(p.role),
+                        p.person.as_deref().map(|n| format!(", {n}")).unwrap_or_default()
+                    )),
                 }
             }
             Change::Forget { topic, reason } => {
@@ -425,11 +444,26 @@ fn note_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, Value)
     let note = case["note"].as_str().unwrap();
     let text = case["text"].as_str().unwrap();
     let pairs = |k: &str| -> Vec<(String, String)> {
-        case[k].as_array().cloned().unwrap_or_default().iter().map(|r| (r[0].as_str().unwrap_or_default().to_owned(), r[1].as_str().unwrap_or_default().to_owned())).collect()
+        case[k]
+            .as_array()
+            .cloned()
+            .unwrap_or_default()
+            .iter()
+            .map(|r| (r[0].as_str().unwrap_or_default().to_owned(), r[1].as_str().unwrap_or_default().to_owned()))
+            .collect()
     };
     let current: Vec<Entry> = pairs("current")
         .into_iter()
-        .map(|(topic, text)| Entry { id: topic.clone(), text, kind: Kind::Inferred, topic, source: Some(format!("{note}#00000000")), date: now().date_naive(), person: None, notes: Vec::new() })
+        .map(|(topic, text)| Entry {
+            id: topic.clone(),
+            text,
+            kind: Kind::Inferred,
+            topic,
+            source: Some(format!("{note}#00000000")),
+            date: now().date_naive(),
+            person: None,
+            notes: Vec::new(),
+        })
         .collect();
     let rejected = pairs("rejected");
     let lang = if case["ui"] == "en" { pla_core::lang::Lang::En } else { pla_core::lang::Lang::Tr };
@@ -448,7 +482,9 @@ fn note_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, Value)
             Change::Add(p) => {
                 shown.push(json!({ "add": p.text, "topic": stored_topic(p) }));
                 // a wanted add first, so an optional one does not take its place
-                let free = |optional: bool| (0..adds.len()).find(|&i| !taken[i] && adds[i]["optional"].as_bool().unwrap_or(false) == optional && wanted_add(&adds[i], p));
+                let free = |optional: bool| {
+                    (0..adds.len()).find(|&i| !taken[i] && adds[i]["optional"].as_bool().unwrap_or(false) == optional && wanted_add(&adds[i], p))
+                };
                 match free(false).or_else(|| free(true)) {
                     Some(i) => taken[i] = true,
                     None => fails.push(format!("wrong write: {}", p.text)),

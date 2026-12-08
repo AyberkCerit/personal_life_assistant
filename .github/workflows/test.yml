@@ -4,8 +4,7 @@ name: Tests
 # push to main and on every pull request. The live tests that need llama-server, a model file or PDFium stay
 # `#[ignore]`d, and the NSIS hook test skips itself off Windows.
 #
-# rustfmt is not checked yet: the tree is not formatted throughout (`cargo fmt --all --check`
-# reports existing differences), and formatting it is a change of its own.
+# rustfmt is checked first on Linux (`cargo fmt --all --check`), against `rustfmt.toml`.
 
 on:
   push:
@@ -31,6 +30,9 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libssl-dev
+
+      - name: Format
+        run: cargo fmt --all --check
 
       - uses: Swatinem/rust-cache@v2
 

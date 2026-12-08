@@ -658,7 +658,8 @@ impl Resolver {
     fn linked(&self, conn: &Connection, i: usize, incoming: bool) -> rusqlite::Result<std::collections::BTreeSet<usize>> {
         let (path, title, aliases, _) = &self.names[i];
         let mut out = std::collections::BTreeSet::new();
-        let targets: Vec<String> = conn.prepare("SELECT DISTINCT target_path FROM link WHERE source_path = ?1")?.query_map([path], |r| r.get(0))?.collect::<Result<_, _>>()?;
+        let targets: Vec<String> =
+            conn.prepare("SELECT DISTINCT target_path FROM link WHERE source_path = ?1")?.query_map([path], |r| r.get(0))?.collect::<Result<_, _>>()?;
         out.extend(targets.iter().filter_map(|t| self.resolve(t, Some(path))));
         // a link to this note is written as its path, title or an alias
         let mut written: std::collections::BTreeSet<String> = [normalize_name(path), key(title)].into();

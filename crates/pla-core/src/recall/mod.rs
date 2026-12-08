@@ -7,5 +7,5 @@ pub mod infer;
 pub mod load;
 
 pub use apply::{apply, reconcile, rejected, undo, Change, Proposal, RecallError, SOURCE_CHANGED, SOURCE_DELETED, UNDONE};
-pub use format::{parse, parse_doc, render_doc, Block, Doc, render, topic_key, Entry, Kind, Role};
+pub use format::{parse, parse_doc, render, render_doc, topic_key, Block, Doc, Entry, Kind, Role};
 pub use load::{block, load, people_block, Recall, MEMORY_TOKENS, PEOPLE_TOKENS};

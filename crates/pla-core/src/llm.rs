@@ -724,19 +724,9 @@ mod tests {
     fn args_bind_localhost_with_low_memory_flags_and_no_key() {
         let cfg = ServerConfig::new("llama-server.exe".into(), "m.gguf".into());
         let args = cfg.args(5555).join(" ");
-        for expected in [
-            "--host 127.0.0.1",
-            "--port 5555",
-            "-c 8192",
-            "-ngl 0",
-            "-fa on",
-            "-ctk q8_0",
-            "-ctv q8_0",
-            "-ub 256",
-            "-b 512",
-            "--cache-ram 512",
-            "--no-webui",
-        ] {
+        for expected in
+            ["--host 127.0.0.1", "--port 5555", "-c 8192", "-ngl 0", "-fa on", "-ctk q8_0", "-ctv q8_0", "-ub 256", "-b 512", "--cache-ram 512", "--no-webui"]
+        {
             assert!(args.contains(expected), "missing `{expected}` in `{args}`");
         }
         assert!(args.contains(&format!("-t {}", cfg.threads)) && cfg.threads <= 4);

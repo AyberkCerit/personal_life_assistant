@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use crate::errors::{ue, UserError};
 use chrono::NaiveDate;
 use chrono::{DateTime, FixedOffset, Local};
 use pla_core::llm::LlmError;
@@ -21,7 +22,6 @@ use pla_core::qa::{self, ToolRecord, Turn};
 use pla_core::vault::Vault;
 use rusqlite::Connection;
 use serde::Serialize;
-use crate::errors::{ue, UserError};
 
 const TICK: Duration = Duration::from_secs(1);
 /// Decision 5: an outside change is extracted after this long without further changes to the note.
@@ -44,7 +44,9 @@ pub enum Command {
     /// FR-QA-003: answer a question with the same model; extraction waits (see `WorkerHandle::ask`).
     Ask(AskJob),
     /// M6 performance: the assistant panel opened; read what every question starts with.
-    Warm { cache_path: std::path::PathBuf },
+    Warm {
+        cache_path: std::path::PathBuf,
+    },
     /// FR-MEM-006: summarise the days that need it (maintenance), or `only` this day (the user
     /// asked for it again).
     Summarize {
@@ -903,7 +905,14 @@ impl Worker {
         let result = engine::answer(
             model,
             &env,
-            &engine::Question { text: &question, turns: &turns, memory: memory_arg, recall: self.recall.as_ref(), ui_lang: crate::notify::ui_lang(), persona: &crate::qa_cmds::persona() },
+            &engine::Question {
+                text: &question,
+                turns: &turns,
+                memory: memory_arg,
+                recall: self.recall.as_ref(),
+                ui_lang: crate::notify::ui_lang(),
+                persona: &crate::qa_cmds::persona(),
+            },
             &cancel,
             &mut |p| {
                 let event = match p {
@@ -1112,7 +1121,8 @@ mod tests {
         let data = tmp.path().join(".data");
         let dbs = open_databases(&data).unwrap();
         let recent = Local::now().timestamp_millis() - 86_400_000;
-        for (rel, text) in [("notes/tez.md", "# Tez\n\nTezin ikinci bölümünü yazıyorum."), ("notes/butce.md", "# Bütçe\n\nProje bütçesi onaylandı.")] {
+        for (rel, text) in [("notes/tez.md", "# Tez\n\nTezin ikinci bölümünü yazıyorum."), ("notes/butce.md", "# Bütçe\n\nProje bütçesi onaylandı.")]
+        {
             std::fs::write(vault.root.join(rel), text).unwrap();
             pla_core::index::index_note(&dbs.cache, rel, text, recent, text.len() as i64).unwrap();
         }
@@ -1853,7 +1863,8 @@ mod tests {
     }
 
     const COFFEE: &str = "Kahveyi sütsüz içerim.";
-    const REMEMBERED: &str = r#"{"memories":[{"evidence":"Kahveyi sütsüz içerim.","file":"about","person":null,"topic":"kahve","text":"Kahveyi sütsüz içer."}],"forget":[]}"#;
+    const REMEMBERED: &str =
+        r#"{"memories":[{"evidence":"Kahveyi sütsüz içerim.","file":"about","person":null,"topic":"kahve","text":"Kahveyi sütsüz içer."}],"forget":[]}"#;
 
     /// A running model that answers every question plainly and every memory request with
     /// `REMEMBERED`; the first `hold` memory requests think until they are stopped.
@@ -1973,7 +1984,8 @@ mod tests {
         let r = remembering(0);
         ask_topic(&r.handle, &r.data, "t1", COFFEE, true);
         wait_until("the memory line", || memory_file(&r.tmp).contains("Kahveyi sütsüz içer."));
-        let seen = |from: usize| r.bodies.lock().unwrap()[from..].iter().filter(|b| !is_memory_request(b)).any(|b| b.to_string().contains("Kahveyi sütsüz içer."));
+        let seen =
+            |from: usize| r.bodies.lock().unwrap()[from..].iter().filter(|b| !is_memory_request(b)).any(|b| b.to_string().contains("Kahveyi sütsüz içer."));
         let before = r.bodies.lock().unwrap().len();
         ask_topic(&r.handle, &r.data, "t2", "Bugün ne var?", false);
         assert!(!seen(before), "the same conversation keeps the memory it started with");

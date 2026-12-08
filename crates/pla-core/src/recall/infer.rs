@@ -56,30 +56,10 @@ const EXAMPLES: &[Example] = &[
         &[("ehliyet", "Yazılı sınava çalışıyor.")],
         r#"{"memories":[{"evidence":"Yazılı sınavı geçtim","topic":"ehliyet","text":"Ehliyetin yazılı sınavını geçti, direksiyon sınavı 12 Aralık'ta."}]}"#,
     ),
-    (
-        "Ekşi maya",
-        "Un, su ve tuzu karıştır. 12 saat beklet. 230 derecede 40 dakika pişir.",
-        &[],
-        r#"{"memories":[]}"#,
-    ),
-    (
-        "3 Eylül",
-        "Sabah koşuya çıktım, hava serindi. Akşam kardeşimle sinemaya gittik.",
-        &[],
-        r#"{"memories":[]}"#,
-    ),
-    (
-        "Excel ipuçları",
-        "DÜŞEYARA ile başka tablodan değer çekilir. Ctrl+Shift+L filtreyi açar.",
-        &[],
-        r#"{"memories":[]}"#,
-    ),
-    (
-        "Bike tyres",
-        "Inflate road tyres to 6 bar. Check the pressure every week.",
-        &[],
-        r#"{"memories":[]}"#,
-    ),
+    ("Ekşi maya", "Un, su ve tuzu karıştır. 12 saat beklet. 230 derecede 40 dakika pişir.", &[], r#"{"memories":[]}"#),
+    ("3 Eylül", "Sabah koşuya çıktım, hava serindi. Akşam kardeşimle sinemaya gittik.", &[], r#"{"memories":[]}"#),
+    ("Excel ipuçları", "DÜŞEYARA ile başka tablodan değer çekilir. Ctrl+Shift+L filtreyi açar.", &[], r#"{"memories":[]}"#),
+    ("Bike tyres", "Inflate road tyres to 6 bar. Check the pressure every week.", &[], r#"{"memories":[]}"#),
     (
         "Garden shed",
         "Bought the timber. The roof is next, maybe in spring if the weather allows.",
@@ -202,7 +182,8 @@ pub fn request(note_path: &str, text: &str, current: &[Entry], rejected: &[(Stri
         messages.push(json!({"role": "assistant", "content": answer}));
     }
     let earlier: Vec<(&str, &str)> = own(current, note_path).iter().map(|e| (e.topic.as_str(), e.text.as_str())).collect();
-    let topics: Vec<&str> = current.iter().filter(|e| e.kind != Kind::Manual && !earlier.iter().any(|(t, _)| *t == e.topic)).map(|e| e.topic.as_str()).collect();
+    let topics: Vec<&str> =
+        current.iter().filter(|e| e.kind != Kind::Manual && !earlier.iter().any(|(t, _)| *t == e.topic)).map(|e| e.topic.as_str()).collect();
     messages.push(json!({"role": "user", "content": user_turn(&note.title, &body, &earlier, &topics, rejected, language)}));
     json!({
         "messages": messages,
@@ -297,7 +278,7 @@ pub fn changes(raw: &str, note_path: &str, note_hash: &str, text: &str, current:
         let not_state = sentence.split(['.', '!', '\n']).any(|s| is_general(s) || is_list(s) || (daily && is_day_event(s)))
             || line.evidence.split(['.', '!', '\n']).any(news)
             || is_hearsay(&sentence);
-        if is_unsure(&sentence) || not_state ||stems(line_text).iter().any(|s| stale.contains(s)) || rejected.iter().any(|(_, t)| turned_down(t)) {
+        if is_unsure(&sentence) || not_state || stems(line_text).iter().any(|s| stale.contains(s)) || rejected.iter().any(|(_, t)| turned_down(t)) {
             continue;
         }
         kept.push((topic, line_text.to_string()));
@@ -477,12 +458,22 @@ mod tests {
     }
 
     fn answer(lines: &[(&str, &str, &str)]) -> String {
-        let memories: Vec<Value> = lines.iter().map(|(evidence, topic, text)| serde_json::json!({"evidence": evidence, "topic": topic, "text": text})).collect();
+        let memories: Vec<Value> =
+            lines.iter().map(|(evidence, topic, text)| serde_json::json!({"evidence": evidence, "topic": topic, "text": text})).collect();
         serde_json::json!({ "memories": memories }).to_string()
     }
 
     fn inferred(topic: &str, text: &str, source: &str) -> Entry {
-        Entry { id: topic.into(), text: text.into(), kind: Kind::Inferred, topic: topic.into(), source: Some(source.into()), date: at(20).date_naive(), person: None, notes: Vec::new() }
+        Entry {
+            id: topic.into(),
+            text: text.into(),
+            kind: Kind::Inferred,
+            topic: topic.into(),
+            source: Some(source.into()),
+            date: at(20).date_naive(),
+            person: None,
+            notes: Vec::new(),
+        }
     }
 
     fn added(changes: &[Change]) -> Vec<&Proposal> {
@@ -520,7 +511,14 @@ mod tests {
         let first = "# Tez\n\nTezin ikinci bölümünü yazıyorum. İHA için X8 gövdesi önde.";
         f.note("notes/tez.md", first);
         f.note("notes/bütçe.md", "# Bütçe\n\nProje bütçesi onaylandı.");
-        f.infer("notes/tez.md", &answer(&[("Tezin ikinci bölümünü yazıyorum", "tez", "Tezin ikinci bölümünü yazıyor."), ("X8 gövdesi önde", "iha-govde", "İHA gövdesinde X8 önde.")]), 20);
+        f.infer(
+            "notes/tez.md",
+            &answer(&[
+                ("Tezin ikinci bölümünü yazıyorum", "tez", "Tezin ikinci bölümünü yazıyor."),
+                ("X8 gövdesi önde", "iha-govde", "İHA gövdesinde X8 önde."),
+            ]),
+            20,
+        );
         f.infer("notes/bütçe.md", &answer(&[("Proje bütçesi onaylandı", "butce", "Proje bütçesi onaylandı.")]), 20);
         assert_eq!(f.state().len(), 3);
 
@@ -545,10 +543,18 @@ mod tests {
         assert_eq!(got.len(), 1, "nothing dropped: {got:?}");
         let bike = [inferred("bisiklet", "Bisiklet tamirde.", "notes/Bisiklet.md#0000")];
         let note = "# Bisiklet\n\nZincir yağı: kuru hava için wax, yağmur için ıslak yağ.";
-        let got = changes(&answer(&[("kuru hava için wax", "bisiklet", "Bisiklet tamirde, zincir için wax seçildi.")]), "notes/Bisiklet.md", "1", note, &bike, &[]);
+        let got =
+            changes(&answer(&[("kuru hava için wax", "bisiklet", "Bisiklet tamirde, zincir için wax seçildi.")]), "notes/Bisiklet.md", "1", note, &bike, &[]);
         assert_eq!(got, [Change::Forget { topic: "bisiklet".into(), reason: crate::recall::apply::SOURCE_CHANGED.into() }]);
         // The same line again is no change at all (the archive does not fill up with copies).
-        let same = changes(&answer(&[("Proje bütçesi onaylandı", "butce", "Proje bütçesi onaylandı.")]), "notes/bütçe.md", "ffffffff", "Proje bütçesi onaylandı.", &current, &[]);
+        let same = changes(
+            &answer(&[("Proje bütçesi onaylandı", "butce", "Proje bütçesi onaylandı.")]),
+            "notes/bütçe.md",
+            "ffffffff",
+            "Proje bütçesi onaylandı.",
+            &current,
+            &[],
+        );
         assert!(same.is_empty(), "{same:?}");
 
         f.infer("notes/tez.md", &raw, 21);
@@ -600,28 +606,45 @@ mod tests {
         assert_eq!((p[0].role, p[0].kind, p[0].person.as_deref(), p[0].source.as_deref()), (Role::State, Kind::Inferred, None, Some("iha/İHA.md#1234abcd")));
         // Reference, how-to and recipe notes are not a state, whatever the model quotes.
         let notes = "# Bakım\n\nMonstera haftada bir sulanır. Soğanı kavur. Mercimeği ekle. 25 dakika pişir.";
-        let raw = answer(&[("Monstera haftada bir sulanır", "monstera", "Monstera sulanıyor."), ("# Bakım", "bakim", "Bakım notları var."), ("Soğanı kavur. Mercimeği ekle. 25 dakika pişir.", "corba", "Çorba yapıyor.")]);
+        let raw = answer(&[
+            ("Monstera haftada bir sulanır", "monstera", "Monstera sulanıyor."),
+            ("# Bakım", "bakim", "Bakım notları var."),
+            ("Soğanı kavur. Mercimeği ekle. 25 dakika pişir.", "corba", "Çorba yapıyor."),
+        ]);
         assert!(changes(&raw, "notes/Bakım.md", "1234abcd", notes, &[], &[]).is_empty());
         // A bare list, someone's news and a daily note's evening are not the user's state; the
         // daily note's real progress is.
         let lists = "# Ev\n\nSüt, yumurta, ekmek, domates. Yönetici aidatı artırmış.";
-        let raw = answer(&[("Süt, yumurta, ekmek, domates", "market", "Süt, yumurta, ekmek ve domates alınacak."), ("Yönetici aidatı artırmış", "aidat", "Aidat arttı.")]);
+        let raw = answer(&[
+            ("Süt, yumurta, ekmek, domates", "market", "Süt, yumurta, ekmek ve domates alınacak."),
+            ("Yönetici aidatı artırmış", "aidat", "Aidat arttı."),
+        ]);
         assert!(changes(&raw, "notes/Ev.md", "1234abcd", lists, &[], &[]).is_empty());
         let day = "# 23 Ekim\n\nTez taslağını danışmanıma gönderdim. Akşam arkadaşlarla yemeğe çıktık.";
-        let raw = answer(&[("Tez taslağını danışmanıma gönderdim", "tez", "Tez taslağını danışmanına gönderdi."), ("Akşam arkadaşlarla yemeğe çıktık", "aksam", "Arkadaşlarla yemeğe çıktı.")]);
+        let raw = answer(&[
+            ("Tez taslağını danışmanıma gönderdim", "tez", "Tez taslağını danışmanına gönderdi."),
+            ("Akşam arkadaşlarla yemeğe çıktık", "aksam", "Arkadaşlarla yemeğe çıktı."),
+        ]);
         let got = changes(&raw, "daily/2026-10-23.md", "1234abcd", day, &[], &[]);
         assert_eq!(added(&got).iter().map(|p| p.topic.as_str()).collect::<Vec<_>>(), ["tez"], "{got:?}");
         // Someone else's news is not written; the note's own subject and the user's state are.
         let team = "# Website\n\nApparently Sam is leaving. Priya got promoted. Website is live now.";
-        let raw = answer(&[("Apparently Sam is leaving", "sam", "Sam is leaving."), ("Priya got promoted", "priya", "Priya got promoted."), ("Website is live now", "website", "Website is live now.")]);
+        let raw = answer(&[
+            ("Apparently Sam is leaving", "sam", "Sam is leaving."),
+            ("Priya got promoted", "priya", "Priya got promoted."),
+            ("Website is live now", "website", "Website is live now."),
+        ]);
         let got = changes(&raw, "notes/Website.md", "1234abcd", team, &[], &[]);
         assert_eq!(added(&got).iter().map(|p| p.topic.as_str()).collect::<Vec<_>>(), ["website"], "{got:?}");
         // Not JSON: nothing changes (the note's lines are not dropped for a broken answer).
         let current = [inferred("iha-govde", "X8 önde.", "iha/İHA.md#0000")];
         assert!(changes("not json", "iha/İHA.md", "1234abcd", text, &current, &[]).is_empty());
         // At most three lines from one note: one note cannot fill the State file.
-        let many: Vec<(String, String, String)> =
-            ["X8 gövdesini seçtim", "Motor siparişi verildi", "Kanat açıklığı 2 metre", "Talon yedekte"].iter().enumerate().map(|(i, e)| (e.to_string(), format!("t{i}"), format!("Satır {i}."))).collect();
+        let many: Vec<(String, String, String)> = ["X8 gövdesini seçtim", "Motor siparişi verildi", "Kanat açıklığı 2 metre", "Talon yedekte"]
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.to_string(), format!("t{i}"), format!("Satır {i}.")))
+            .collect();
         let many: Vec<(&str, &str, &str)> = many.iter().map(|(a, b, c)| (a.as_str(), b.as_str(), c.as_str())).collect();
         let text = "X8 gövdesini seçtim. Motor siparişi verildi. Kanat açıklığı 2 metre. Talon yedekte.";
         assert_eq!(added(&changes(&answer(&many), "iha/İHA.md", "1234abcd", text, &[], &[])).len(), 3);
@@ -631,7 +654,11 @@ mod tests {
     fn the_state_file_says_when_it_was_updated() {
         let f = Fixture::new();
         f.note("notes/tez.md", "# Tez\n\nTezin ikinci bölümünü yazıyorum. Bütçe onaylandı.");
-        let n = f.infer("notes/tez.md", &answer(&[("Tezin ikinci bölümünü yazıyorum", "tez", "Tezin ikinci bölümünü yazıyor."), ("Bütçe onaylandı", "butce", "Bütçe onaylandı.")]), 24);
+        let n = f.infer(
+            "notes/tez.md",
+            &answer(&[("Tezin ikinci bölümünü yazıyorum", "tez", "Tezin ikinci bölümünü yazıyor."), ("Bütçe onaylandı", "butce", "Bütçe onaylandı.")]),
+            24,
+        );
         assert_eq!(n, 2);
         stamp(&f.vault, n, at(24), Lang::Tr).unwrap();
         let text = f.read("Durum.md");

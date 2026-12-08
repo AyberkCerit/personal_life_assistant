@@ -233,7 +233,15 @@ mod tests {
         }
         let mut kept: Vec<String> = std::fs::read_dir(&data).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
         kept.sort();
-        assert_eq!(kept, ["pla-damaged-20261006-100000-2.db", "pla-damaged-20261006-100000-2.db-wal", "pla-damaged-20261006-100000.db", "pla-damaged-20261006-100000.db-wal"]);
+        assert_eq!(
+            kept,
+            [
+                "pla-damaged-20261006-100000-2.db",
+                "pla-damaged-20261006-100000-2.db-wal",
+                "pla-damaged-20261006-100000.db",
+                "pla-damaged-20261006-100000.db-wal"
+            ]
+        );
         assert_eq!(std::fs::read_to_string(data.join("pla-damaged-20261006-100000.db")).unwrap(), "birinci");
     }
 }

@@ -53,7 +53,11 @@ impl Persona {
 
     /// The name the assistant answers to.
     pub fn name(&self) -> &str {
-        if self.name.is_empty() { "PLA" } else { &self.name }
+        if self.name.is_empty() {
+            "PLA"
+        } else {
+            &self.name
+        }
     }
 }
 

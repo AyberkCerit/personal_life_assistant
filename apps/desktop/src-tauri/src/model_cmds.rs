@@ -10,8 +10,8 @@ use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::{app_root, bundled_server, update_settings, AppState};
-use crate::worker::Command;
 use crate::errors::{own_code, ue, UserError};
+use crate::worker::Command;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct InstalledModel {

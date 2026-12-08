@@ -170,8 +170,7 @@ pub fn export_data(state: State<AppState>, dir: String, lang: String) -> Result<
     let mut written = Vec::new();
     for (name, text) in [(tasks_name, tasks), (metrics_name, metrics)] {
         let path = dir.join(name);
-        pla_core::fs_atomic::write_atomic(&path, text.as_bytes())
-            .map_err(|e| own_code("not_writable", dir.display(), crate::wizard::write_failure(&e)))?;
+        pla_core::fs_atomic::write_atomic(&path, text.as_bytes()).map_err(|e| own_code("not_writable", dir.display(), crate::wizard::write_failure(&e)))?;
         written.push(path.to_string_lossy().into_owned());
     }
     Ok(written)

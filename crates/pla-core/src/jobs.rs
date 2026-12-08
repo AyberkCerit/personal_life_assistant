@@ -310,7 +310,8 @@ mod tests {
 
     fn titles(dir: &Path) -> Vec<String> {
         let conn = Connection::open(dir.join("pla.db")).unwrap();
-        let mut t: Vec<String> = conn.prepare("SELECT title FROM task ORDER BY title").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        let mut t: Vec<String> =
+            conn.prepare("SELECT title FROM task ORDER BY title").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
         t.sort();
         t
     }

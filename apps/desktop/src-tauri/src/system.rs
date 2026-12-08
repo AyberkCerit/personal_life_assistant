@@ -169,7 +169,7 @@ mod tests {
     #[test]
     fn no_supply_information_counts_as_ac_power() {
         assert!(parse_power_supply_online(&[])); // desktop PC without /sys/class/power_supply
-        // a desktop whose only supply is a wireless mouse's battery
+                                                 // a desktop whose only supply is a wireless mouse's battery
         assert!(parse_power_supply_online(&[("hidpp_battery_0/type".into(), "Battery".into())]));
     }
 

@@ -67,9 +67,7 @@ impl Role {
     pub fn from_file_name(name: &str) -> Option<Role> {
         let stem = name.strip_suffix(".md").or_else(|| name.strip_suffix(".MD")).unwrap_or(name);
         let wanted = index::key(stem);
-        Role::ALL
-            .into_iter()
-            .find(|r| [Lang::Tr, Lang::En].iter().any(|l| index::key(r.name(*l)) == wanted))
+        Role::ALL.into_iter().find(|r| [Lang::Tr, Lang::En].iter().any(|l| index::key(r.name(*l)) == wanted))
     }
 }
 
@@ -183,7 +181,16 @@ fn parse_line(body: &str, person: &Option<String>) -> Entry {
     }
     // A hand-written line has no date; the minimum date marks "unknown".
     let id: String = content_hash(topic_key(body).as_bytes()).chars().take(8).collect();
-    Entry { id, text: body.to_string(), kind: Kind::Manual, topic: topic_key(body), source: None, date: NaiveDate::MIN, person: person.clone(), notes: Vec::new() }
+    Entry {
+        id,
+        text: body.to_string(),
+        kind: Kind::Manual,
+        topic: topic_key(body),
+        source: None,
+        date: NaiveDate::MIN,
+        person: person.clone(),
+        notes: Vec::new(),
+    }
 }
 
 /// One piece of a memory file, in file order.
@@ -192,7 +199,10 @@ pub enum Block {
     /// A line kept verbatim: paragraph, blank line, `#`/`###` heading, fenced code, ...
     Raw(String),
     /// A People section heading: the whole line as written (`## [[Deniz]]`) and the person's name.
-    Person { raw: String, name: String },
+    Person {
+        raw: String,
+        name: String,
+    },
     Entry(Entry),
 }
 
@@ -472,18 +482,26 @@ Serbest paragraf.
 
     #[test]
     fn a_pla_line_is_rewritten_canonically_and_missing_marker_is_added() {
-        let md = format!("---
+        let md = format!(
+            "---
 tags: [a]
 ---
 # Hakkımda
 
 {SAID}
-");
+"
+        );
         let out = render_doc(&parse_doc(Role::About, &md), Lang::Tr);
-        assert_eq!(out, md.replace("tags: [a]
-", "tags: [a]
+        assert_eq!(
+            out,
+            md.replace(
+                "tags: [a]
+",
+                "tags: [a]
 pla_generated: true
-"));
+"
+            )
+        );
     }
 
     #[test]
