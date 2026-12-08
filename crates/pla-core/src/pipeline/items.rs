@@ -341,13 +341,17 @@ fn load_existing(conn: &Connection, block_id: &str, vanished_since: &str) -> rus
         .collect::<Result<_, _>>()?;
     let metrics: Vec<Existing> = conn
         .prepare(&format!("SELECT metric_id, COALESCE(item_signature, ''), user_modified FROM metric_record WHERE origin = 'extracted' AND {SOURCES}"))?
-        .query_map([block_id, vanished_since], |r| Ok(Existing { item: ItemRef::Metric(r.get(0)?), signature: r.get(1)?, user_owned: r.get(2)?, claimed: false }))?
+        .query_map([block_id, vanished_since], |r| {
+            Ok(Existing { item: ItemRef::Metric(r.get(0)?), signature: r.get(1)?, user_owned: r.get(2)?, claimed: false })
+        })?
         .collect::<Result<_, _>>()?;
     out.extend(metrics);
     // A routine the user edited or paused is theirs.
     let routines: Vec<Existing> = conn
         .prepare(&format!("SELECT routine_id, COALESCE(item_signature, ''), user_modified OR paused FROM routine WHERE origin = 'extracted' AND {SOURCES}"))?
-        .query_map([block_id, vanished_since], |r| Ok(Existing { item: ItemRef::Routine(r.get(0)?), signature: r.get(1)?, user_owned: r.get(2)?, claimed: false }))?
+        .query_map([block_id, vanished_since], |r| {
+            Ok(Existing { item: ItemRef::Routine(r.get(0)?), signature: r.get(1)?, user_owned: r.get(2)?, claimed: false })
+        })?
         .collect::<Result<_, _>>()?;
     out.extend(routines);
     Ok(out)

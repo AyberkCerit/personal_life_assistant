@@ -199,14 +199,35 @@ pub fn answer_language(question: &str, earlier: Option<&str>, ui: &str) -> &'sta
 /// spec 2026-10-18). Folded as `index::loose_words` reads them: no Turkish letters ("değil" is
 /// "degil").
 const UNSURE_WORDS: &[&str] = &[
-    "belki", "sanirim", "galiba", "herhalde", "muhtemelen", "acaba", "olabilir", "keske", "eger", "degil", "dusunuyorum", "planliyorum", "maybe", "might",
-    "perhaps", "probably", "guess", "think", "not", "never", "if", "unless", "wish", "let",
+    "belki",
+    "sanirim",
+    "galiba",
+    "herhalde",
+    "muhtemelen",
+    "acaba",
+    "olabilir",
+    "keske",
+    "eger",
+    "degil",
+    "dusunuyorum",
+    "planliyorum",
+    "maybe",
+    "might",
+    "perhaps",
+    "probably",
+    "guess",
+    "think",
+    "not",
+    "never",
+    "if",
+    "unless",
+    "wish",
+    "let",
 ];
 
 /// The question particle, alone or with its person ending ("mı", "misin", "muyuz").
-const QUESTION_WORDS: &[&str] = &[
-    "mi", "mu", "misin", "musun", "miyim", "muyum", "miyiz", "muyuz", "misiniz", "musunuz", "midir", "mudur", "miydi", "muydu", "miymis", "muymus",
-];
+const QUESTION_WORDS: &[&str] =
+    &["mi", "mu", "misin", "musun", "miyim", "muyum", "miyiz", "muyuz", "misiniz", "musunuz", "midir", "mudur", "miydi", "muydu", "miymis", "muymus"];
 
 /// Conditional and wish endings ("yaparsa", "gelirse", "yapsam"), on words of five letters or
 /// more so "masa" or "sen" stay out; and the "let us" ending ("yapalım", "gidelim") on six or more.
@@ -265,7 +286,10 @@ pub fn is_general(sentence: &str) -> bool {
 pub fn is_hearsay(sentence: &str) -> bool {
     let words = crate::index::loose_words(sentence);
     let heard = words.windows(2).enumerate().any(|(i, p)| p[0] == "i" && p[1] == "heard" && words.get(i + 2).is_none_or(|w| w != "back"));
-    if heard || words.iter().any(|w| EN_HEARSAY.contains(&w.as_str())) || words.windows(2).any(|p| EN_HEARSAY_PAIRS.iter().any(|q| p[0] == q[0] && p[1] == q[1])) {
+    if heard
+        || words.iter().any(|w| EN_HEARSAY.contains(&w.as_str()))
+        || words.windows(2).any(|p| EN_HEARSAY_PAIRS.iter().any(|q| p[0] == q[0] && p[1] == q[1]))
+    {
         return true;
     }
     sentence.split([',', ';', '.', '!', '\n']).any(|clause| {
@@ -290,7 +314,28 @@ const EN_HEARSAY: &[&str] = &["apparently", "reportedly", "supposedly", "alleged
 /// Two-word hearsay markers ("word is", "they say").
 const EN_HEARSAY_PAIRS: &[[&str; 2]] = &[["word", "is"], ["they", "say"], ["heard", "that"]];
 /// Words that open an English sentence without naming anyone.
-const NOT_NAMES: &[&str] = &["the", "this", "that", "these", "those", "it", "a", "an", "there", "here", "next", "now", "today", "everything", "nothing", "all", "my", "our", "we", "i"];
+const NOT_NAMES: &[&str] = &[
+    "the",
+    "this",
+    "that",
+    "these",
+    "those",
+    "it",
+    "a",
+    "an",
+    "there",
+    "here",
+    "next",
+    "now",
+    "today",
+    "everything",
+    "nothing",
+    "all",
+    "my",
+    "our",
+    "we",
+    "i",
+];
 /// Verbs a piece of news about someone follows their name with ("Mia is moving", "Jack got").
 const PEOPLE_VERBS: &[&str] = &["is", "was", "got", "gets", "has", "had", "left", "quit", "joined", "moved", "married", "retired", "started", "became", "will"];
 /// The user in an English sentence.
@@ -313,7 +358,8 @@ pub fn is_list(sentence: &str) -> bool {
 }
 
 /// Parts of a day, folded: a sentence that names one tells what happened then.
-const DAY_PARTS: &[&str] = &["sabah", "sabahleyin", "ogle", "ogleden", "oglen", "aksam", "aksamleyin", "gece", "geceleyin", "morning", "afternoon", "evening", "tonight"];
+const DAY_PARTS: &[&str] =
+    &["sabah", "sabahleyin", "ogle", "ogleden", "oglen", "aksam", "aksamleyin", "gece", "geceleyin", "morning", "afternoon", "evening", "tonight"];
 
 /// Whether a sentence tells what happened at one part of a day ("Akşam yemeğe çıktık", "in the
 /// morning"): a diary line, not where the user's work stands.
@@ -352,7 +398,9 @@ mod tests {
         for s in ["Geçmiş projeler arşivde.", "Motor siparişi verildi.", "Raporu teslim ettim."] {
             assert!(!is_hearsay(s), "{s}");
         }
-        for s in ["Apparently Sam is leaving the company.", "I heard the gym is closing.", "Word is the club moves to Fridays.", "Rumour has it the fees go up."] {
+        for s in
+            ["Apparently Sam is leaving the company.", "I heard the gym is closing.", "Word is the club moves to Fridays.", "Rumour has it the fees go up."]
+        {
             assert!(is_hearsay(s), "{s}");
         }
         for s in ["I'm helping Sam with his thesis.", "I heard back from the university and got in.", "Our word count is at 4000."] {
@@ -361,7 +409,14 @@ mod tests {
         for s in ["Priya got promoted.", "Jack got engaged last week.", "Mia is moving to Lisbon."] {
             assert!(is_person_news(s), "{s}");
         }
-        for s in ["Bike rack is installed.", "Our team is moving offices.", "I got the job.", "Cabinets arrived and are installed.", "The website is live now.", "Tom's wedding is in May and I wrote the speech."] {
+        for s in [
+            "Bike rack is installed.",
+            "Our team is moving offices.",
+            "I got the job.",
+            "Cabinets arrived and are installed.",
+            "The website is live now.",
+            "Tom's wedding is in May and I wrote the speech.",
+        ] {
             assert!(!is_person_news(s), "{s}");
         }
         for s in ["Passport, charger, two shirts, sunscreen.", "Süt, yumurta, ekmek, domates."] {

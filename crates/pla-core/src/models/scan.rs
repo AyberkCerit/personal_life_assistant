@@ -193,11 +193,8 @@ fn inspect(path: &Path, source: Source, ollama_name: Option<String>) -> Option<F
     }
     let entry = super::catalog::recommended();
     let recommended = source == Source::Pla && file_name.eq_ignore_ascii_case(entry.file_name) && size == entry.size;
-    let name = if recommended {
-        entry.name.to_owned()
-    } else {
-        ollama_name.or(header.name.clone()).unwrap_or_else(|| file_name.trim_end_matches(".gguf").to_owned())
-    };
+    let name =
+        if recommended { entry.name.to_owned() } else { ollama_name.or(header.name.clone()).unwrap_or_else(|| file_name.trim_end_matches(".gguf").to_owned()) };
     Some(FoundModel { path: path.to_path_buf(), name, source, size, architecture: header.architecture, size_label: header.size_label, recommended })
 }
 
@@ -423,7 +420,10 @@ mod tests {
         let p = tmp.path().join("m.gguf");
         put(&p, &chat("qwen2", "Qwen2.5 7B Instruct"));
         let h = read_header(&p).unwrap();
-        assert_eq!(h, Header { architecture: Some("qwen2".into()), name: Some("Qwen2.5 7B Instruct".into()), size_label: Some("4B".into()), is_embedding: false });
+        assert_eq!(
+            h,
+            Header { architecture: Some("qwen2".into()), name: Some("Qwen2.5 7B Instruct".into()), size_label: Some("4B".into()), is_embedding: false }
+        );
     }
 
     #[test]
@@ -524,10 +524,16 @@ mod tests {
         let models = tmp.path().join("ollama");
         let digest = "a".repeat(64);
         put(&models.join(format!("blobs/sha256-{digest}")), &chat("gemma3", "Gemma 3 4b It"));
-        let manifest = format!(r#"{{"layers":[{{"mediaType":"application/vnd.ollama.image.template","digest":"sha256:{}"}},{{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:{digest}"}}]}}"#, "b".repeat(64));
+        let manifest = format!(
+            r#"{{"layers":[{{"mediaType":"application/vnd.ollama.image.template","digest":"sha256:{}"}},{{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:{digest}"}}]}}"#,
+            "b".repeat(64)
+        );
         put(&models.join("manifests/registry.ollama.ai/library/gemma3/4b"), manifest.as_bytes());
         put(&models.join("manifests/registry.ollama.ai/someone/tuned/latest"), manifest.as_bytes());
-        put(&models.join("manifests/registry.ollama.ai/library/evil/x"), br#"{"layers":[{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:../../etc"}]}"#);
+        put(
+            &models.join("manifests/registry.ollama.ai/library/evil/x"),
+            br#"{"layers":[{"mediaType":"application/vnd.ollama.image.model","digest":"sha256:../../etc"}]}"#,
+        );
         let found = scan(&[(Source::Ollama, models)]);
         assert_eq!(found.len(), 1, "one blob, however many tags point at it");
         assert!(["gemma3:4b", "someone/tuned:latest"].contains(&found[0].name.as_str()));
@@ -566,6 +572,13 @@ mod tests {
             _ => None,
         };
         let places = known_places(&env, None, Some(Path::new("/pla/models")));
-        assert_eq!(places, [(Source::Pla, PathBuf::from("/pla/models")), (Source::Ollama, PathBuf::from("/data/ollama")), (Source::HuggingFace, PathBuf::from("/data/hf/hub"))]);
+        assert_eq!(
+            places,
+            [
+                (Source::Pla, PathBuf::from("/pla/models")),
+                (Source::Ollama, PathBuf::from("/data/ollama")),
+                (Source::HuggingFace, PathBuf::from("/data/hf/hub"))
+            ]
+        );
     }
 }

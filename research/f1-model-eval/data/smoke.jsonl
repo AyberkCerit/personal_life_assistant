@@ -1,0 +1,6 @@
+{"id": "tr-001", "lang": "tr", "ref": "2026-10-06", "text": "yarın 9da dişçi var", "expected": [{"t": "action", "d": 1, "time": "09:00", "kw": ["dişçi"]}]}
+{"id": "tr-002", "lang": "tr", "ref": "2026-10-06", "text": "Perşembe öğleden sonra 4'te tez danışmanımla görüşme.", "expected": [{"t": "action", "d": 2, "time": "16:00", "kw": ["danışman", "görüşme"]}]}
+{"id": "tr-003", "lang": "tr", "ref": "2026-10-06", "text": "Cuma akşam 8'de Zeynep'in düğünü.", "expected": [{"t": "action", "d": 3, "time": "20:00", "kw": ["düğün"]}]}
+{"id": "en-098", "lang": "en", "ref": "2026-10-06", "text": "slept 6h last nite", "expected": [{"t": "metric", "kind": "sleep", "value": 6, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "en-099", "lang": "en", "ref": "2026-10-06", "text": "DRANK 3 GLASSES OF WATER TODAY", "expected": [{"t": "metric", "kind": "water", "value": 750, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-100", "lang": "en", "ref": "2026-10-06", "text": "dentist thurs", "expected": [{"t": "action", "d": 2, "time": null, "kw": ["dentist"]}]}

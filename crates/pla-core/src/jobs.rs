@@ -121,7 +121,7 @@ pub fn backup(conn: &Connection, vault_root: &Path, today: NaiveDate) -> Result<
     let target = dir.join(format!("pla-{}.db", today.format("%Y-%m-%d")));
     let partial = dir.join(format!("pla-{}.db.partial", today.format("%Y-%m-%d")));
     let _ = std::fs::remove_file(&partial);
-    conn.backup(rusqlite::MAIN_DB, &partial, None)?;
+    conn.backup(rusqlite::MAIN_DB, &partial, None::<fn(rusqlite::backup::Progress)>)?;
     std::fs::rename(&partial, &target)?;
 
     // FR-BKP-002: keep the newest 7 of PLA's own backup files; nothing else in the folder is touched.
@@ -310,7 +310,8 @@ mod tests {
 
     fn titles(dir: &Path) -> Vec<String> {
         let conn = Connection::open(dir.join("pla.db")).unwrap();
-        let mut t: Vec<String> = conn.prepare("SELECT title FROM task ORDER BY title").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        let mut t: Vec<String> =
+            conn.prepare("SELECT title FROM task ORDER BY title").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
         t.sort();
         t
     }

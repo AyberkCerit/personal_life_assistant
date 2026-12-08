@@ -2,11 +2,11 @@
 
 use std::sync::Mutex;
 
+use crate::errors::ue;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, Wry};
 use tauri_plugin_autostart::ManagerExt;
-use crate::errors::ue;
 
 /// The check items of the current menu, so a change made in the window also updates the tray
 /// (final review I4); replaced when the menu is rebuilt in another language.

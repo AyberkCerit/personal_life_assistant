@@ -90,7 +90,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // NFR-PERF-012: background jobs use at most N−1 logical cores
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1);
     let threads = ServerConfig::new("x".into(), "y".into()).threads as usize;
-    rows.push(Row { id: "NFR-PERF-012", what: format!("model threads of {cores} logical cores (indexer: 1)"), value: threads as f64, unit: "cores", limit: (cores - 1) as f64 });
+    rows.push(Row {
+        id: "NFR-PERF-012",
+        what: format!("model threads of {cores} logical cores (indexer: 1)"),
+        value: threads as f64,
+        unit: "cores",
+        limit: (cores - 1) as f64,
+    });
 
     if with_model {
         let bin = PathBuf::from(std::env::var("PLA_LLAMA_SERVER")?);
@@ -126,7 +132,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
             notes.push(ms);
         }
-        rows.push(Row { id: "NFR-PERF-009", what: format!("extraction of a 10-block note, {threads} threads (5 runs)"), value: p95(notes) / 1000.0, unit: "s", limit: 60.0 });
+        rows.push(Row {
+            id: "NFR-PERF-009",
+            what: format!("extraction of a 10-block note, {threads} threads (5 runs)"),
+            value: p95(notes) / 1000.0,
+            unit: "s",
+            limit: 60.0,
+        });
 
         // NFR-PERF-010 (SRS 1.3): the first answer token once the panel's read-ahead is done; a
         // question that calls a tool reads its result too, so the two are kept apart
@@ -134,18 +146,35 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let first_token = |host: &mut ModelHost, q: &str| -> (f64, bool) {
             let started = Instant::now();
             let mut first: Option<f64> = None;
-            let answered = pla_core::qa::engine::answer(host, &env, &pla_core::qa::engine::Question { text: q, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Default::default() }, &AtomicBool::new(false), &mut |p| {
-                if matches!(p, pla_core::qa::engine::Progress::Token(_)) && first.is_none() {
-                    first = Some(started.elapsed().as_secs_f64() * 1000.0);
-                }
-            });
+            let answered = pla_core::qa::engine::answer(
+                host,
+                &env,
+                &pla_core::qa::engine::Question { text: q, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Default::default() },
+                &AtomicBool::new(false),
+                &mut |p| {
+                    if matches!(p, pla_core::qa::engine::Progress::Token(_)) && first.is_none() {
+                        first = Some(started.elapsed().as_secs_f64() * 1000.0);
+                    }
+                },
+            );
             (first.unwrap_or(f64::NAN), answered.is_ok_and(|a| !a.tools.is_empty()))
         };
-        let questions = ["Bu hafta neler yaptım?", "Proje toplantısında ne karar verdik?", "Kitap notlarımda neler var?", "Sınav ne zaman?", "Bütçe hakkında ne yazdım?"];
+        let questions =
+            ["Bu hafta neler yaptım?", "Proje toplantısında ne karar verdik?", "Kitap notlarımda neler var?", "Sınav ne zaman?", "Bütçe hakkında ne yazdım?"];
         let (mut ahead, mut plain, mut with_tool) = (Vec::new(), Vec::new(), Vec::new());
         for i in 0..10 {
             host.stop(); // the panel opens with no model loaded: the read-ahead starts it
-            let (ms, warmed) = time(|| pla_core::qa::engine::warm(&mut host, &dbs.cache, &Default::default(), now, &pla_core::recall::Recall::default(), "memory", &AtomicBool::new(false)));
+            let (ms, warmed) = time(|| {
+                pla_core::qa::engine::warm(
+                    &mut host,
+                    &dbs.cache,
+                    &Default::default(),
+                    now,
+                    &pla_core::recall::Recall::default(),
+                    "memory",
+                    &AtomicBool::new(false),
+                )
+            });
             warmed?;
             ahead.push(ms);
             let (ms, tool) = first_token(&mut host, questions[i % questions.len()]);
@@ -155,18 +184,42 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 plain.push(ms)
             }
         }
-        rows.push(Row { id: "—", what: format!("read-ahead when the panel opens, model not loaded, {threads} threads (10 runs)"), value: p95(ahead) / 1000.0, unit: "s", limit: f64::INFINITY });
+        rows.push(Row {
+            id: "—",
+            what: format!("read-ahead when the panel opens, model not loaded, {threads} threads (10 runs)"),
+            value: p95(ahead) / 1000.0,
+            unit: "s",
+            limit: f64::INFINITY,
+        });
         let n = (plain.len(), with_tool.len());
         if !plain.is_empty() {
-            rows.push(Row { id: "NFR-PERF-010", what: format!("first answer token after the read-ahead, no tool ({} runs)", n.0), value: p95(plain) / 1000.0, unit: "s", limit: 45.0 });
+            rows.push(Row {
+                id: "NFR-PERF-010",
+                what: format!("first answer token after the read-ahead, no tool ({} runs)", n.0),
+                value: p95(plain) / 1000.0,
+                unit: "s",
+                limit: 45.0,
+            });
         }
         if !with_tool.is_empty() {
-            rows.push(Row { id: "NFR-PERF-010", what: format!("first answer token after the read-ahead, a tool ({} runs)", n.1), value: p95(with_tool) / 1000.0, unit: "s", limit: 70.0 });
+            rows.push(Row {
+                id: "NFR-PERF-010",
+                what: format!("first answer token after the read-ahead, a tool ({} runs)", n.1),
+                value: p95(with_tool) / 1000.0,
+                unit: "s",
+                limit: 70.0,
+            });
         }
         // without the read-ahead (a question asked the moment the panel opens), for the record
         host.stop();
         let (cold, _) = first_token(&mut host, questions[3]);
-        rows.push(Row { id: "—", what: "first answer token with no read-ahead, model not loaded (one run)".into(), value: cold / 1000.0, unit: "s", limit: f64::INFINITY });
+        rows.push(Row {
+            id: "—",
+            what: "first answer token with no read-ahead, model not loaded (one run)".into(),
+            value: cold / 1000.0,
+            unit: "s",
+            limit: f64::INFINITY,
+        });
     }
 
     println!("\n| SRS | measured | p95 | limit | |\n| --- | --- | --- | --- | --- |");

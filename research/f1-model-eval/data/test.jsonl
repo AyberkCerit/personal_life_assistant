@@ -1,0 +1,200 @@
+{"id": "tr-001", "lang": "tr", "ref": "2026-10-06", "text": "yarın 9da dişçi var", "expected": [{"t": "action", "d": 1, "time": "09:00", "kw": ["dişçi"]}]}
+{"id": "tr-002", "lang": "tr", "ref": "2026-10-06", "text": "Perşembe öğleden sonra 4'te tez danışmanımla görüşme.", "expected": [{"t": "action", "d": 2, "time": "16:00", "kw": ["danışman", "görüşme"]}]}
+{"id": "tr-003", "lang": "tr", "ref": "2026-10-06", "text": "Cuma akşam 8'de Zeynep'in düğünü.", "expected": [{"t": "action", "d": 3, "time": "20:00", "kw": ["düğün"]}]}
+{"id": "tr-004", "lang": "tr", "ref": "2026-10-06", "text": "Haftaya perşembe sunumum var.", "expected": [{"t": "action", "d": 9, "time": null, "kw": ["sunum"]}]}
+{"id": "tr-005", "lang": "tr", "ref": "2026-10-06", "text": "İki gün sonra saat 10:30'da kargo gelecek, evde ol.", "expected": [{"t": "action", "d": 2, "time": "10:30", "kw": ["kargo"]}]}
+{"id": "tr-006", "lang": "tr", "ref": "2026-10-06", "text": "Bu akşam 7 buçukta halı saha maçı.", "expected": [{"t": "action", "d": 0, "time": "19:30", "kw": ["maç", "halı"]}]}
+{"id": "tr-007", "lang": "tr", "ref": "2026-10-06", "text": "Pazar sabahı 8'de annemi havalimanından al.", "expected": [{"t": "action", "d": 5, "time": "08:00", "kw": ["havalimanı", "anne"]}]}
+{"id": "tr-008", "lang": "tr", "ref": "2026-10-06", "text": "12 Ekim'de ehliyet sınavı.", "expected": [{"t": "action", "d": "2026-10-12", "time": null, "kw": ["ehliyet"]}]}
+{"id": "tr-009", "lang": "tr", "ref": "2026-10-06", "text": "Yarından sonra rezerve ettiğim kitabı kütüphaneden al.", "expected": [{"t": "action", "d": 2, "time": null, "kw": ["kitap"]}]}
+{"id": "tr-010", "lang": "tr", "ref": "2026-10-06", "text": "Cumartesi 14:00 kuzenimin doğum günü partisi.", "expected": [{"t": "action", "d": 4, "time": "14:00", "kw": ["doğum", "parti"]}]}
+{"id": "tr-011", "lang": "tr", "ref": "2026-10-06", "text": "Çarşamba günü su faturasının son ödeme tarihi.", "expected": [{"t": "action", "d": 1, "time": null, "kw": ["fatura"]}]}
+{"id": "tr-012", "lang": "tr", "ref": "2026-10-06", "text": "4 gün sonra vize görüşmesi, evrakları hazırla.", "expected": [{"t": "action", "d": 4, "time": null, "kw": ["vize", "evrak"]}]}
+{"id": "tr-013", "lang": "tr", "ref": "2026-10-06", "text": "Saat 17:15'te Ahmet'i ara.", "expected": [{"t": "action", "d": 0, "time": "17:15", "kw": ["ahmet"]}]}
+{"id": "tr-014", "lang": "tr", "ref": "2026-10-06", "text": "Pazartesi 8:30'da laboratuvar dersi.", "expected": [{"t": "action", "d": 6, "time": "08:30", "kw": ["laboratuvar", "ders"]}]}
+{"id": "tr-015", "lang": "tr", "ref": "2026-10-06", "text": "Haftaya salı saat 13'te proje sunumu.", "expected": [{"t": "action", "d": 7, "time": "13:00", "kw": ["sunum"]}]}
+{"id": "tr-016", "lang": "tr", "ref": "2026-10-06", "text": "Yarın öğlen 12:30'da kan verme randevusu.", "expected": [{"t": "action", "d": 1, "time": "12:30", "kw": ["kan"]}]}
+{"id": "tr-017", "lang": "tr", "ref": "2026-10-06", "text": "Cuma günü kütüphane kartını yenile.", "expected": [{"t": "action", "d": 3, "time": null, "kw": ["kart"]}]}
+{"id": "tr-018", "lang": "tr", "ref": "2026-10-06", "text": "25 Ekim saat 19:00'da konser.", "expected": [{"t": "action", "d": "2026-10-25", "time": "19:00", "kw": ["konser"]}]}
+{"id": "tr-019", "lang": "tr", "ref": "2026-10-06", "text": "Akşam 10'da ilaç iç.", "expected": [{"t": "action", "d": 0, "time": "22:00", "kw": ["ilaç"]}]}
+{"id": "tr-020", "lang": "tr", "ref": "2026-10-06", "text": "Perşembe günü köpek için veterinerde aşı randevusu var.", "expected": [{"t": "action", "d": 2, "time": null, "kw": ["aşı", "veteriner"]}]}
+{"id": "tr-021", "lang": "tr", "ref": "2026-10-11", "text": "Yarın sabah 9'da ilk iş günüm, erken çık.", "expected": [{"t": "action", "d": 1, "time": "09:00", "kw": ["iş"]}]}
+{"id": "tr-022", "lang": "tr", "ref": "2026-10-11", "text": "Salı 11:00'de ev sahibiyle görüşme.", "expected": [{"t": "action", "d": 2, "time": "11:00", "kw": ["ev sahibi", "görüşme"]}]}
+{"id": "tr-023", "lang": "tr", "ref": "2026-10-11", "text": "Çarşamba akşamı 6'da yoga dersi.", "expected": [{"t": "action", "d": 3, "time": "18:00", "kw": ["yoga"]}]}
+{"id": "tr-024", "lang": "tr", "ref": "2026-10-11", "text": "Cuma günü bilet almayı unutma.", "expected": [{"t": "action", "d": 5, "time": null, "kw": ["bilet"]}]}
+{"id": "tr-025", "lang": "tr", "ref": "2026-10-11", "text": "Haftaya pazartesi kira artışı konuşulacak.", "expected": [{"t": "action", "d": [1, 8], "time": null, "kw": ["kira"]}]}
+{"id": "tr-026", "lang": "tr", "ref": "2026-10-11", "text": "Bugün saat 16'da çamaşırları topla.", "expected": [{"t": "action", "d": 0, "time": "16:00", "kw": ["çamaşır"]}]}
+{"id": "tr-027", "lang": "tr", "ref": "2026-10-11", "text": "Öbür gün 7:45'te servis gelecek.", "expected": [{"t": "action", "d": 2, "time": "07:45", "kw": ["servis"]}]}
+{"id": "tr-028", "lang": "tr", "ref": "2026-10-11", "text": "Perşembe günü saat 3'te toplantı.", "expected": [{"t": "action", "d": 4, "time": ["15:00", "03:00"], "kw": ["toplantı"]}]}
+{"id": "tr-029", "lang": "tr", "ref": "2026-10-11", "text": "1 Kasım'da kurs kaydı başlıyor.", "expected": [{"t": "action", "d": "2026-11-01", "time": null, "kw": ["kurs"]}]}
+{"id": "tr-030", "lang": "tr", "ref": "2026-10-11", "text": "Cumartesi sabah 10'da pazara git.", "expected": [{"t": "action", "d": 6, "time": "10:00", "kw": ["pazar"]}]}
+{"id": "tr-031", "lang": "tr", "ref": "2026-11-20", "text": "Yarın 11'de berber.", "expected": [{"t": "action", "d": 1, "time": "11:00", "kw": ["berber"]}]}
+{"id": "tr-032", "lang": "tr", "ref": "2026-11-20", "text": "Pazartesi sabah erkenden bankaya uğra.", "expected": [{"t": "action", "d": 3, "time": null, "kw": ["banka"]}]}
+{"id": "tr-033", "lang": "tr", "ref": "2026-11-20", "text": "3 Aralık'ta yıllık izin başlıyor.", "expected": [{"t": "action", "d": "2026-12-03", "time": null, "kw": ["izin"]}]}
+{"id": "tr-034", "lang": "tr", "ref": "2026-11-20", "text": "Salı 20:00'de online seminer.", "expected": [{"t": "action", "d": 4, "time": "20:00", "kw": ["seminer"]}]}
+{"id": "tr-035", "lang": "tr", "ref": "2026-11-20", "text": "Pazar akşam 7'de ailece yemek.", "expected": [{"t": "action", "d": 2, "time": "19:00", "kw": ["yemek"]}]}
+{"id": "tr-036", "lang": "tr", "ref": "2026-11-20", "text": "Haftaya cuma sınav sonuçları açıklanacak.", "expected": [{"t": "action", "d": 7, "time": null, "kw": ["sınav"]}]}
+{"id": "tr-037", "lang": "tr", "ref": "2026-11-20", "text": "Çarşamba 9:00'da doktor kontrolü.", "expected": [{"t": "action", "d": 5, "time": "09:00", "kw": ["doktor"]}]}
+{"id": "tr-038", "lang": "tr", "ref": "2026-11-20", "text": "Bugün akşam 9'da çöpü çıkar.", "expected": [{"t": "action", "d": 0, "time": "21:00", "kw": ["çöp"]}]}
+{"id": "tr-039", "lang": "tr", "ref": "2026-11-20", "text": "Perşembe öğlen 12'de İngilizce kursu.", "expected": [{"t": "action", "d": 6, "time": "12:00", "kw": ["kurs", "ingilizce"]}]}
+{"id": "tr-040", "lang": "tr", "ref": "2026-11-20", "text": "10 gün sonra pasaportu teslim al.", "expected": [{"t": "action", "d": 10, "time": null, "kw": ["pasaport"]}]}
+{"id": "tr-041", "lang": "tr", "ref": "2026-10-06", "text": "Dün gece 6 saat 45 dakika uyudum.", "expected": [{"t": "metric", "kind": "sleep", "value": 6.75, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "tr-042", "lang": "tr", "ref": "2026-10-06", "text": "Uykum 8 saat sürdü.", "expected": [{"t": "metric", "kind": "sleep", "value": 8, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "tr-043", "lang": "tr", "ref": "2026-10-06", "text": "Bugün toplam 2,5 litre su.", "expected": [{"t": "metric", "kind": "water", "value": 2500, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-044", "lang": "tr", "ref": "2026-10-06", "text": "6 bardak su içtim bugün.", "expected": [{"t": "metric", "kind": "water", "value": 1500, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-045", "lang": "tr", "ref": "2026-10-06", "text": "Adımsayar 7.200 gösteriyor.", "expected": [{"t": "metric", "kind": "steps", "value": 7200, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-046", "lang": "tr", "ref": "2026-10-06", "text": "Dün 13.500 adım atmışım.", "expected": [{"t": "metric", "kind": "steps", "value": 13500, "d": -1, "sets": null, "reps": null}]}
+{"id": "tr-047", "lang": "tr", "ref": "2026-10-06", "text": "Sabah tartı 82,3.", "expected": [{"t": "metric", "kind": "weight", "value": 82.3, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-048", "lang": "tr", "ref": "2026-10-06", "text": "Kilom 76'ya düştü!", "expected": [{"t": "metric", "kind": "weight", "value": 76, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-049", "lang": "tr", "ref": "2026-10-06", "text": "Leg press 4x12 120 kilo.", "expected": [{"t": "metric", "kind": "workout", "value": 120, "d": 0, "sets": 4, "reps": 12}]}
+{"id": "tr-050", "lang": "tr", "ref": "2026-10-06", "text": "Bugün 5x5 squat yaptım, 90 kg.", "expected": [{"t": "metric", "kind": "workout", "value": 90, "d": 0, "sets": 5, "reps": 5}]}
+{"id": "tr-051", "lang": "tr", "ref": "2026-10-06", "text": "Dün akşam 3 set 10 tekrar biceps curl, 15 kg.", "expected": [{"t": "metric", "kind": "workout", "value": 15, "d": -1, "sets": 3, "reps": 10}]}
+{"id": "tr-052", "lang": "tr", "ref": "2026-10-06", "text": "Evvelki gece 5 saat uyudum.", "expected": [{"t": "metric", "kind": "sleep", "value": 5, "d": [-2, -1], "sets": null, "reps": null}]}
+{"id": "tr-053", "lang": "tr", "ref": "2026-10-11", "text": "Bu hafta sonu ancak 4 bardak su içebildim.", "expected": [{"t": "metric", "kind": "water", "value": 1000, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-054", "lang": "tr", "ref": "2026-10-11", "text": "Bugün 20 bin adım! Rekor.", "expected": [{"t": "metric", "kind": "steps", "value": 20000, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-055", "lang": "tr", "ref": "2026-10-11", "text": "Dün 7 saat uyumuşum.", "expected": [{"t": "metric", "kind": "sleep", "value": 7, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "tr-056", "lang": "tr", "ref": "2026-10-11", "text": "Cuma günü 80 kiloydum.", "expected": [{"t": "metric", "kind": "weight", "value": 80, "d": -2, "sets": null, "reps": null}]}
+{"id": "tr-057", "lang": "tr", "ref": "2026-10-11", "text": "4x20 mekik çektim.", "expected": [{"t": "metric", "kind": "workout", "value": null, "d": 0, "sets": 4, "reps": 20}]}
+{"id": "tr-058", "lang": "tr", "ref": "2026-10-11", "text": "750 ml su içtim.", "expected": [{"t": "metric", "kind": "water", "value": 750, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-059", "lang": "tr", "ref": "2026-11-20", "text": "Bugün sadece 3000 adım.", "expected": [{"t": "metric", "kind": "steps", "value": 3000, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-060", "lang": "tr", "ref": "2026-11-20", "text": "Uyku: 23:30–07:00.", "expected": [{"t": "metric", "kind": "sleep", "value": 7.5, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "tr-061", "lang": "tr", "ref": "2026-11-20", "text": "Tartıda 90,1 kg gördüm.", "expected": [{"t": "metric", "kind": "weight", "value": 90.1, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-062", "lang": "tr", "ref": "2026-11-20", "text": "Dün 2 litre su içmişim.", "expected": [{"t": "metric", "kind": "water", "value": 2000, "d": -1, "sets": null, "reps": null}]}
+{"id": "tr-063", "lang": "tr", "ref": "2026-11-20", "text": "Deadlift 5x3 140 kg bugün.", "expected": [{"t": "metric", "kind": "workout", "value": 140, "d": 0, "sets": 5, "reps": 3}]}
+{"id": "tr-064", "lang": "tr", "ref": "2026-11-20", "text": "Şınav: 4 set 25 tekrar.", "expected": [{"t": "metric", "kind": "workout", "value": null, "d": 0, "sets": 4, "reps": 25}]}
+{"id": "tr-065", "lang": "tr", "ref": "2026-11-20", "text": "Geçen gece 9 saat uyudum, bayılmışım.", "expected": [{"t": "metric", "kind": "sleep", "value": 9, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "tr-066", "lang": "tr", "ref": "2026-10-06", "text": "Dün 6 saat uyudum, yarın 8'de kahvaltı toplantısı.", "expected": [{"t": "metric", "kind": "sleep", "value": 6, "d": [-1, 0], "sets": null, "reps": null}, {"t": "action", "d": 1, "time": "08:00", "kw": ["kahvaltı", "toplantı"]}]}
+{"id": "tr-067", "lang": "tr", "ref": "2026-10-06", "text": "Bugün 5 bardak su ve 9000 adım.", "expected": [{"t": "metric", "kind": "water", "value": 1250, "d": 0, "sets": null, "reps": null}, {"t": "metric", "kind": "steps", "value": 9000, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-068", "lang": "tr", "ref": "2026-10-06", "text": "Perşembe 10'da dişçi, cuma 15:00'te kuaför.", "expected": [{"t": "action", "d": 2, "time": "10:00", "kw": ["dişçi"]}, {"t": "action", "d": 3, "time": "15:00", "kw": ["kuaför"]}]}
+{"id": "tr-069", "lang": "tr", "ref": "2026-10-06", "text": "Kilom 79. Yarın koşuya başla.", "expected": [{"t": "metric", "kind": "weight", "value": 79, "d": 0, "sets": null, "reps": null}, {"t": "action", "d": 1, "time": null, "kw": ["koşu"]}]}
+{"id": "tr-070", "lang": "tr", "ref": "2026-10-06", "text": "Bench 4x8 70 kg, sonra 1 litre su.", "expected": [{"t": "metric", "kind": "workout", "value": 70, "d": 0, "sets": 4, "reps": 8}, {"t": "metric", "kind": "water", "value": 1000, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-071", "lang": "tr", "ref": "2026-10-11", "text": "Yarın faturaları öde, salı da arabayı yıkat.", "expected": [{"t": "action", "d": 1, "time": null, "kw": ["fatura"]}, {"t": "action", "d": 2, "time": null, "kw": ["araba"]}]}
+{"id": "tr-072", "lang": "tr", "ref": "2026-10-11", "text": "Dün 11 bin adım attım; bugün 7 saat uyudum.", "expected": [{"t": "metric", "kind": "steps", "value": 11000, "d": -1, "sets": null, "reps": null}, {"t": "metric", "kind": "sleep", "value": 7, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "tr-073", "lang": "tr", "ref": "2026-10-11", "text": "Çarşamba 19:00 sinema, perşembe 9:00 toplantı.", "expected": [{"t": "action", "d": 3, "time": "19:00", "kw": ["sinema"]}, {"t": "action", "d": 4, "time": "09:00", "kw": ["toplantı"]}]}
+{"id": "tr-074", "lang": "tr", "ref": "2026-10-11", "text": "3 bardak su içtim, akşam 9'da ilacımı iç.", "expected": [{"t": "metric", "kind": "water", "value": 750, "d": 0, "sets": null, "reps": null}, {"t": "action", "d": 0, "time": "21:00", "kw": ["ilaç"]}]}
+{"id": "tr-075", "lang": "tr", "ref": "2026-11-20", "text": "Squat 3x10 60 kg; pazartesi yine bacak günü.", "expected": [{"t": "metric", "kind": "workout", "value": 60, "d": 0, "sets": 3, "reps": 10}, {"t": "action", "d": 3, "time": null, "kw": ["bacak"]}]}
+{"id": "tr-076", "lang": "tr", "ref": "2026-11-20", "text": "Yarın 10'da market, pazar 12'de brunch.", "expected": [{"t": "action", "d": 1, "time": "10:00", "kw": ["market"]}, {"t": "action", "d": 2, "time": "12:00", "kw": ["brunch"]}]}
+{"id": "tr-077", "lang": "tr", "ref": "2026-11-20", "text": "Bugün 8.000 adım ve 78,5 kilo.", "expected": [{"t": "metric", "kind": "steps", "value": 8000, "d": 0, "sets": null, "reps": null}, {"t": "metric", "kind": "weight", "value": 78.5, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-078", "lang": "tr", "ref": "2026-11-20", "text": "Dün 5 saat uyudum. Bu akşam 22:00'de yat.", "expected": [{"t": "metric", "kind": "sleep", "value": 5, "d": [-1, 0], "sets": null, "reps": null}, {"t": "action", "d": 0, "time": "22:00", "kw": ["yat"]}]}
+{"id": "tr-079", "lang": "tr", "ref": "2026-11-20", "text": "Salı proje teslimi, 3 Aralık'ta final.", "expected": [{"t": "action", "d": 4, "time": null, "kw": ["proje"]}, {"t": "action", "d": "2026-12-03", "time": null, "kw": ["final"]}]}
+{"id": "tr-080", "lang": "tr", "ref": "2026-11-20", "text": "2 litre su içtim, yarın sabah 7'de spor.", "expected": [{"t": "metric", "kind": "water", "value": 2000, "d": 0, "sets": null, "reps": null}, {"t": "action", "d": 1, "time": "07:00", "kw": ["spor"]}]}
+{"id": "tr-081", "lang": "tr", "ref": "2026-10-06", "text": "Bugün işte her şey yolundaydı.", "expected": []}
+{"id": "tr-082", "lang": "tr", "ref": "2026-10-06", "text": "Dün akşam güzel bir film izledik.", "expected": []}
+{"id": "tr-083", "lang": "tr", "ref": "2026-10-06", "text": "Yağmur yağınca ev daha sıcak geliyor.", "expected": []}
+{"id": "tr-084", "lang": "tr", "ref": "2026-10-06", "text": "Yeni kulaklıklarım çok iyi.", "expected": []}
+{"id": "tr-085", "lang": "tr", "ref": "2026-10-11", "text": "Sınav stresi biraz azaldı.", "expected": []}
+{"id": "tr-086", "lang": "tr", "ref": "2026-10-11", "text": "Kahvaltıda menemen yaptım, harikaydı.", "expected": []}
+{"id": "tr-087", "lang": "tr", "ref": "2026-10-11", "text": "Toplantıda yeni proje fikirleri konuşuldu.", "expected": []}
+{"id": "tr-088", "lang": "tr", "ref": "2026-10-11", "text": "Kardeşim üniversiteyi kazandı, çok mutluyuz.", "expected": []}
+{"id": "tr-089", "lang": "tr", "ref": "2026-11-20", "text": "Bu kitabın sonu beklenmedikti.", "expected": []}
+{"id": "tr-090", "lang": "tr", "ref": "2026-11-20", "text": "Geçen hafta tatildeydim.", "expected": []}
+{"id": "tr-091", "lang": "tr", "ref": "2026-11-20", "text": "Kod incelemesinde birkaç hata bulduk.", "expected": []}
+{"id": "tr-092", "lang": "tr", "ref": "2026-11-20", "text": "Kışın bu şehir çok güzel oluyor.", "expected": []}
+{"id": "tr-093", "lang": "tr", "ref": "2026-11-20", "text": "Arkadaşım yeni bir şirkete geçmiş.", "expected": []}
+{"id": "tr-094", "lang": "tr", "ref": "2026-11-20", "text": "Bugün biraz başım ağrıyor.", "expected": []}
+{"id": "tr-095", "lang": "tr", "ref": "2026-11-20", "text": "Otobüs bugün yine gecikti.", "expected": []}
+{"id": "tr-096", "lang": "tr", "ref": "2026-10-06", "text": "yarin 8de spor salonu", "expected": [{"t": "action", "d": 1, "time": "08:00", "kw": ["spor"]}]}
+{"id": "tr-097", "lang": "tr", "ref": "2026-10-06", "text": "cuma 18.30 sinema", "expected": [{"t": "action", "d": 3, "time": "18:30", "kw": ["sinema"]}]}
+{"id": "tr-098", "lang": "tr", "ref": "2026-10-06", "text": "dun 6 saat uyudum", "expected": [{"t": "metric", "kind": "sleep", "value": 6, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "tr-099", "lang": "tr", "ref": "2026-10-06", "text": "BUGÜN 3 BARDAK SU İÇTİM", "expected": [{"t": "metric", "kind": "water", "value": 750, "d": 0, "sets": null, "reps": null}]}
+{"id": "tr-100", "lang": "tr", "ref": "2026-10-06", "text": "persembe dis hekimi", "expected": [{"t": "action", "d": 2, "time": null, "kw": ["dis", "diş"]}]}
+{"id": "en-001", "lang": "en", "ref": "2026-10-06", "text": "Dentist tomorrow at 9.", "expected": [{"t": "action", "d": 1, "time": "09:00", "kw": ["dentist"]}]}
+{"id": "en-002", "lang": "en", "ref": "2026-10-06", "text": "Thesis meeting with my advisor Thursday at 4 pm.", "expected": [{"t": "action", "d": 2, "time": "16:00", "kw": ["advisor", "thesis"]}]}
+{"id": "en-003", "lang": "en", "ref": "2026-10-06", "text": "Zoe's wedding Friday at 8 pm.", "expected": [{"t": "action", "d": 3, "time": "20:00", "kw": ["wedding"]}]}
+{"id": "en-004", "lang": "en", "ref": "2026-10-06", "text": "Presentation Thursday next week.", "expected": [{"t": "action", "d": 9, "time": null, "kw": ["presentation"]}]}
+{"id": "en-005", "lang": "en", "ref": "2026-10-06", "text": "Package arrives in two days at 10:30, be home.", "expected": [{"t": "action", "d": 2, "time": "10:30", "kw": ["package"]}]}
+{"id": "en-006", "lang": "en", "ref": "2026-10-06", "text": "Five-a-side football tonight at 7:30.", "expected": [{"t": "action", "d": 0, "time": "19:30", "kw": ["football"]}]}
+{"id": "en-007", "lang": "en", "ref": "2026-10-06", "text": "Pick mom up from the airport Sunday at 8 am.", "expected": [{"t": "action", "d": 5, "time": "08:00", "kw": ["airport"]}]}
+{"id": "en-008", "lang": "en", "ref": "2026-10-06", "text": "Driving test on October 12.", "expected": [{"t": "action", "d": "2026-10-12", "time": null, "kw": ["driving"]}]}
+{"id": "en-009", "lang": "en", "ref": "2026-10-06", "text": "Collect the reserved book from the library the day after tomorrow.", "expected": [{"t": "action", "d": 2, "time": null, "kw": ["book"]}]}
+{"id": "en-010", "lang": "en", "ref": "2026-10-06", "text": "Cousin's birthday party Saturday at 2 pm.", "expected": [{"t": "action", "d": 4, "time": "14:00", "kw": ["birthday", "party"]}]}
+{"id": "en-011", "lang": "en", "ref": "2026-10-06", "text": "Water bill due Wednesday.", "expected": [{"t": "action", "d": 1, "time": null, "kw": ["bill"]}]}
+{"id": "en-012", "lang": "en", "ref": "2026-10-06", "text": "Visa interview in 4 days, prepare the documents.", "expected": [{"t": "action", "d": 4, "time": null, "kw": ["visa", "document"]}]}
+{"id": "en-013", "lang": "en", "ref": "2026-10-06", "text": "Call Ahmed at 5:15 pm.", "expected": [{"t": "action", "d": 0, "time": "17:15", "kw": ["ahmed"]}]}
+{"id": "en-014", "lang": "en", "ref": "2026-10-06", "text": "Lab class Monday at 8:30.", "expected": [{"t": "action", "d": 6, "time": "08:30", "kw": ["lab"]}]}
+{"id": "en-015", "lang": "en", "ref": "2026-10-06", "text": "Project presentation Tuesday next week at 1 pm.", "expected": [{"t": "action", "d": 7, "time": "13:00", "kw": ["presentation"]}]}
+{"id": "en-016", "lang": "en", "ref": "2026-10-06", "text": "Blood donation appointment tomorrow at 12:30.", "expected": [{"t": "action", "d": 1, "time": "12:30", "kw": ["blood"]}]}
+{"id": "en-017", "lang": "en", "ref": "2026-10-06", "text": "Renew the library card on Friday.", "expected": [{"t": "action", "d": 3, "time": null, "kw": ["card"]}]}
+{"id": "en-018", "lang": "en", "ref": "2026-10-06", "text": "Concert on October 25 at 7 pm.", "expected": [{"t": "action", "d": "2026-10-25", "time": "19:00", "kw": ["concert"]}]}
+{"id": "en-019", "lang": "en", "ref": "2026-10-06", "text": "Take the pills at 10 pm.", "expected": [{"t": "action", "d": 0, "time": "22:00", "kw": ["pill"]}]}
+{"id": "en-020", "lang": "en", "ref": "2026-10-06", "text": "Vet appointment for the dog's vaccine on Thursday.", "expected": [{"t": "action", "d": 2, "time": null, "kw": ["vet", "vaccine"]}]}
+{"id": "en-021", "lang": "en", "ref": "2026-10-11", "text": "First day at the new job tomorrow at 9 am.", "expected": [{"t": "action", "d": 1, "time": "09:00", "kw": ["job"]}]}
+{"id": "en-022", "lang": "en", "ref": "2026-10-11", "text": "Meeting with the landlord Tuesday at 11.", "expected": [{"t": "action", "d": 2, "time": "11:00", "kw": ["landlord"]}]}
+{"id": "en-023", "lang": "en", "ref": "2026-10-11", "text": "Yoga class Wednesday evening at 6.", "expected": [{"t": "action", "d": 3, "time": "18:00", "kw": ["yoga"]}]}
+{"id": "en-024", "lang": "en", "ref": "2026-10-11", "text": "Don't forget to buy the tickets on Friday.", "expected": [{"t": "action", "d": 5, "time": null, "kw": ["ticket"]}]}
+{"id": "en-025", "lang": "en", "ref": "2026-10-11", "text": "Rent increase discussion next Monday.", "expected": [{"t": "action", "d": [1, 8], "time": null, "kw": ["rent"]}]}
+{"id": "en-026", "lang": "en", "ref": "2026-10-11", "text": "Bring in the laundry today at 4 pm.", "expected": [{"t": "action", "d": 0, "time": "16:00", "kw": ["laundry"]}]}
+{"id": "en-027", "lang": "en", "ref": "2026-10-11", "text": "Shuttle comes at 7:45 the day after tomorrow.", "expected": [{"t": "action", "d": 2, "time": "07:45", "kw": ["shuttle"]}]}
+{"id": "en-028", "lang": "en", "ref": "2026-10-11", "text": "Meeting Thursday at 3.", "expected": [{"t": "action", "d": 4, "time": ["15:00", "03:00"], "kw": ["meeting"]}]}
+{"id": "en-029", "lang": "en", "ref": "2026-10-11", "text": "Course registration opens on November 1.", "expected": [{"t": "action", "d": "2026-11-01", "time": null, "kw": ["course", "registration"]}]}
+{"id": "en-030", "lang": "en", "ref": "2026-10-11", "text": "Go to the farmers market Saturday at 10 am.", "expected": [{"t": "action", "d": 6, "time": "10:00", "kw": ["market"]}]}
+{"id": "en-031", "lang": "en", "ref": "2026-11-20", "text": "Barber tomorrow at 11.", "expected": [{"t": "action", "d": 1, "time": "11:00", "kw": ["barber"]}]}
+{"id": "en-032", "lang": "en", "ref": "2026-11-20", "text": "Stop by the bank early Monday morning.", "expected": [{"t": "action", "d": 3, "time": null, "kw": ["bank"]}]}
+{"id": "en-033", "lang": "en", "ref": "2026-11-20", "text": "Annual leave starts on December 3.", "expected": [{"t": "action", "d": "2026-12-03", "time": null, "kw": ["leave"]}]}
+{"id": "en-034", "lang": "en", "ref": "2026-11-20", "text": "Online seminar Tuesday at 8 pm.", "expected": [{"t": "action", "d": 4, "time": "20:00", "kw": ["seminar"]}]}
+{"id": "en-035", "lang": "en", "ref": "2026-11-20", "text": "Family dinner Sunday at 7 pm.", "expected": [{"t": "action", "d": 2, "time": "19:00", "kw": ["dinner"]}]}
+{"id": "en-036", "lang": "en", "ref": "2026-11-20", "text": "Exam results come out Friday next week.", "expected": [{"t": "action", "d": 7, "time": null, "kw": ["exam", "result"]}]}
+{"id": "en-037", "lang": "en", "ref": "2026-11-20", "text": "Doctor checkup Wednesday at 9:00.", "expected": [{"t": "action", "d": 5, "time": "09:00", "kw": ["doctor"]}]}
+{"id": "en-038", "lang": "en", "ref": "2026-11-20", "text": "Take out the trash tonight at 9.", "expected": [{"t": "action", "d": 0, "time": "21:00", "kw": ["trash"]}]}
+{"id": "en-039", "lang": "en", "ref": "2026-11-20", "text": "English course Thursday at noon.", "expected": [{"t": "action", "d": 6, "time": "12:00", "kw": ["english", "course"]}]}
+{"id": "en-040", "lang": "en", "ref": "2026-11-20", "text": "Pick up the passport in 10 days.", "expected": [{"t": "action", "d": 10, "time": null, "kw": ["passport"]}]}
+{"id": "en-041", "lang": "en", "ref": "2026-10-06", "text": "Slept 6 hours 45 minutes last night.", "expected": [{"t": "metric", "kind": "sleep", "value": 6.75, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "en-042", "lang": "en", "ref": "2026-10-06", "text": "My sleep lasted 8 hours.", "expected": [{"t": "metric", "kind": "sleep", "value": 8, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "en-043", "lang": "en", "ref": "2026-10-06", "text": "2.5 liters of water in total today.", "expected": [{"t": "metric", "kind": "water", "value": 2500, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-044", "lang": "en", "ref": "2026-10-06", "text": "Had 6 glasses of water today.", "expected": [{"t": "metric", "kind": "water", "value": 1500, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-045", "lang": "en", "ref": "2026-10-06", "text": "Pedometer shows 7,200.", "expected": [{"t": "metric", "kind": "steps", "value": 7200, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-046", "lang": "en", "ref": "2026-10-06", "text": "Apparently I walked 13,500 steps yesterday.", "expected": [{"t": "metric", "kind": "steps", "value": 13500, "d": -1, "sets": null, "reps": null}]}
+{"id": "en-047", "lang": "en", "ref": "2026-10-06", "text": "Morning weigh-in: 82.3.", "expected": [{"t": "metric", "kind": "weight", "value": 82.3, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-048", "lang": "en", "ref": "2026-10-06", "text": "Down to 76 kg!", "expected": [{"t": "metric", "kind": "weight", "value": 76, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-049", "lang": "en", "ref": "2026-10-06", "text": "Leg press 4x12 at 120 kg.", "expected": [{"t": "metric", "kind": "workout", "value": 120, "d": 0, "sets": 4, "reps": 12}]}
+{"id": "en-050", "lang": "en", "ref": "2026-10-06", "text": "Did 5x5 squats today at 90 kg.", "expected": [{"t": "metric", "kind": "workout", "value": 90, "d": 0, "sets": 5, "reps": 5}]}
+{"id": "en-051", "lang": "en", "ref": "2026-10-06", "text": "Yesterday evening: biceps curls, 3 sets of 10 with 15 kg.", "expected": [{"t": "metric", "kind": "workout", "value": 15, "d": -1, "sets": 3, "reps": 10}]}
+{"id": "en-052", "lang": "en", "ref": "2026-10-06", "text": "Slept only 5 hours the night before last.", "expected": [{"t": "metric", "kind": "sleep", "value": 5, "d": [-2, -1], "sets": null, "reps": null}]}
+{"id": "en-053", "lang": "en", "ref": "2026-10-11", "text": "Only managed 4 glasses of water this weekend.", "expected": [{"t": "metric", "kind": "water", "value": 1000, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-054", "lang": "en", "ref": "2026-10-11", "text": "20k steps today! New record.", "expected": [{"t": "metric", "kind": "steps", "value": 20000, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-055", "lang": "en", "ref": "2026-10-11", "text": "Slept 7 hours yesterday.", "expected": [{"t": "metric", "kind": "sleep", "value": 7, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "en-056", "lang": "en", "ref": "2026-10-11", "text": "I was 80 kg on Friday.", "expected": [{"t": "metric", "kind": "weight", "value": 80, "d": -2, "sets": null, "reps": null}]}
+{"id": "en-057", "lang": "en", "ref": "2026-10-11", "text": "Did 4x20 sit-ups.", "expected": [{"t": "metric", "kind": "workout", "value": null, "d": 0, "sets": 4, "reps": 20}]}
+{"id": "en-058", "lang": "en", "ref": "2026-10-11", "text": "Drank 750 ml of water.", "expected": [{"t": "metric", "kind": "water", "value": 750, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-059", "lang": "en", "ref": "2026-11-20", "text": "Only 3000 steps today.", "expected": [{"t": "metric", "kind": "steps", "value": 3000, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-060", "lang": "en", "ref": "2026-11-20", "text": "Sleep: 11:30 pm to 7:00 am.", "expected": [{"t": "metric", "kind": "sleep", "value": 7.5, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "en-061", "lang": "en", "ref": "2026-11-20", "text": "Scale showed 198 lb.", "expected": [{"t": "metric", "kind": "weight", "value": 89.8, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-062", "lang": "en", "ref": "2026-11-20", "text": "Drank 2 liters of water yesterday.", "expected": [{"t": "metric", "kind": "water", "value": 2000, "d": -1, "sets": null, "reps": null}]}
+{"id": "en-063", "lang": "en", "ref": "2026-11-20", "text": "Deadlift 5x3 at 140 kg today.", "expected": [{"t": "metric", "kind": "workout", "value": 140, "d": 0, "sets": 5, "reps": 3}]}
+{"id": "en-064", "lang": "en", "ref": "2026-11-20", "text": "Push-ups: 4 sets of 25.", "expected": [{"t": "metric", "kind": "workout", "value": null, "d": 0, "sets": 4, "reps": 25}]}
+{"id": "en-065", "lang": "en", "ref": "2026-11-20", "text": "Slept 9 hours last night, I was exhausted.", "expected": [{"t": "metric", "kind": "sleep", "value": 9, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "en-066", "lang": "en", "ref": "2026-10-06", "text": "Slept 6 hours yesterday; breakfast meeting tomorrow at 8.", "expected": [{"t": "metric", "kind": "sleep", "value": 6, "d": [-1, 0], "sets": null, "reps": null}, {"t": "action", "d": 1, "time": "08:00", "kw": ["breakfast", "meeting"]}]}
+{"id": "en-067", "lang": "en", "ref": "2026-10-06", "text": "5 glasses of water and 9000 steps today.", "expected": [{"t": "metric", "kind": "water", "value": 1250, "d": 0, "sets": null, "reps": null}, {"t": "metric", "kind": "steps", "value": 9000, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-068", "lang": "en", "ref": "2026-10-06", "text": "Dentist Thursday at 10, hairdresser Friday at 3 pm.", "expected": [{"t": "action", "d": 2, "time": "10:00", "kw": ["dentist"]}, {"t": "action", "d": 3, "time": "15:00", "kw": ["hairdresser"]}]}
+{"id": "en-069", "lang": "en", "ref": "2026-10-06", "text": "Weight 79. Start running tomorrow.", "expected": [{"t": "metric", "kind": "weight", "value": 79, "d": 0, "sets": null, "reps": null}, {"t": "action", "d": 1, "time": null, "kw": ["run"]}]}
+{"id": "en-070", "lang": "en", "ref": "2026-10-06", "text": "Bench 4x8 at 70 kg, then 1 liter of water.", "expected": [{"t": "metric", "kind": "workout", "value": 70, "d": 0, "sets": 4, "reps": 8}, {"t": "metric", "kind": "water", "value": 1000, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-071", "lang": "en", "ref": "2026-10-11", "text": "Pay the bills tomorrow and get the car washed on Tuesday.", "expected": [{"t": "action", "d": 1, "time": null, "kw": ["bill"]}, {"t": "action", "d": 2, "time": null, "kw": ["car"]}]}
+{"id": "en-072", "lang": "en", "ref": "2026-10-11", "text": "11k steps yesterday; slept 7 hours today.", "expected": [{"t": "metric", "kind": "steps", "value": 11000, "d": -1, "sets": null, "reps": null}, {"t": "metric", "kind": "sleep", "value": 7, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "en-073", "lang": "en", "ref": "2026-10-11", "text": "Movie Wednesday 7 pm, meeting Thursday 9 am.", "expected": [{"t": "action", "d": 3, "time": "19:00", "kw": ["movie"]}, {"t": "action", "d": 4, "time": "09:00", "kw": ["meeting"]}]}
+{"id": "en-074", "lang": "en", "ref": "2026-10-11", "text": "Drank 3 glasses of water; take my meds at 9 pm.", "expected": [{"t": "metric", "kind": "water", "value": 750, "d": 0, "sets": null, "reps": null}, {"t": "action", "d": 0, "time": "21:00", "kw": ["med"]}]}
+{"id": "en-075", "lang": "en", "ref": "2026-11-20", "text": "Squats 3x10 at 60 kg; leg day again on Monday.", "expected": [{"t": "metric", "kind": "workout", "value": 60, "d": 0, "sets": 3, "reps": 10}, {"t": "action", "d": 3, "time": null, "kw": ["leg"]}]}
+{"id": "en-076", "lang": "en", "ref": "2026-11-20", "text": "Groceries tomorrow at 10, brunch Sunday at noon.", "expected": [{"t": "action", "d": 1, "time": "10:00", "kw": ["grocer"]}, {"t": "action", "d": 2, "time": "12:00", "kw": ["brunch"]}]}
+{"id": "en-077", "lang": "en", "ref": "2026-11-20", "text": "8,000 steps and 78.5 kg today.", "expected": [{"t": "metric", "kind": "steps", "value": 8000, "d": 0, "sets": null, "reps": null}, {"t": "metric", "kind": "weight", "value": 78.5, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-078", "lang": "en", "ref": "2026-11-20", "text": "Only 5 hours of sleep yesterday. Go to bed at 10 pm tonight.", "expected": [{"t": "metric", "kind": "sleep", "value": 5, "d": [-1, 0], "sets": null, "reps": null}, {"t": "action", "d": 0, "time": "22:00", "kw": ["bed"]}]}
+{"id": "en-079", "lang": "en", "ref": "2026-11-20", "text": "Project due Tuesday, final exam on December 3.", "expected": [{"t": "action", "d": 4, "time": null, "kw": ["project"]}, {"t": "action", "d": "2026-12-03", "time": null, "kw": ["exam", "final"]}]}
+{"id": "en-080", "lang": "en", "ref": "2026-11-20", "text": "2 liters of water; gym tomorrow at 7 am.", "expected": [{"t": "metric", "kind": "water", "value": 2000, "d": 0, "sets": null, "reps": null}, {"t": "action", "d": 1, "time": "07:00", "kw": ["gym"]}]}
+{"id": "en-081", "lang": "en", "ref": "2026-10-06", "text": "Everything went fine at work today.", "expected": []}
+{"id": "en-082", "lang": "en", "ref": "2026-10-06", "text": "We watched a great movie last night.", "expected": []}
+{"id": "en-083", "lang": "en", "ref": "2026-10-06", "text": "The house feels cozier when it rains.", "expected": []}
+{"id": "en-084", "lang": "en", "ref": "2026-10-06", "text": "My new headphones are great.", "expected": []}
+{"id": "en-085", "lang": "en", "ref": "2026-10-11", "text": "Exam stress has eased a bit.", "expected": []}
+{"id": "en-086", "lang": "en", "ref": "2026-10-11", "text": "Made pancakes for breakfast, delicious.", "expected": []}
+{"id": "en-087", "lang": "en", "ref": "2026-10-11", "text": "We discussed new project ideas in the meeting.", "expected": []}
+{"id": "en-088", "lang": "en", "ref": "2026-10-11", "text": "My brother got into university, we're thrilled.", "expected": []}
+{"id": "en-089", "lang": "en", "ref": "2026-11-20", "text": "The ending of this book was unexpected.", "expected": []}
+{"id": "en-090", "lang": "en", "ref": "2026-11-20", "text": "I was on vacation last week.", "expected": []}
+{"id": "en-091", "lang": "en", "ref": "2026-11-20", "text": "Found a few bugs during code review.", "expected": []}
+{"id": "en-092", "lang": "en", "ref": "2026-11-20", "text": "This city is beautiful in winter.", "expected": []}
+{"id": "en-093", "lang": "en", "ref": "2026-11-20", "text": "My friend moved to a new company.", "expected": []}
+{"id": "en-094", "lang": "en", "ref": "2026-11-20", "text": "I have a slight headache today.", "expected": []}
+{"id": "en-095", "lang": "en", "ref": "2026-11-20", "text": "The bus was late again today.", "expected": []}
+{"id": "en-096", "lang": "en", "ref": "2026-10-06", "text": "gym tmrw 8am", "expected": [{"t": "action", "d": 1, "time": "08:00", "kw": ["gym"]}]}
+{"id": "en-097", "lang": "en", "ref": "2026-10-06", "text": "fri 6.30pm cinema", "expected": [{"t": "action", "d": 3, "time": "18:30", "kw": ["cinema"]}]}
+{"id": "en-098", "lang": "en", "ref": "2026-10-06", "text": "slept 6h last nite", "expected": [{"t": "metric", "kind": "sleep", "value": 6, "d": [-1, 0], "sets": null, "reps": null}]}
+{"id": "en-099", "lang": "en", "ref": "2026-10-06", "text": "DRANK 3 GLASSES OF WATER TODAY", "expected": [{"t": "metric", "kind": "water", "value": 750, "d": 0, "sets": null, "reps": null}]}
+{"id": "en-100", "lang": "en", "ref": "2026-10-06", "text": "dentist thurs", "expected": [{"t": "action", "d": 2, "time": null, "kw": ["dentist"]}]}
