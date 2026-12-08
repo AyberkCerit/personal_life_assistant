@@ -74,9 +74,9 @@ docs/srs/build/report.js
 research/f1-model-eval/bin/
 research/f1-model-eval/models/
 research/f1-model-eval/.venv/
+!research/f1-model-eval/data/
 
-# Superpowers implementation plans (kept locally, not versioned)
-docs/superpowers/
+# Superpowers scratch state (plans and specs under docs/superpowers/ are versioned)
 .superpowers/
 
 # Release installers (npm run release)
