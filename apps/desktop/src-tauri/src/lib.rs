@@ -137,6 +137,7 @@ pub fn run() {
             commands::set_weekly_report,
             commands::finish_setup,
             commands::settings_get,
+            commands::other_devices,
             commands::settings_set,
             commands::set_autostart,
             commands::send_test_notification,

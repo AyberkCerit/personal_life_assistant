@@ -175,6 +175,9 @@ pub(crate) fn with_pid_dir(cfg: pla_core::llm::ServerConfig) -> pla_core::llm::S
 
 /// The model host for these settings, or none while no model is installed (FR-SET-010).
 fn extractor(app: &AppHandle, settings: &AppSettings) -> Option<Box<dyn Extractor + Send>> {
+    if settings.notes_only {
+        return None; // MOB-VLT-006: another device uses this vault and the user chose notes only here
+    }
     let cfg = with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled_server(app))?);
     Some(Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)))
 }
@@ -543,6 +546,7 @@ pub struct SettingsView {
     vault_path: Option<String>,
     persona: pla_core::settings::Persona,
     capture_target: pla_core::settings::CaptureTarget,
+    notes_only: bool,
 }
 
 /// One plain setting from the settings screen; anything else is refused and changes nothing.
@@ -560,6 +564,11 @@ pub fn apply_setting(s: &mut AppSettings, key: &str, value: &serde_json::Value) 
         ("formality", Value::String(f)) if f == "formal" => s.persona.formality = Formality::Formal,
         ("capture_target", Value::String(c)) if c == "today" => s.capture_target = pla_core::settings::CaptureTarget::Today,
         ("capture_target", Value::String(c)) if c == "inbox" => s.capture_target = pla_core::settings::CaptureTarget::Inbox,
+        // MOB-VLT-006: from the other-device warning or the settings; either way it was answered
+        ("notes_only", Value::Bool(on)) => {
+            s.notes_only = *on;
+            s.other_device_answered = true;
+        }
         _ => return Err(own_code("invalid_setting", key, value)),
     }
     Ok(())
@@ -574,6 +583,7 @@ fn settings_view(app: &AppHandle, state: &State<AppState>, settings: &AppSetting
         vault_path: settings.vault_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         persona: settings.persona.clone(),
         capture_target: settings.capture_target,
+        notes_only: settings.notes_only,
     }
 }
 
@@ -604,6 +614,19 @@ pub fn settings_set(app: AppHandle, state: State<AppState>, key: String, value: 
     }
     crate::qa_cmds::set_persona(settings.persona.clone());
     Ok(settings_view(&app, &state, &settings))
+}
+
+/// MOB-VLT-006: the other PLA devices whose heartbeat or sync folder is in the open vault, for the
+/// phone's warning. Empty without a vault, and once the user answered the warning.
+#[tauri::command]
+pub fn other_devices(state: State<AppState>) -> Result<Vec<pla_core::device::Heartbeat>, String> {
+    let root = app_root()?;
+    if load_settings(&root).map_err(ue)?.settings.other_device_answered {
+        return Ok(Vec::new());
+    }
+    let Some(vault) = state.session.lock().expect("session lock").as_ref().map(|s| s.vault.root.clone()) else { return Ok(Vec::new()) };
+    let own = pla_core::device::Device::load_or_create(&root).map_err(ue)?;
+    Ok(pla_core::device::other_devices(&vault, &own.id))
 }
 
 /// The Notifications section's "send a test notification".
@@ -826,6 +849,12 @@ mod tests {
         assert_eq!(s.capture_target, pla_core::settings::CaptureTarget::Today, "shares go to today's note by default");
         apply_setting(&mut s, "capture_target", &serde_json::json!("inbox")).unwrap();
         assert_eq!(s.capture_target, pla_core::settings::CaptureTarget::Inbox);
+        // MOB-VLT-006: either answer to the other-device warning is remembered
+        assert!(!s.notes_only && !s.other_device_answered);
+        apply_setting(&mut s, "notes_only", &serde_json::json!(false)).unwrap();
+        assert!(!s.notes_only && s.other_device_answered, "continue anyway");
+        apply_setting(&mut s, "notes_only", &serde_json::json!(true)).unwrap();
+        assert!(s.notes_only);
         let before = s.clone();
         for (key, value) in [
             ("language", serde_json::json!("de")),

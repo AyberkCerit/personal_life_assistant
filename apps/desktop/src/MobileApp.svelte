@@ -8,7 +8,7 @@
   import PenLine from "@lucide/svelte/icons/pen-line";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import type { PluginListener } from "@tauri-apps/api/core";
-  import { api, inTauri, type MetricRecord, type TreeEntry, type VaultInfo } from "./lib/api";
+  import { api, inTauri, type MetricRecord, type OtherDevice, type TreeEntry, type VaultInfo } from "./lib/api";
   import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
   import { applyTheme, type ThemePref } from "./theme/mode";
   import type { RestoreOffer, Section } from "./lib/settings";
@@ -21,6 +21,7 @@
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
+  import OtherDeviceBanner from "./lib/mobile/OtherDeviceBanner.svelte";
   import Settings from "./lib/Settings.svelte";
   import RestoreDialog from "./lib/RestoreDialog.svelte";
   import Editor from "./lib/Editor.svelte";
@@ -64,6 +65,9 @@
   let folders = $state<Folders | null>(null);
   let error = $state<string | Failure | null>(null);
   let restoreOffer = $state<RestoreOffer | null>(null);
+  // MOB-VLT-006: other PLA devices using this vault, until the user answers the warning
+  let otherDevices = $state<OtherDevice[]>([]);
+  let answeringOtherDevice = $state(false);
   let vaultInAppData = $state(false);
   let tasksVersion = $state(0);
   let panelEdits = $state(0);
@@ -267,9 +271,30 @@
     restoreOffer = info.restore_offer;
     error = null;
     void readStorageMode();
+    void readOtherDevices();
     await refresh();
     await loadToday();
     void takeCaptures();
+  }
+
+  async function readOtherDevices() {
+    try {
+      otherDevices = await api.otherDevices();
+    } catch (e) {
+      error = failure(e);
+    }
+  }
+
+  async function answerOtherDevice(notesOnly: boolean) {
+    answeringOtherDevice = true;
+    try {
+      await api.setNotesOnly(notesOnly);
+      otherDevices = [];
+    } catch (e) {
+      error = failure(e);
+    } finally {
+      answeringOtherDevice = false;
+    }
   }
 
   async function readStorageMode() {
@@ -466,6 +491,7 @@
         folders = info.folders;
         if (vaultPath) {
           void readStorageMode();
+          void readOtherDevices();
           await refresh();
           await loadToday();
           void takeCaptures();
@@ -544,6 +570,7 @@
     <div class="banners">
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
       {#if error}<ErrorBanner {error} />{/if}
+      {#if otherDevices.length > 0}<OtherDeviceBanner devices={otherDevices} busy={answeringOtherDevice} onAnswer={(n) => void answerOtherDevice(n)} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
       {#if storageMode === "app"}<Banner kind="warning" icon={CircleAlert}>{t("mobile.appStorage.banner")}</Banner>{/if}
     </div>
