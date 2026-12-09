@@ -98,7 +98,7 @@ mod tests {
         bytes.extend_from_slice(&[0u8; 1000]);
         let p = write(tmp.path(), crate::models::catalog::recommended().file_name, &bytes);
         match validate_gguf(&p) {
-            Err(LocalModelError::Incomplete { expected, actual }) => assert_eq!((expected, actual), (2_536_786_016, 1008)),
+            Err(LocalModelError::Incomplete { expected, actual }) => assert_eq!((expected, actual), (crate::models::catalog::recommended().size, 1008)),
             other => panic!("{other:?}"),
         }
     }

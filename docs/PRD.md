@@ -425,6 +425,7 @@ Ayrıntı: `research/f1-model-eval/RESULTS.md`. 200 notluk TR/EN çıkarım seti
 - [x] Frontend: **Svelte 5 + TypeScript** (Vite). *(2026-09-26)*
 - [ ] llama.cpp entegrasyonu: sidecar (önerilen) mi, `llama-cpp-2` crate'i mi?
 - [x] Dil modeli: **Gemma 4 E2B-it Q3_K_M** (F1, §8.3). *(2026-09-30)*
+- [x] Dil modeli Q4_0'a geçti (Ayberk, 2026-12-09): masaüstü ve telefon aynı dosya. Mobil M0'da ARM Q3_K'yı hızlandıramıyor; ayrık sette masaüstü Q4_0 `--no-repack` ile %92,5 (Windows Q3_K_M taban çizgisi %91, McNemar p = 0,58; repack'li Q4_0'a göre p = 1,0). x86'da `--no-repack` ile özel bellek 0,29 GB (Q3_K_M 0,65 GB, repack'li Q4_0 1,51 GB), not başına p95 5,8 s. Bkz. `docs/superpowers/specs/2026-11-23-pla-mobile-android-design.md` §7.3.
 - [ ] Embedding modeli ve kurulumla gelip gelmeyeceği.
 - [ ] Ayrık test setiyle doğrulama; soru-cevap (8k bağlam) bellek ölçümü ve araç çağırma değerlendirmesi.
 - [ ] MVP'de GPU hızlandırması olacak mı?
