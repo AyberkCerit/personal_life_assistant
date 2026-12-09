@@ -39,13 +39,27 @@ pub trait Extractor {
 pub struct PipelineSettings {
     pub similarity_threshold: f64,
     pub validation: ValidationSettings,
+    /// Who claims queued notes in this run (`claim_next`); the desktop worker is the only one there.
+    pub queue_owner: &'static str,
+    /// How long a claim holds before another worker may take the note over.
+    pub lease: chrono::TimeDelta,
 }
 
 impl Default for PipelineSettings {
     fn default() -> Self {
-        Self { similarity_threshold: 0.6, validation: ValidationSettings::default() }
+        Self {
+            similarity_threshold: 0.6,
+            validation: ValidationSettings::default(),
+            queue_owner: DESKTOP_OWNER,
+            lease: chrono::TimeDelta::minutes(DEFAULT_LEASE_MINUTES),
+        }
     }
 }
+
+/// The queue owner name of the desktop worker.
+pub const DESKTOP_OWNER: &str = "desktop";
+/// A claim's default length: far longer than one note takes, so only a dead worker's claim runs out.
+pub const DEFAULT_LEASE_MINUTES: i64 = 30;
 
 #[derive(Debug, thiserror::Error)]
 pub enum PipelineError {
@@ -101,6 +115,52 @@ pub fn queued_notes(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     conn.prepare("SELECT note_path FROM extraction_queue ORDER BY attempts, queued_at, note_path")?.query_map([], |r| r.get(0))?.collect()
 }
 
+/// A lease time as stored in `extraction_queue.lease_until`: UTC, fixed width, so text order is time order.
+fn lease_time(t: DateTime<FixedOffset>) -> String {
+    t.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
+}
+
+/// Claims the next queued note nobody holds (or whose claim ran out before `now`) for `owner` until
+/// `now + stale_after`, in one statement, so two workers on two connections never get the same note.
+/// A note `owner` already holds is not returned again: the caller releases it when done.
+pub fn claim_next(conn: &Connection, owner: &str, stale_after: chrono::TimeDelta, now: DateTime<FixedOffset>) -> rusqlite::Result<Option<String>> {
+    conn.query_row(
+        "UPDATE extraction_queue SET lease_owner = ?1, lease_until = ?2
+         WHERE note_path = (SELECT note_path FROM extraction_queue
+                            WHERE lease_owner IS NULL OR lease_until IS NULL OR lease_until < ?3
+                            ORDER BY attempts, queued_at, note_path LIMIT 1)
+         RETURNING note_path",
+        params![owner, lease_time(now + stale_after), lease_time(now)],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// Claims `note` for `owner` when it is still queued and free, already `owner`'s, or its claim ran
+/// out; returns the queue generation it was claimed at.
+fn claim_note(conn: &Connection, note: &str, owner: &str, stale_after: chrono::TimeDelta, now: DateTime<FixedOffset>) -> rusqlite::Result<Option<i64>> {
+    conn.query_row(
+        "UPDATE extraction_queue SET lease_owner = ?2, lease_until = ?3
+         WHERE note_path = ?1 AND (lease_owner IS NULL OR lease_owner = ?2 OR lease_until IS NULL OR lease_until < ?4)
+         RETURNING generation",
+        params![note, owner, lease_time(now + stale_after), lease_time(now)],
+        |r| r.get(0),
+    )
+    .optional()
+}
+
+/// Lets go of `note` if `owner` still holds it (it stays queued for the next run).
+fn release_note(conn: &Connection, note: &str, owner: &str) -> rusqlite::Result<()> {
+    conn.execute("UPDATE extraction_queue SET lease_owner = NULL, lease_until = NULL WHERE note_path = ?1 AND lease_owner = ?2", params![note, owner])?;
+    Ok(())
+}
+
+/// Drops every claim `owner` holds: a worker calls it when it starts, since claims left from a run
+/// that died are its own unfinished work. Returns how many notes were released.
+pub fn release_claims(conn: &Connection, owner: &str) -> rusqlite::Result<usize> {
+    conn.execute("UPDATE extraction_queue SET lease_owner = NULL, lease_until = NULL WHERE lease_owner = ?1", [owner])
+}
+
 /// A write transaction that takes the write lock at once. With two connections (worker and task
 /// panel) a deferred transaction that reads and then writes can fail immediately with
 /// SQLITE_BUSY_SNAPSHOT; an immediate one waits for `busy_timeout` instead.
@@ -144,8 +204,9 @@ pub fn process_queue_with(
     queue.sort_by_key(|note| vault.root.join(note).exists());
     for note in queue {
         // A rename in the UI moves the queue row meanwhile (fileops); the new path is queued under its own name.
-        let Some(generation) = conn.query_row("SELECT generation FROM extraction_queue WHERE note_path = ?1", [&note], |r| r.get::<_, i64>(0)).optional()?
-        else {
+        // Another worker holding the note keeps it (Android plan Task 1.4).
+        let owner = settings.queue_owner;
+        let Some(generation) = claim_note(conn, &note, owner, settings.lease, now)? else {
             continue;
         };
         let path = vault.root.join(&note);
@@ -173,6 +234,7 @@ pub fn process_queue_with(
                 Err(e) => {
                     // Locked or unreadable right now: try again next run, keep going with the others.
                     conn.execute("UPDATE extraction_queue SET attempts = attempts + 1, last_error = ?1 WHERE note_path = ?2", params![e.to_string(), note])?;
+                    release_note(conn, &note, owner)?;
                     continue;
                 }
             }
@@ -209,6 +271,7 @@ pub fn process_queue_with(
                                 "UPDATE extraction_queue SET attempts = attempts + 1, last_error = ?1 WHERE note_path = ?2",
                                 params![e.to_string(), note],
                             )?;
+                            release_note(conn, &note, owner)?;
                             report.model_error = Some(e.to_string());
                             let done: Vec<Outcome> = report.outcomes[first_outcome..].iter().map(|(_, o)| o.clone()).collect();
                             if !done.is_empty() {
@@ -246,6 +309,7 @@ pub fn process_queue_with(
         }
         // Only if nobody re-queued the note meanwhile (an edit during processing must not be lost).
         conn.execute("DELETE FROM extraction_queue WHERE note_path = ?1 AND generation = ?2", params![note, generation])?;
+        release_note(conn, &note, owner)?;
         report.notes_done += 1;
     }
     Ok(report)

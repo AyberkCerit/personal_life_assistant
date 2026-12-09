@@ -225,6 +225,7 @@ impl From<tauri::Error> for UserError {
     }
 }
 
+#[cfg(desktop)]
 impl From<tauri_plugin_autostart::Error> for UserError {
     fn from(e: tauri_plugin_autostart::Error) -> Self {
         Self::unexpected(e)

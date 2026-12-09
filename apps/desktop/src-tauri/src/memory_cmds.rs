@@ -26,7 +26,7 @@ pub fn model_file() -> Option<PathBuf> {
 pub fn host(app: &AppHandle, model: PathBuf) -> Option<Box<dyn Embedder + Send>> {
     let settings = pla_core::settings::load_settings(&crate::commands::app_root().ok()?).ok()?.settings;
     let bin = crate::model_paths::server_bin(&settings, &crate::model_paths::process_env, bundled_server(app))?;
-    Some(Box::new(ModelHost::new(ServerConfig::embedding(bin, model), crate::worker::MODEL_IDLE_AFTER)))
+    Some(Box::new(ModelHost::new(crate::commands::with_pid_dir(ServerConfig::embedding(bin, model)), crate::worker::MODEL_IDLE_AFTER)))
 }
 
 #[derive(Serialize)]

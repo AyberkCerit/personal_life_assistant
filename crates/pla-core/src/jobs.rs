@@ -99,38 +99,68 @@ pub fn status(conn: &Connection, job: &str) -> rusqlite::Result<JobStatus> {
         .unwrap_or_default())
 }
 
-/// PLA's backups of this vault, newest first.
+/// PLA's backups of this vault, newest first (by date, then name), every device's.
 pub fn backups(vault_root: &Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(vault_root.join(".pla").join("backup")) else { return Vec::new() };
     let mut names: Vec<String> = entries.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| is_backup_name(n)).collect();
-    names.sort_by(|a, b| b.cmp(a));
+    names.sort_by(|a, b| backup_parts(b).map(|p| p.1).cmp(&backup_parts(a).map(|p| p.1)).then_with(|| b.cmp(a)));
     names
 }
 
-fn is_backup_name(name: &str) -> bool {
-    name.len() == "pla-YYYY-MM-DD.db".len() && name.starts_with("pla-") && name.ends_with(".db") && NaiveDate::parse_from_str(&name[4..14], "%Y-%m-%d").is_ok()
+/// The device short id (`None` in the names before devices, `pla-YYYY-MM-DD.db`) and the date of a
+/// backup name `pla-<device>-YYYY-MM-DD.db` (Android spec §9.5).
+pub fn backup_parts(name: &str) -> Option<(Option<&str>, NaiveDate)> {
+    let stem = name.strip_prefix("pla-")?.strip_suffix(".db")?;
+    let (device, date) = match stem.len() {
+        10 => (None, stem),
+        n if n == crate::device::SHORT_ID_LEN + 11 => {
+            let (device, date) = stem.split_at_checked(crate::device::SHORT_ID_LEN)?;
+            if !crate::device::is_short_id(device) {
+                return None;
+            }
+            (Some(device), date.strip_prefix('-')?)
+        }
+        _ => return None,
+    };
+    Some((device, NaiveDate::parse_from_str(date, "%Y-%m-%d").ok()?))
 }
 
-/// A consistent copy of pla.db in the vault, so copying the vault folder is a full backup (FR-BKP-001).
-pub fn backup(conn: &Connection, vault_root: &Path, today: NaiveDate) -> Result<PathBuf, JobError> {
+fn is_backup_name(name: &str) -> bool {
+    backup_parts(name).is_some()
+}
+
+/// Whether `name` is one of the backups `device` keeps: its own, or one named before devices (made by
+/// this computer before PLA 0.2). Another device's backups are never pruned or cleaned up here.
+fn is_own_backup(name: &str, device: Option<&str>) -> bool {
+    backup_parts(name).is_some_and(|(d, _)| d.is_none() || d == device)
+}
+
+/// A consistent copy of pla.db in the vault, so copying the vault folder is a full backup (FR-BKP-001),
+/// named after `device` (its short id, `Device::short_id`) so devices sharing a vault keep apart.
+pub fn backup(conn: &Connection, vault_root: &Path, today: NaiveDate, device: Option<&str>) -> Result<PathBuf, JobError> {
     if conn.path().and_then(|p| Path::new(p).parent()).is_some_and(crate::recovery::pending) {
         return Err(JobError::Held);
     }
     let dir = vault_root.join(".pla").join("backup");
     std::fs::create_dir_all(&dir)?;
-    let target = dir.join(format!("pla-{}.db", today.format("%Y-%m-%d")));
-    let partial = dir.join(format!("pla-{}.db.partial", today.format("%Y-%m-%d")));
+    let name = match device {
+        Some(device) => format!("pla-{device}-{}.db", today.format("%Y-%m-%d")),
+        None => format!("pla-{}.db", today.format("%Y-%m-%d")),
+    };
+    debug_assert!(is_backup_name(&name), "{name}");
+    let target = dir.join(&name);
+    let partial = dir.join(format!("{name}.partial"));
     let _ = std::fs::remove_file(&partial);
     conn.backup(rusqlite::MAIN_DB, &partial, None::<fn(rusqlite::backup::Progress)>)?;
     std::fs::rename(&partial, &target)?;
 
-    // FR-BKP-002: keep the newest 7 of PLA's own backup files; nothing else in the folder is touched.
+    // FR-BKP-002: keep the newest 7 of this device's own backup files; nothing else in the folder is touched.
     let names: Vec<String> = std::fs::read_dir(&dir)?.filter_map(|e| e.ok()).map(|e| e.file_name().to_string_lossy().into_owned()).collect();
-    for stale in names.iter().filter(|n| n.strip_suffix(".partial").is_some_and(is_backup_name)) {
+    for stale in names.iter().filter(|n| n.strip_suffix(".partial").is_some_and(|b| is_own_backup(b, device))) {
         let _ = std::fs::remove_file(dir.join(stale)); // an earlier run was interrupted
     }
-    let mut backups: Vec<String> = names.into_iter().filter(|n| is_backup_name(n)).collect();
-    backups.sort();
+    let mut backups: Vec<String> = names.into_iter().filter(|n| is_own_backup(n, device)).collect();
+    backups.sort_by_key(|n| (backup_parts(n).map(|p| p.1), n.clone()));
     let excess = backups.len().saturating_sub(KEEP_BACKUPS);
     for name in &backups[..excess] {
         std::fs::remove_file(dir.join(name))?;
@@ -239,8 +269,8 @@ mod tests {
 
         let vault = tmp.path().join("kasa");
         assert_eq!(backups(&vault), Vec::<String>::new());
-        backup(&conn, &vault, d("2026-10-05")).unwrap();
-        backup(&conn, &vault, d("2026-10-06")).unwrap();
+        backup(&conn, &vault, d("2026-10-05"), None).unwrap();
+        backup(&conn, &vault, d("2026-10-06"), None).unwrap();
         std::fs::write(vault.join(".pla/backup/notlarim.txt"), "x").unwrap();
         assert_eq!(backups(&vault), vec!["pla-2026-10-06.db".to_owned(), "pla-2026-10-05.db".to_owned()], "newest first, only PLA's own");
     }
@@ -278,10 +308,10 @@ mod tests {
         let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
         conn.execute("INSERT INTO task (task_id, title, origin, created_at, updated_at) VALUES ('t', 'Yedekte olmalı', 'manual', 'n', 'n')", []).unwrap();
         for day in 1..=8 {
-            backup(&conn, &vault, d(&format!("2026-10-{day:02}"))).unwrap();
+            backup(&conn, &vault, d(&format!("2026-10-{day:02}")), None).unwrap();
         }
         std::fs::write(vault.join(".pla/backup/notlarım.txt"), "kullanıcının dosyası").unwrap();
-        let path = backup(&conn, &vault, d("2026-10-09")).unwrap();
+        let path = backup(&conn, &vault, d("2026-10-09"), None).unwrap();
         assert_eq!(path, vault.join(".pla/backup/pla-2026-10-09.db"));
         let mut names: Vec<String> =
             std::fs::read_dir(vault.join(".pla/backup")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().into_owned()).collect();
@@ -303,7 +333,7 @@ mod tests {
         std::fs::write(vault.join(".pla/backup/pla-2026-10-01.db.partial"), "yarım").unwrap();
         std::fs::write(vault.join(".pla/backup/benim.db.partial"), "kullanıcının").unwrap();
         let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
-        backup(&conn, &vault, d("2026-10-02")).unwrap();
+        backup(&conn, &vault, d("2026-10-02"), None).unwrap();
         assert!(!vault.join(".pla/backup/pla-2026-10-01.db.partial").exists());
         assert!(vault.join(".pla/backup/benim.db.partial").exists(), "only PLA's own names");
     }
@@ -328,7 +358,7 @@ mod tests {
         {
             let conn = open_databases(&data).unwrap().pla;
             add(&conn, "Dişçi");
-            backup(&conn, &vault, d("2026-10-05")).unwrap();
+            backup(&conn, &vault, d("2026-10-05"), None).unwrap();
             add(&conn, "Sonradan eklenen");
         }
         let kept = restore(&data, &vault, "pla-2026-10-05.db", at("2026-10-06T10:00:00+03:00")).unwrap();
@@ -348,7 +378,7 @@ mod tests {
         {
             let conn = open_databases(&tmp.path().join("pc1")).unwrap().pla;
             add(&conn, "Fatura öde");
-            backup(&conn, &vault, d("2026-10-05")).unwrap();
+            backup(&conn, &vault, d("2026-10-05"), None).unwrap();
         }
         let pc2 = tmp.path().join("pc2");
         assert_eq!(restore(&pc2, &vault, &backups(&vault)[0], at("2026-10-06T10:00:00+03:00")).unwrap(), None, "nothing to keep there");
@@ -384,7 +414,7 @@ mod tests {
             let conn = open_databases(&data).unwrap().pla;
             add(&conn, "Dişçi");
             conn.execute("INSERT INTO schema_version (version, applied_at) VALUES (999, 'x')", []).unwrap();
-            backup(&conn, &vault, d("2026-10-05")).unwrap();
+            backup(&conn, &vault, d("2026-10-05"), None).unwrap();
             conn.execute("DELETE FROM schema_version WHERE version = 999", []).unwrap();
             add(&conn, "Sonra");
         }
@@ -400,13 +430,61 @@ mod tests {
         let (data, vault) = (tmp.path().join("data"), tmp.path().join("kasa"));
         let conn = open_databases(&data).unwrap().pla;
         add(&conn, "Dişçi");
-        backup(&conn, &vault, d("2026-10-05")).unwrap();
+        backup(&conn, &vault, d("2026-10-05"), None).unwrap();
         let offer = crate::recovery::RestoreOffer { backup: Some("pla-2026-10-05.db".into()), damaged: false };
         std::fs::write(data.join("pla.restore-offer"), serde_json::to_string(&offer).unwrap()).unwrap();
         let empty = open_databases(&tmp.path().join("empty")).unwrap().pla;
         drop(empty);
-        assert!(matches!(backup(&conn, &vault, d("2026-10-05")), Err(JobError::Held)));
+        assert!(matches!(backup(&conn, &vault, d("2026-10-05"), None), Err(JobError::Held)));
         crate::recovery::answered(&data);
-        backup(&conn, &vault, d("2026-10-05")).unwrap();
+        backup(&conn, &vault, d("2026-10-05"), None).unwrap();
+    }
+
+    #[test]
+    fn backup_name_contains_this_devices_short_id() {
+        // Android spec §9.5: devices sharing a vault never write the same backup name
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("kasa");
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        let path = backup(&conn, &vault, d("2026-12-09"), Some("0a1b2c3d")).unwrap();
+        assert_eq!(path, vault.join(".pla/backup/pla-0a1b2c3d-2026-12-09.db"));
+        assert_eq!(backup_parts("pla-0a1b2c3d-2026-12-09.db"), Some((Some("0a1b2c3d"), d("2026-12-09"))));
+        assert_eq!(backup_parts("pla-2026-12-09.db"), Some((None, d("2026-12-09"))));
+        for not_ours in ["pla-0A1B2C3D-2026-12-09.db", "pla-0a1b2c3-2026-12-09.db", "pla-0a1b2c3d_2026-12-09.db", "pla-ğğğğ-2026-12-09.db", "pla-2026-13-09.db"]
+        {
+            assert_eq!(backup_parts(not_ours), None, "{not_ours}");
+        }
+    }
+
+    #[test]
+    fn old_style_backup_names_are_still_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("kasa");
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        backup(&conn, &vault, d("2026-12-07"), None).unwrap();
+        backup(&conn, &vault, d("2026-12-08"), Some("0a1b2c3d")).unwrap();
+        backup(&conn, &vault, d("2026-12-09"), Some("ffff0000")).unwrap();
+        assert_eq!(backups(&vault), ["pla-ffff0000-2026-12-09.db", "pla-0a1b2c3d-2026-12-08.db", "pla-2026-12-07.db"], "newest first by date");
+        let data = tmp.path().join("restored");
+        restore(&data, &vault, "pla-2026-12-07.db", at("2026-12-09T10:00:00+03:00")).unwrap();
+        restore(&data, &vault, "pla-0a1b2c3d-2026-12-08.db", at("2026-12-09T10:00:00+03:00")).unwrap();
+    }
+
+    #[test]
+    fn another_devices_backups_are_never_pruned() {
+        // FR-BKP-002 per device: the phone keeping its 7 must not delete the computer's
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("kasa");
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        backup(&conn, &vault, d("2026-11-01"), Some("ffff0000")).unwrap();
+        backup(&conn, &vault, d("2026-11-02"), None).unwrap(); // made here before devices
+        for day in 1..=8 {
+            backup(&conn, &vault, d(&format!("2026-12-{day:02}")), Some("0a1b2c3d")).unwrap();
+        }
+        let names = backups(&vault);
+        assert!(names.contains(&"pla-ffff0000-2026-11-01.db".to_owned()), "{names:?}");
+        assert!(!names.contains(&"pla-2026-11-02.db".to_owned()), "an old-style one counts as this device's: {names:?}");
+        assert!(!names.contains(&"pla-0a1b2c3d-2026-12-01.db".to_owned()), "{names:?}");
+        assert_eq!(names.len(), 8, "7 of this device's + the other device's: {names:?}");
     }
 }

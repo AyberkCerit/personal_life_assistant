@@ -172,7 +172,7 @@ Nothing is written into the note. Output that fails validation goes to a Review 
 
 ## Status
 
-PLA is at v0.1 and I'm its only developer. Six of the seven MVP acceptance criteria pass; the seventh, using PLA as my only notes and task app for four weeks, runs until 13 November 2026. Next on the list: two-way sync between `- [ ]` checkboxes and tasks, watching files live while Obsidian is open, optional encryption, richer repeat rules and a GPU build.
+PLA is at v0.2 and I'm its only developer. Six of the seven MVP acceptance criteria pass; the seventh, using PLA as my only notes and task app for four weeks, runs until 13 November 2026. Next on the list: two-way sync between `- [ ]` checkboxes and tasks, watching files live while Obsidian is open, optional encryption, richer repeat rules and a GPU build.
 
 ## Contributing
 

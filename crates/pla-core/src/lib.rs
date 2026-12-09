@@ -1,6 +1,7 @@
 //! PLA core: everything that does not need a window.
 
 pub mod db;
+pub mod device;
 pub mod export;
 pub mod extraction;
 pub mod fileops;
@@ -16,6 +17,7 @@ pub mod memory;
 pub mod metrics;
 pub mod models;
 pub mod notes;
+#[cfg(feature = "pdf")]
 pub mod pdf;
 pub mod pipeline;
 pub mod qa;

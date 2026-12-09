@@ -26,14 +26,22 @@ pub mod wizard;
 pub mod worker;
 
 pub fn run() {
-    let app = tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    // Desktop only (Android plan Task 1.3): a phone has no second launch, tray or sign-in start.
+    #[cfg(desktop)]
+    let builder = builder
         // FR-VLT-020: a second launch (e.g. while PLA sits in the tray) shows the running window.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             tray::show_main(app);
         }))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])));
+    let app = builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])))
         .setup(|app| {
+            // MOB-MDL-007: a server a killed or crashed PLA left running ends before any model starts.
+            if let Ok(root) = commands::app_root() {
+                pla_core::llm::ModelHost::cleanup_orphans(&root);
+            }
             // FR-SET-012: tray and notifications speak the language chosen in PLA.
             if let Some(root) = pla_core::vault::default_app_root() {
                 notify::set_ui_language(pla_core::settings::peek_language(&root).as_deref());

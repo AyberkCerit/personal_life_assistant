@@ -2933,11 +2933,12 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "pla-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "getrandom 0.4.4",
  "hex",
+ "libc",
  "pdfium-render",
  "rusqlite",
  "serde",
@@ -2956,7 +2957,7 @@ dependencies = [
 
 [[package]]
 name = "pla-desktop"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "chrono",
  "notify-debouncer-full",
@@ -3592,6 +3593,12 @@ checksum = "b4eceb519ec34d8290aaf6e46f435102f2bfa63f22b05a144fb16ab266d3b198"
 dependencies = [
  "stable_deref_trait",
 ]
+
+[[package]]
+name = "sha1_smol"
+version = "1.0.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbfa15b3dddfee50a0fff136974b3e1bde555604ba463834a7eb7deb6417705d"
 
 [[package]]
 name = "sha2"
@@ -4657,6 +4664,7 @@ dependencies = [
  "getrandom 0.4.4",
  "js-sys",
  "serde_core",
+ "sha1_smol",
  "wasm-bindgen",
 ]
 
