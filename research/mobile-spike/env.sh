@@ -41,9 +41,10 @@ sample_rss() { # $1 = process name, $2 = output file
 push_model() { # $1 = local file (symlinks followed), $2 = path on the phone
   local src size have
   src="$(readlink -f "$1")"; size="$(stat -c %s "$src")"
-  have="$("$ADB" shell "stat -c %s '$2' 2>/dev/null" | tr -d '\r')"
+  # No file yet makes stat fail; with set -e and pipefail that would end the calling script.
+  have="$("$ADB" shell "stat -c %s '$2' 2>/dev/null" | tr -d '\r' || true)"
   [ "$have" = "$size" ] && return 0
   "$ADB" push "$src" "$2"
-  have="$("$ADB" shell "stat -c %s '$2' 2>/dev/null" | tr -d '\r')"
+  have="$("$ADB" shell "stat -c %s '$2' 2>/dev/null" | tr -d '\r' || true)"
   [ "$have" = "$size" ] || { echo "push of $(basename "$src") incomplete ($have of $size bytes)" >&2; return 1; }
 }
