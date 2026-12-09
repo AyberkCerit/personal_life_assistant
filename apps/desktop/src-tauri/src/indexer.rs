@@ -64,6 +64,9 @@ pub enum IndexCommand {
     Touch(String),
     /// A folder moved or vanished: look at everything again.
     Rescan,
+    /// The phone brought PLA back (MOB-VLT-008): look at everything, and answer with the notes
+    /// whose index changed, so they are handled as the watcher events that were missed.
+    Resume(Sender<Vec<String>>),
     Shutdown,
 }
 
@@ -170,6 +173,11 @@ fn run(root: &Path, cache: &Path, rx: Receiver<IndexCommand>, changed: Box<dyn F
             let result = match command {
                 IndexCommand::Touch(rel) => index::touch(&conn, root, &rel),
                 IndexCommand::Rescan => index::sync_vault_until(&conn, root, stop).map(|r| r.indexed + r.removed > 0),
+                IndexCommand::Resume(reply) => index::sync_vault_changes(&conn, root, stop).map(|(_, changed)| {
+                    let any = !changed.is_empty();
+                    let _ = reply.send(changed);
+                    any
+                }),
                 IndexCommand::Shutdown => return,
             };
             match result {
