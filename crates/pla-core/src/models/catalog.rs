@@ -16,8 +16,24 @@ pub struct CatalogEntry {
     pub licence_url: &'static str,
 }
 
-/// Same file as evaluated in F1 (size and SHA-256 checked against research/f1-model-eval).
+/// Owner decision 2026-12-09 (mobile M0): Q4_0, the same file on the desktop and the phone. Held-out
+/// field accuracy 0.93 on the desktop (Q3_K_M 0.915, McNemar p = 0.42) and 0.935 on the phone; ARM
+/// repacks Q4_0 and not Q3_K. Size and SHA-256 checked against the downloaded file.
 static RECOMMENDED: CatalogEntry = CatalogEntry {
+    id: "gemma-4-e2b-it-q4-0",
+    name: "Gemma 4 E2B (Q4_0)",
+    file_name: "gemma-4-E2B-it-Q4_0.gguf",
+    size: 3_041_378_400,
+    sha256: "31d3a3c630d4e71a7416498c42660dd3805066948acaec76a47e1ffac7010132",
+    url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF/resolve/0314792d7f1f7e229411f620751375812bb9faf2/gemma-4-E2B-it-Q4_0.gguf",
+    source: "Hugging Face · unsloth",
+    licence: "Apache-2.0",
+    licence_url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF",
+};
+
+/// The model recommended until 0.2 (F1). No longer offered for download, but kept so a copy that
+/// is already installed is still recognised and checked for completeness.
+static PREVIOUS: CatalogEntry = CatalogEntry {
     id: "gemma-4-e2b-it-q3km",
     name: "Gemma 4 E2B (Q3_K_M)",
     file_name: "gemma-4-E2B-it-Q3_K_M.gguf",
@@ -52,8 +68,8 @@ pub fn embedding() -> &'static CatalogEntry {
     &EMBEDDING
 }
 
-fn all() -> [&'static CatalogEntry; 2] {
-    [&RECOMMENDED, &EMBEDDING]
+fn all() -> [&'static CatalogEntry; 3] {
+    [&RECOMMENDED, &PREVIOUS, &EMBEDDING]
 }
 
 pub fn by_id(id: &str) -> Option<&'static CatalogEntry> {
@@ -71,17 +87,25 @@ mod tests {
     use crate::models::policy::{HuggingFace, UrlPolicy};
 
     #[test]
-    fn recommends_gemma_4_e2b_q3_k_m() {
-        // FR-MDL-022
+    fn recommends_gemma_4_e2b_q4_0() {
+        // FR-MDL-022, owner decision 2026-12-09
         let m = recommended();
-        assert_eq!(m.file_name, "gemma-4-E2B-it-Q3_K_M.gguf");
-        assert_eq!(m.size, 2_536_786_016);
+        assert_eq!(m.file_name, "gemma-4-E2B-it-Q4_0.gguf");
+        assert_eq!(m.size, 3_041_378_400);
         assert_eq!(m.sha256.len(), 64);
         assert!(m.sha256.chars().all(|c| c.is_ascii_hexdigit() && !c.is_ascii_uppercase()));
         assert!(m.url.contains("/resolve/0314792d7f1f7e229411f620751375812bb9faf2/"), "pinned revision");
         assert_eq!(HuggingFace.allows(m.url), Ok(()));
         assert_eq!(by_id(m.id), Some(m));
         assert_eq!(by_id("other"), None);
+    }
+
+    #[test]
+    fn an_installed_q3_k_m_is_still_recognised() {
+        let m = by_file_name("gemma-4-E2B-it-Q3_K_M.gguf").expect("previous model");
+        assert_eq!((m.id, m.size), ("gemma-4-e2b-it-q3km", 2_536_786_016));
+        assert_eq!(by_id("gemma-4-e2b-it-q3km"), Some(m));
+        assert_ne!(m, recommended());
     }
 
     #[test]

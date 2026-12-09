@@ -44,7 +44,7 @@ I'm the first user, and many of the test cases started as screenshots of message
 - The assistant panel answers questions from your notes, names the notes it used, and gets sums and averages from SQL. It can search, query tasks and measurements, add or complete a task, log a measurement and create a note. None of its tools deletes anything.
 - Reminders arrive as desktop notifications. Weekly routines ("gym Mon/Wed/Fri at 7") and a weekly report, written as a note on Sunday, are built in; anything missed while the laptop was off is caught up on the next start.
 - PDF import without a model: the file goes to `attachments/` and its text to a Markdown note in `sources/` that search and the assistant can read. Scanned PDFs are recognized but not OCR'd.
-- The first run offers Gemma 4 E2B (a 2.5 GB download) and fetches it once you agree. If Ollama, LM Studio, the Hugging Face cache, GPT4All, Jan or llama.cpp already put GGUF models on your disk, PLA lists them and uses them where they are.
+- The first run offers Gemma 4 E2B (a 3.0 GB download) and fetches it once you agree. If Ollama, LM Studio, the Hugging Face cache, GPT4All, Jan or llama.cpp already put GGUF models on your disk, PLA lists them and uses them where they are.
 - A copy of the database goes into the vault's `.pla/backup/` every day, so copying the vault folder backs up your tasks too. A damaged database is set aside, not deleted, and PLA offers the latest backup.
 - The interface is in Turkish and English; notes can be in any language the model reads.
 

@@ -44,7 +44,7 @@ Her şeyi Markdown notlarına yazıyorum: yarın ne yapacağımı, nasıl uyudu�
 - Asistan paneli notlarından gelen soruları cevaplar, kullandığı notları gösterir, toplam ve ortalamaları SQL'den alır. Not arayabilir, görev ve ölçüm sorgulayabilir, görev ekleyip tamamlayabilir, ölçüm kaydedebilir ve not oluşturabilir. Araçlarının hiçbiri bir şey silmez.
 - Hatırlatıcılar masaüstü bildirimi olarak gelir. Haftalık rutinler ("Pzt/Çar/Cum 7'de spor") ve Pazar günü not olarak yazılan haftalık rapor da var; bilgisayar kapalıyken kaçırılanlar sonraki açılışta telafi edilir.
 - Modelsiz PDF içe aktarma: dosya `attachments/` klasörüne, metni de arama ve asistanın okuyabildiği `sources/` altındaki bir Markdown notuna gider. Taranmış PDF'ler tanınır ama OCR yapılmaz.
-- İlk açılışta Gemma 4 E2B'yi (2,5 GB indirme) önerir ve onayınla indirir. Ollama, LM Studio, Hugging Face önbelleği, GPT4All, Jan ya da llama.cpp diskine zaten GGUF model koyduysa PLA onları listeler ve olduğu yerde kullanır.
+- İlk açılışta Gemma 4 E2B'yi (3,0 GB indirme) önerir ve onayınla indirir. Ollama, LM Studio, Hugging Face önbelleği, GPT4All, Jan ya da llama.cpp diskine zaten GGUF model koyduysa PLA onları listeler ve olduğu yerde kullanır.
 - Veritabanının bir kopyası her gün kasanın `.pla/backup/` klasörüne yazılır; kasa klasörünü kopyalamak görevlerini de yedekler. Bozulan veritabanı silinmez, kenara alınır ve PLA son yedeği önerir.
 - Arayüz Türkçe ve İngilizce; notlar modelin okuyabildiği herhangi bir dilde olabilir.
 

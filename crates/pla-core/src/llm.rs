@@ -100,6 +100,12 @@ impl ServerConfig {
             args.push(flag.into());
             args.push(value);
         }
+        // On x86 the Q4_0 weights repacked for AVX2 live in private memory: 1.51 GB instead of 0.29 GB
+        // with the same extraction speed (1.69 s vs 1.73 s per note, Linux, 4 threads, 2026-12-09) and held-out accuracy 0.925 vs 0.93 (McNemar p = 1.0).
+        // ARM keeps repacking, which is what makes Q4_0 fast there (mobile M0).
+        if cfg!(target_arch = "x86_64") {
+            args.push("--no-repack".into());
+        }
         args.push("--no-webui".into());
         args
     }
@@ -846,6 +852,12 @@ mod tests {
         }
         assert!(args.contains(&format!("-t {}", cfg.threads)) && cfg.threads <= 4);
         assert!(!args.contains("api-key"), "API key must not appear on the command line (NFR-SEC-002)");
+    }
+
+    #[test]
+    fn x86_keeps_the_weights_mapped_instead_of_repacking_them() {
+        let args = ServerConfig::new("llama-server".into(), "m.gguf".into()).args(5555);
+        assert_eq!(args.iter().any(|a| a == "--no-repack"), cfg!(target_arch = "x86_64"));
     }
 
     #[test]

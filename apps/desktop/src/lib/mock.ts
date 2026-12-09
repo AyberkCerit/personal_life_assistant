@@ -17,7 +17,7 @@ const vaultInfo = (path: string | null) => ({ path, inbox: "inbox", folders: FOL
 export const mockListeners = new Map<string, Array<(payload: unknown) => void>>();
 
 // Model manager stand-in: a fake 2.4 GB download that advances 10 % every 300 ms.
-const RECOMMENDED = { id: "gemma-4-e2b-it-q3km", name: "Gemma 4 E2B (Q3_K_M)", file_name: "gemma-4-E2B-it-Q3_K_M.gguf", size: 2_536_786_016, sha256: "086e…", url: "https://huggingface.co/…", source: "Hugging Face · unsloth", licence: "Apache-2.0", licence_url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF" };
+const RECOMMENDED = { id: "gemma-4-e2b-it-q4-0", name: "Gemma 4 E2B (Q4_0)", file_name: "gemma-4-E2B-it-Q4_0.gguf", size: 3_041_378_400, sha256: "31d3…", url: "https://huggingface.co/…", source: "Hugging Face · unsloth", licence: "Apache-2.0", licence_url: "https://huggingface.co/unsloth/gemma-4-E2B-it-GGUF" };
 let installed: { name: string; size: number; path: string; local: boolean } | null = null;
 let download: unknown = null;
 let timer = 0;
@@ -629,9 +629,9 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
         emit("model-download", download);
         if (received >= RECOMMENDED.size) {
           clearInterval(timer);
-          download = { state: "done", path: "C:/Users/me/AppData/Local/PLA/models/gemma-4-E2B-it-Q3_K_M.gguf" };
+          download = { state: "done", path: "C:/Users/me/AppData/Local/PLA/models/gemma-4-E2B-it-Q4_0.gguf" };
           emit("model-download", download);
-          installed = { name: RECOMMENDED.name, size: RECOMMENDED.size, path: "C:/…/gemma-4-E2B-it-Q3_K_M.gguf", local: false };
+          installed = { name: RECOMMENDED.name, size: RECOMMENDED.size, path: "C:/…/gemma-4-E2B-it-Q4_0.gguf", local: false };
           emit("model-changed", installed);
           emit("worker-status", mockWorkerStatus());
         }
