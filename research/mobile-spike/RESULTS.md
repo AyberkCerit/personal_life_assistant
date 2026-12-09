@@ -65,6 +65,8 @@ Raw: `results/app-*.csv`, `results/app-*-logcat.txt`.
 3. **Memory limit:** 2.2 GB (NFR-MOB-PERF-005) is not met by Q4_0, because repacked weights live in anonymous memory. Options: raise the limit for 8 GB phones, try `--no-repack` (slower, to be measured), or a smaller context/batch.
 4. **Sustained load:** throughput drops after ~8 minutes even at thermal status NONE, and about 3× when the phone is already hot. Spec MOB-BG-003 (10-minute sessions) should plan for it.
 
-## Decision (owner)
+## Decision (owner, 2026-12-09)
 
-Options from plan Task 0.8: (a) continue with Q4_0 and 6 threads, with the changes above; (b) try path C (LiteRT-LM, GPU); (c) phone without on-device AI.
+Ayberk chose **(a): continue with Q4_0 and 6 threads**. Applied to the spec (v1.1): §2.3 reference phone, §7.3 quantization (İK-15), §8.2 model work only in the foreground service or with the app open, WorkManager for model-free work (İK-19, MOB-BG-004/006/007/008), §13.2 model RSS limit 3.0 GB (İK-20), §18 M0 row. The desktop's move to Q4_0 is a separate decision. Still open: the editor trial (f).
+
+Other options were (b) try path C (LiteRT-LM, GPU) and (c) phone without on-device AI.

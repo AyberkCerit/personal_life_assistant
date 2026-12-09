@@ -3,7 +3,7 @@
 | | |
 |---|---|
 | **Belge** | PLA Mobil SRS / tasarım belgesi (masaüstü SRS v1.4'ün eki) |
-| **Sürüm / durum** | v1.0 — ONAYLANDI (Ayberk, 2026-12-02); üç denetim turundan geçti |
+| **Sürüm / durum** | v1.1 — M0 sonuçları işlendi (2026-12-09; Ayberk M0 kararı (a): Q4_0 ile devam). v1.0 ONAYLANDI (Ayberk, 2026-12-02); üç denetim turundan geçti |
 | **Tarih** | 2026-11-23 |
 | **Yazar** | Claude (ana agent), Ayberk Cerit adına; Ayberk onayladı |
 | **Hedef** | PLA'yı Android telefonda çalıştırmak ve Google Play'de yayımlamak |
@@ -85,7 +85,7 @@ Veri (araştırma raporu 2): Ekim 2026'da cihazların %56,4'ü Android 14+; Tür
 
 Eşikler M0 ölçümüyle (tepe RSS + Android'in arka plan bellek baskısı) doğrulanır. Cihaz üstü llama.cpp için Gemma 4 E2B decode hızına dair bağımsız kaynaklar 5–35 tk/s arasında çelişkili; gerçek değer referans telefonda `llama-bench` ile ölçülür.
 
-**Referans telefon:** Ayberk'in telefonu (model bilgisi §16 S1). Ölçümler emülatörde değil gerçek cihazda yapılır.
+**Referans telefon:** Samsung Galaxy S25 FE (SM-S731B): Exynos 2400, 10 çekirdek, 8 GB RAM, Android 17 / API 37; `asimddp`, `i8mm`, SVE2 var; GPU Xclipse (AMD), Adreno değil, bu yüzden OpenCL varyantı uygulanmaz (M0, 2026-12-09). A sınıfının alt ucunda bir cihaz. Ölçümler emülatörde değil gerçek cihazda yapılır.
 
 ### 2.4 Varsayımlar ve kısıtlar
 - Ayberk tek geliştirici; mevcut kod Rust ve Svelte ağırlıklı (~32 bin satır Rust testler dahil, ~5,9 bin satır Svelte, ~5,8 bin satır TypeScript). Yeniden yazım bütçesi yok.
@@ -267,6 +267,7 @@ FUSE üzerinde başka bir uygulamanın (Syncthing, Obsidian) yaptığı değişi
 ### 7.3 Model, kuantizasyon ve bellek
 - Bugünkü model: `gemma-4-E2B-it-Q3_K_M.gguf` (2,54 GB), çalışma belleği 1,85 GB (2048 bağlamda ölçüldü). Embedding: `embeddinggemma-300M-Q8_0.gguf` (0,33 GB).
 - Q3_K_M x86 için seçildi ve **ARM'de iki hızlandırmanın da dışında kalıyor** (araştırma raporu 2, llama.cpp kaynağı): CPU repack (`ggml-cpu/repack.cpp`, NEON + i8mm/dotprod) Q4_0, Q4_K, Q5_K, Q6_K, Q8_0, IQ4_NL, MXFP4, Q2_K'yı yeniden paketliyor, **Q3_K'yı değil**; OpenCL (Adreno) backend'i de Q3_K'yı desteklemiyor. Bu yüzden M0 deneyi **Q3_K_M (2,54 GB) ile Q4_0 (2,84 GB)** ve gerekirse Q4_K_M'yi birlikte ölçer: hız, tepe RSS (repack edilen ağırlıklar mmap dışında, anonim bellekte durur) ve doğruluk. Kuantizasyon değişirse çıkarım değerlendirme seti hem masaüstünde hem telefonda yeniden koşulur (MH1); masaüstü de aynı dosyaya geçebilir (tek model dosyası, tek kalite ölçümü).
+- **M0 kararı (İK-15, 2026-12-09): telefonda Q4_0** (`gemma-4-E2B-it-Q4_0.gguf`, 3,04 GB), 6 iş parçacığı. Referans telefonda prompt işleme Q4_0 54,7 tk/s, Q3_K_M 16,6, Q4_K_M 16,7; üretim üçünde ~10 tk/s (bellek bant genişliğine bağlı). Kalite ayrık test setinde telefonda %93,5 (masaüstü Q3_K_M %91, McNemar p = 0,30). Tepe RSS 2,5–2,9 GB (repack ağırlıkları anonim bellekte). Masaüstünün de Q4_0'a geçmesi önerilir (masaüstü Linux'ta Q4_0 %93), karar ayrı. Ayrıntı: `research/mobile-spike/RESULTS.md`.
 - llama.cpp Android derlemesi (resmi tarif): `-DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DGGML_CPU_KLEIDIAI=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DLLAMA_OPENSSL=OFF`; dotprod/i8mm/SVE/SME çekirdekleri çalışma anında seçilir. OpenCL için Khronos başlıkları + ICD loader NDK ile derlenir, `-DGGML_OPENCL=ON`. NDK r28+ 16 KB hizalamayı varsayılan yapar. Masaüstünde b11280 kullanılıyor; mobil derleme aynı sürümden başlar, yükseltme ayrı ve ölçümlü yapılır.
 - Telefonda sohbet bağlamı masaüstündeki 8192'den küçük başlar (öneri 4096); asistan bağlam bütçesi buna göre ayarlanır (M0 ölçümüyle kesinleşir).
 - Aynı anda yalnız bir model bellekte: v1'de embedding yok (§1.3); v1.1'de embedding ve sohbet sırayla yüklenir.
@@ -302,7 +303,8 @@ Kaynak: araştırmacı raporu 2 (Android FGS türleri ve zaman aşımları, arka
 
 - `llama-server` yalnız uygulama öndeyken ya da bu iki kanaldan biri etkinken ayakta durur. Uygulama arka plana geçtiğinde (`UI_HIDDEN`) etkin iş yoksa **60 s** bekler, sonra kapanır (masaüstündeki 60 s boşta kuralı; kısa süreli uygulama değişiminde asistanın soğuk başlatma + FR-QA-017 ön okuma bedelini — masaüstü hızıyla ~48 s — her seferinde ödememek için). `BACKGROUND` gelirse beklemeden kapanır. Açılışta PID dosyasından yetim süreç temizlenir.
 - Gerekli izinler: `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_DATA_SYNC` (Android 14+), `POST_NOTIFICATIONS`.
-- **Bilinmeyenler (M0'da gerçek APK ile ölçülür):** (1) WorkManager işi çalışırken alt sürecin CPU yoğun diye öldürülmediği (AOSP okumasına dayanıyor); (2) arka plandaki FGS/job süreçleri çoğu cihazda `top-app` cpuset'inde değildir, küçük çekirdeklere itilebilir — `adb shell` hız ölçümü arka plan hızını göstermez.
+- **M0 sonucu ve değişiklik (İK-19, 2026-12-09):** referans telefonda `setForeground`'suz WorkManager işi `/background` cpuset'ine düştü; model 47,5 s'de yüklendi ama tek bir blok 300 s'de yanıt vermedi. `dataSync` FGS ekran kapalıyken `/foreground-boost`'ta çalıştı: 10 bloklu not tipik ~65 s, p95 95,9 s; uygulama öndeyken (`/top-app`) ~47 / 86,7 s. Hiçbir koşuda alt süreç öldürülmedi. **Bu yüzden model işi yalnız FGS'de (ya da uygulama öndeyken) yapılır; WorkManager yalnız modelsiz işleri yapar** (bakım, tarama, alarmların yeniden kurulması, yedek) ve otomatik kanaldaki (`auto`) model işleri kuyrukta bekleyip uygulama bir sonraki açıldığında FGS oturumunda işlenir. Yukarıdaki tablonun "Otomatik" satırındaki çıkarım ve telafi bu kurala tabidir. Açık deneme (M3): şarjdayken bir Worker'ın `setForeground` ile çağrılması Android 12+'da arka plandan FGS başlatma yasağına takılıyor mu.
+- **Termal / sürekli yük (M0):** soğuk başlangıçla 10 dk çıkarımda termal durum NONE kaldı (pil 35,5 → 39,9 °C) ama ~8. dakikadan sonra istek süresi ~2 kat uzadı; telefon önceden ısınmışsa MODERATE'ten başladı ve süre ~3 kat uzadı. Ön planda ekran açıkken MODERATE 5,3. dakikada geldi. SEVERE hiç görülmedi.
 - **Termal:** iş sırasında her 10–15 s'de `PowerManager.getThermalHeadroom(10)` okunur (`getCurrentThermalStatus` bazı cihazlarda hep NONE döndüğü için headroom birincil, status yedek). Headroom ≥ 0,85 → iş parçacığı sayısı düşürülür; ≥ 0,95 ya da status ≥ SEVERE → blok sınırında duraklatılır (MOB-BG-002). Headroom NaN dönerse (10 s'den sık çağrı) son değer kullanılır.
 - **Batarya:** şarjda değilken %20 altında model işi başlamaz.
 
@@ -509,11 +511,11 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-BG-001 | E | WHEN the user leaves a note or the app goes to background with queued blocks, the system shall run extraction in a foreground service showing a progress notification with a Stop action. | Y | T | M3 |
 | MOB-BG-002 | S | WHILE the thermal headroom (10 s forecast) is at least 0.95, or the thermal status is SEVERE or higher, or the battery is below 20% and not charging, the system shall not start model work and shall pause running work at the next block boundary; at headroom 0.85 it shall reduce model threads. | Y | T | M3 |
 | MOB-BG-003 | U | A single background extraction session shall run at most 10 minutes; remaining blocks wait for the next session. | Y | T | M3 |
-| MOB-BG-004 | E | WHEN the device is charging and idle, the system shall run daily maintenance and catch-up extraction through WorkManager (the mobile equivalent of desktop "idle + mains power"). | Y | T | M3 |
+| MOB-BG-004 | E | WHEN the device is charging and idle, the system shall run daily maintenance without the model through WorkManager (the mobile equivalent of desktop "idle + mains power"); catch-up extraction shall wait in the queue for the next foreground-service session (İK-19). | Y | T | M3 |
 | MOB-BG-005 | O | WHERE the user enables "Only while charging", the system shall run all model work only while charging. | O | T | M3 |
-| MOB-BG-006 | W | IF starting the foreground service is refused by the system, THEN the system shall hand the queued work to the WorkManager channel without losing it. | Y | T | M3 |
-| MOB-BG-007 | E | WHEN the foreground service time limit is reached (`onTimeout`), the system shall stop at the next block boundary within 3 s, stop the service, and hand the rest to the WorkManager channel. | Y | T | M3 |
-| MOB-BG-008 | E | WHEN an interactive job (an edit made on this device) is queued while the app is in the foreground and the foreground service is not running, the system shall start it; the foreground service shall process only interactive jobs, and bulk or external work shall stay on the WorkManager channel. | Y | T | M3 |
+| MOB-BG-006 | W | IF starting the foreground service is refused by the system, THEN the system shall keep the queued work for the next foreground-service session without losing it (İK-19). | Y | T | M3 |
+| MOB-BG-007 | E | WHEN the foreground service time limit is reached (`onTimeout`), the system shall stop at the next block boundary within 3 s, stop the service, and keep the rest queued for the next session (İK-19). | Y | T | M3 |
+| MOB-BG-008 | E | WHEN an interactive job (an edit made on this device) is queued while the app is in the foreground and the foreground service is not running, the system shall start it; the foreground service shall process interactive jobs first and then queued automatic jobs within the session limit (İK-19). | Y | T | M3 |
 
 ### 12.7 Hatırlatıcılar ve bildirimler (MOB-NTF)
 | Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |
@@ -556,14 +558,14 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 ### 13.1 Referans ölçüm ortamı
 Referans telefon (§2.3, §16 S1), uçak modu kapalı ama Wi-Fi bağlı, ekran parlaklığı %50, oda sıcaklığı, şarj %50–80. Referans vault: masaüstü SRS'teki 10 000 notluk set yerine **2 000 not** (telefon için gerçekçi; 10 000 ayrıca bir kez ölçülür). p95, 20 tekrar.
 
-### 13.2 Performans ve kaynak (geçici değerler; M0 sonrası kesinleşir)
+### 13.2 Performans ve kaynak (M0 ölçümüyle güncellendi, 2026-12-09)
 | Kimlik | Gereksinim | Hedef |
 |---|---|---|
 | NFR-MOB-PERF-001 | Soğuk açılıştan düzenlenebilir bugünkü nota | ≤ 2,5 s |
 | NFR-MOB-PERF-002 | Editörde tuş → ekran gecikmesi, arka planda iş varken | ≤ 32 ms (60 Hz'de 2 kare) |
 | NFR-MOB-PERF-003 | Tam metin arama ilk sonuç (2 000 not) | ≤ 300 ms |
 | NFR-MOB-PERF-004 | Model yokken uygulama özel belleği (WebView dahil), pencere açık ve boşta | ≤ 450 MB (masaüstü NFR-PERF-006'nın pencere açık sınırı; masaüstünde ölçülen 374 MB). M1 ölçümüyle gözden geçirilir |
-| NFR-MOB-PERF-005 | Model süreci yerleşik bellek (RSS) | ≤ 2,2 GB (A sınıfı) |
+| NFR-MOB-PERF-005 | Model süreci yerleşik bellek (RSS) | ≤ 3,0 GB (A sınıfı, ≥ 8 GB RAM). M0'da Q4_0 ile 2,5–2,9 GB ölçüldü; eski 2,2 GB sınırı repack'li Q4_0 ile karşılanamıyor (İK-20) |
 | NFR-MOB-PERF-006 | 10 değişmiş bloklu not çıkarımı, model sıcak | MH2 |
 | NFR-MOB-PERF-007 | AAB indirme boyutu (model hariç) | ≤ 100 MB |
 
@@ -682,10 +684,12 @@ Ayberk uyurken alındı; **2026-12-02'de tamamı onaylandı.** Her satırda "ona
 | İK-12 | Mobil NFR referans vault'u 2 000 not (§13.1) | Telefon için gerçekçi; 10 000 bir kez ölçülür | 10 000 ile hedefler gevşetilir |
 | İK-13 | 6 GB cihazlarda yapay zekâ kapalı başlar (§2.3) | LMK ve kötü deneyim riski | 6 GB'ta açık: daha çok çökme/ısınma şikâyeti riski |
 | İK-14 | Telefon kabuğu ayrı `MobileApp.svelte`, bileşenler ortak (§11.3) | Masaüstü düzenine dokunmadan | Tek duyarlı (responsive) kabuk: masaüstü regresyon riski |
-| İK-15 | M0'da Q4_0 ölçülür; seçilirse masaüstü de aynı dosyaya geçebilir (§7.3) | Q3_K ARM'de repack/OpenCL dışı | İki platformda iki model dosyası, iki kalite ölçümü |
+| İK-15 | M0'da Q4_0 ölçülür; seçilirse masaüstü de aynı dosyaya geçebilir (§7.3). **Sonuç (2026-12-09): telefonda Q4_0, 6 iş parçacığı; masaüstü geçişi ayrı karar** | Q3_K ARM'de repack/OpenCL dışı | İki platformda iki model dosyası, iki kalite ölçümü |
 | İK-16 | Asistan yanıtlarında ve ✦ öğelerde yerel "Bildir" eylemi (PLAY-9) | AI-Generated Content politikasına karşı ucuz güvence | Politika kapsamına girildiğine karar verilirse yayın engeli |
 | İK-17 | Mağaza adı "PLA — Personal Life Assistant", paket `dev.ayberkcerit.pla` (masaüstüyle aynı) | Masaüstü kimliği; paket adı sonradan değişmez | Yeni ad seçilirse mağaza varlıkları baştan |
 | İK-18 | Linux bakım hatası (§16.3) mobil işten önce ayrı PR ile düzeltilir (PR #32 açıldı, CI yeşil, birleşmedi) | Aynı platform soyutlaması mobilde kullanılacak | Hata mobile taşınır |
+| İK-19 | Model işi yalnız FGS'de ya da uygulama öndeyken; WorkManager modelsiz işler için (§8.2) | M0: `setForeground`'suz WorkManager işi `/background`'da tek blok bile bitiremedi | Otomatik çıkarım gecikir (uygulama açılana kadar); FGS kotası (Android 15+ `dataSync` 6 sa/gün) tek sınır olur |
+| İK-20 | Model RSS sınırı 2,2 → 3,0 GB (NFR-MOB-PERF-005) | Q4_0 repack ağırlıkları anonim bellekte; 2,5–2,9 GB ölçüldü | 6 GB cihazlar zaten B sınıfı; `--no-repack` (yavaş) ölçülmedi |
 
 ## 18. Yol haritası
 
@@ -697,7 +701,7 @@ Süreler haftada ~15 saat varsayımıyla tahmindir (§16 S7 ile güncellenir); d
 
 | Aşama | Amaç | Teslim | Çıkış ölçütü (hepsi ölçülebilir) |
 |---|---|---|---|
-| **M0 — Fizibilite** (~3 hafta) | Model ve editörün telefonda, gerçek uygulama koşullarında çalıştığını kanıtla | `research/mobile-spike/`: (1) Android için derlenmiş `llama-server` + `llama-bench`; Q3_K_M / Q4_0 / Q4_K_M ölçümü; (2) çıkarım ayrık test setinin telefondaki sunucuya koşturulması; (3) **içinde `libllama_server.so` olan en küçük APK**: `dataSync` FGS altında ekran kapalıyken 10 dk çıkarım, aynı iş WorkManager'da (şarjda) tekrar; (4) Tauri Android + CodeMirror editör denemesi | (a) Geçerli JSON %100 ve MH1 doğruluk ölçütü; (b) 10 bloklu not, **FGS'de ekran kapalıyken**, p95 ≤ 95 s (MH2); (c) model süreci tepe RSS ≤ 2,2 GB (NFR-MOB-PERF-005); (d) 10 dk sürekli işte termal durum < SEVERE (NFR-MOB-PWR-002); (e) FGS ve WorkManager işinde alt süreç öldürülmedi; (f) MOB-UI-002 / -003 Gboard ve Samsung Keyboard kontrol listesinden geçti. **Başarısızsa:** R1/R2 geri dönüşleri |
+| **M0 — Fizibilite** (~3 hafta) | Model ve editörün telefonda, gerçek uygulama koşullarında çalıştığını kanıtla | `research/mobile-spike/`: (1) Android için derlenmiş `llama-server` + `llama-bench`; Q3_K_M / Q4_0 / Q4_K_M ölçümü; (2) çıkarım ayrık test setinin telefondaki sunucuya koşturulması; (3) **içinde `libllama_server.so` olan en küçük APK**: `dataSync` FGS altında ekran kapalıyken 10 dk çıkarım, aynı iş WorkManager'da (şarjda) tekrar; (4) Tauri Android + CodeMirror editör denemesi | (a) Geçerli JSON %100 ve MH1 doğruluk ölçütü; (b) 10 bloklu not, **FGS'de ekran kapalıyken**, p95 ≤ 95 s (MH2); (c) model süreci tepe RSS ≤ 2,2 GB (NFR-MOB-PERF-005); (d) 10 dk sürekli işte termal durum < SEVERE (NFR-MOB-PWR-002); (e) FGS ve WorkManager işinde alt süreç öldürülmedi; (f) MOB-UI-002 / -003 Gboard ve Samsung Keyboard kontrol listesinden geçti. **Başarısızsa:** R1/R2 geri dönüşleri. **Sonuç (2026-12-09, S25 FE, Q4_0):** (a) geçti (%93,5, p = 0,30); (b) 95,9 s, sınırda (yalnız 7 not; M3'te 20 tekrarla yeniden ölçülür); (c) 2,5–2,6 GB, aştı → İK-20; (d) geçti (en çok MODERATE); (e) öldürülmedi, ama WorkManager işi `/background`'da hiç ilerlemedi → İK-19; (f) açık (Task 0.7). Ayberk kararı: (a) Q4_0 ile devam |
 | **M1 — Çekirdek Android'de** (~2–3 hafta) | `pla-core` ve Tauri kabuğu Android için derlenir; platform kodu trait'lerin arkasında; masaüstü 0.2 çıkar | Linux bakım düzeltmesi; `platform/` modülü; `cfg(desktop)`; kuyruk kirası (migrasyon 011); deterministik rutin kimliği (MOB-SYN-006); masaüstüne cihaz kalp atışı ve cihaz adlı yedek (§9.4-7); model süreci başlatma/temizleme (MOB-MDL-007/008); Android CI | Linux + Windows CI yeşil; Android AAB CI'da üretiliyor ve 16 KB kontrolünden geçiyor; telefonda kabuk açılıyor, model süreci başlayıp temizleniyor; masaüstü 0.2 yayımlandı |
 | **M2a — Mobil kabuk ve depolama** (~5 hafta) | Yapay zekâsız not uygulaması telefonda | Tek oturum modeli (§5.2); iki depolama modu + izin akışları (§6); `MobileApp.svelte` (§11); editör IME düzeltmesi; paylaşım intent'i; çok cihaz uyarısı | §12'deki M2 PLT/VLT/UI/CAP gereksinimleri testlerle geçiyor; **Play iç test → kapalı test başlar** (12 testçi × 14 gün sayacı, `MANAGE_EXTERNAL_STORAGE` beyanı ile) |
 | **M2b — Hatırlatıcılar ve başsız kapılar** (~4 hafta) | Uygulama kapalıyken hatırlatıcılar | JNI kapıları; `pla-android-alarms`; boot / saat dilimi / güncelleme; çift bildirim testi | MOB-NTF-001…007, MOB-PLT-007…010 testleri; "UI + alarm + worker aynı anda" testinde çift öğe/bildirim 0 |
