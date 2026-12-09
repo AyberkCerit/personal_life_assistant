@@ -4,7 +4,9 @@ target/
 
 # Tauri
 **/src-tauri/target/
-**/src-tauri/gen/
+**/src-tauri/gen/*
+# The Android project is generated once (`tauri android init`) and then kept and edited by hand.
+!**/src-tauri/gen/android/
 **/src-tauri/binaries/
 
 # Node / frontend
