@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mobileSetupError, mobileStep, storageModeOf, storageOptions, storageReady, validName, vaultPathFor, type StorageStatus } from "./storageChoice";
+import { mobileSetupError, mobileStep, onResume, storageLostSuspect, storageModeOf, storageOptions, storageReady, validName, vaultPathFor, type StorageStatus } from "./storageChoice";
 
 const status: StorageStatus = {
   all_files: false,
@@ -63,5 +63,39 @@ describe("the phone wizard", () => {
     expect(storageReady("device", { ...status, all_files: true })).toBe(true);
     expect(storageReady("app", status)).toBe(true);
     expect(storageReady(null, status)).toBe(false);
+  });
+});
+
+describe("storageLostSuspect", () => {
+  const vault = "/storage/emulated/0/Documents/PLA Vault";
+  it("asks about the open vault after a refused file operation", () => {
+    expect(storageLostSuspect("permission|notes/a.md|denied", vault)).toBe(vault);
+    expect(storageLostSuspect(`storage_lost|${vault}|`, vault)).toBe(vault);
+  });
+  it("asks about the vault a failed start named", () => {
+    expect(storageLostSuspect(`permission|${vault}|Permission denied (os error 13)`, null)).toBe(vault);
+  });
+  it("leaves every other failure alone", () => {
+    expect(storageLostSuspect("disk_full|x|", vault)).toBeNull();
+    expect(storageLostSuspect(undefined, vault)).toBeNull();
+    expect(storageLostSuspect("permission||", null)).toBeNull();
+  });
+});
+
+describe("onResume", () => {
+  it("saves the open note before the rescan", async () => {
+    const calls: string[] = [];
+    await onResume(async () => void calls.push("flush"), async () => void calls.push("rescan"), () => calls.push("error"));
+    expect(calls).toEqual(["flush", "rescan"]);
+  });
+  it("reports a failed save and still rescans, which only reads", async () => {
+    const calls: string[] = [];
+    await onResume(async () => { throw "disk_full||"; }, async () => void calls.push("rescan"), (e) => calls.push(`error ${e}`));
+    expect(calls).toEqual(["error disk_full||", "rescan"]);
+  });
+  it("rescans when no note is open", async () => {
+    const calls: string[] = [];
+    await onResume(undefined, async () => void calls.push("rescan"), () => calls.push("error"));
+    expect(calls).toEqual(["rescan"]);
   });
 });

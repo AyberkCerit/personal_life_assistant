@@ -602,6 +602,11 @@ const dict = {
     "mobile.storage.error.no_app_storage": "Telefonun paylaşılan depolaması şu an kullanılamıyor. Belgeler klasörünü seç ya da biraz sonra yeniden dene.",
     "mobile.storage.error.bad_name": "Klasör adı / ya da \\ içeremez ve nokta ile başlayamaz.",
     "mobile.appStorage.banner": "Notların yalnız PLA'nın içinde: PLA kaldırılırsa onlar da silinir.",
+    "mobile.storageLost.title": "Notlarına şu an ulaşılamıyor",
+    "mobile.storageLost.body": "Tüm dosyalara erişim izni kapatılmış, bu yüzden PLA Belgeler klasöründeki notlarını okuyamıyor. Notların yerinde duruyor; PLA'nın veritabanına da dokunulmadı.",
+    "mobile.storageLost.grant": "İzni yeniden ver",
+    "mobile.storageLost.appStorage": "Uygulama deposuna geç",
+    "mobile.storageLost.appStorageNote": "Uygulama deposuna geçmek notlarını taşımaz: PLA'nın içinde yeni ve boş bir not klasörü açılır. Belgeler'deki notların orada kalır.",
   },
   en: {
     "welcome.title": "Welcome to PLA",
@@ -1205,6 +1210,11 @@ const dict = {
     "mobile.storage.error.no_app_storage": "The phone's shared storage is not available right now. Choose the Documents folder or try again in a moment.",
     "mobile.storage.error.bad_name": "A folder name cannot contain / or \\ or start with a dot.",
     "mobile.appStorage.banner": "Your notes are only inside PLA: uninstalling PLA deletes them too.",
+    "mobile.storageLost.title": "Your notes cannot be reached right now",
+    "mobile.storageLost.body": "Access to all files was turned off, so PLA cannot read your notes in the Documents folder. Your notes are still there, and PLA's database was not touched.",
+    "mobile.storageLost.grant": "Allow access again",
+    "mobile.storageLost.appStorage": "Switch to app storage",
+    "mobile.storageLost.appStorageNote": "Switching to app storage does not move your notes: a new, empty notes folder is made inside PLA. Your notes in Documents stay where they are.",
   },
 } as const;
 

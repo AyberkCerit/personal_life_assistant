@@ -166,6 +166,10 @@ export const api = {
   storageStatus: () => call<StorageStatus>("mobile_storage_status"),
   requestAllFiles: () => call<StorageStatus>("mobile_request_all_files"),
   mobileSetupVault: (mode: StorageMode, name: string, lang: string) => call<VaultInfo>("mobile_setup_vault", { mode, name, lang }),
+  /** MOB-VLT-007: the `storage_lost|…` error when the vault at `path` lost its storage, else null. */
+  mobileStorageLost: (path: string) => call<string | null>("mobile_storage_lost", { path }),
+  /** MOB-VLT-008: rescans after PLA comes back; how many notes went to the queue. */
+  rescanOnResume: () => call<number>("rescan_on_resume"),
   setLanguage: (lang: string) => call<void>("set_language", { lang }),
   finishSetup: () => call<void>("finish_setup"),
   /** FR-QA-003: starts an answer; its progress comes as `qa-event`s with the returned turn id. */

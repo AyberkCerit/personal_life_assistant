@@ -70,3 +70,33 @@ export function storageReady(mode: StorageMode | null, status: StorageStatus | n
   if (!mode || !status) return false;
   return mode === "app" ? status.app_dir !== "" : status.all_files;
 }
+
+/**
+ * MOB-VLT-007: whether a failure may mean the all-files access was taken away, so the phone asks
+ * `mobile_storage_lost` about it; and which vault to ask about (the open one, else the one the
+ * failed start named).
+ */
+export function storageLostSuspect(raw: string | undefined, vaultPath: string | null): string | null {
+  if (!raw) return null;
+  const { code, detail } = splitError(raw);
+  if (code !== "permission" && code !== "storage_lost") return null;
+  return vaultPath ?? (detail || null);
+}
+
+/**
+ * MOB-VLT-003/-008: coming back to the front, the open note is saved first and only then is the
+ * vault rescanned, so the rescan never reads a note older than the screen. A failed save is
+ * reported and the rescan still runs: it only reads.
+ */
+export async function onResume(flush: (() => Promise<void>) | undefined, rescan: () => Promise<unknown>, onError: (e: unknown) => void): Promise<void> {
+  try {
+    await flush?.();
+  } catch (e) {
+    onError(e);
+  }
+  try {
+    await rescan();
+  } catch (e) {
+    onError(e);
+  }
+}
