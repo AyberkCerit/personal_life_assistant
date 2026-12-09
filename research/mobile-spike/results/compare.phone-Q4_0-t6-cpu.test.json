@@ -1,0 +1,26 @@
+{
+  "baseline": "/home/ayberk/dev/PLA/.claude/worktrees/adoring-babbage-e731bf/research/mobile-spike/../f1-model-eval/results/gemma4-e2b-q3km.v3.lowmem.test.jsonl",
+  "candidate": "/home/ayberk/dev/PLA/.claude/worktrees/adoring-babbage-e731bf/research/mobile-spike/../f1-model-eval/results/gemma4-e2b.v3.phone-Q4_0-t6-cpu.test.jsonl",
+  "paired_items": 200,
+  "both_right": 177,
+  "only_baseline_right": 5,
+  "only_candidate_right": 10,
+  "both_wrong": 8,
+  "mcnemar_p": 0.3018,
+  "candidate_json_valid": 1.0,
+  "accuracy": {
+    "tr": {
+      "baseline": 0.91,
+      "candidate": 0.94
+    },
+    "en": {
+      "baseline": 0.91,
+      "candidate": 0.93
+    },
+    "all": {
+      "baseline": 0.91,
+      "candidate": 0.935
+    }
+  },
+  "mh1_pass": true
+}
