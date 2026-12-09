@@ -12,6 +12,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["std", "clock"] }
 notify-debouncer-full = "0.8"
+# a no-op off Android; one crate on every platform keeps `StorageStatus` a single type
+pla-android-storage = { path = "plugins/pla-android-storage" }
 pla-core = { path = "../../../crates/pla-core", default-features = false }
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
