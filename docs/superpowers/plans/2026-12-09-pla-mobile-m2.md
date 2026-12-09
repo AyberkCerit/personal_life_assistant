@@ -153,11 +153,13 @@ Sekme içerikleri (spec §11.2): **Bugün** — `api.openToday(lang)` notu `Edit
 **Interfaces:**
 - Produces: `type MdAction = "heading" | "bullet" | "checkbox" | "link"`; `function applyMd(doc: string, from: number, to: number, action: MdAction): { doc: string; from: number; to: number }` (satır başı önekleri aç/kapa; `link` seçimi `[[…]]` içine alır, seçim yoksa `[[` ekler ve tamamlamayı açar); `function keyboardOpen(innerHeight: number, viewportHeight: number): boolean` (fark ≥ 150 px)
 
-- [ ] **Step 1: Failing tests** — `heading_toggles_on_and_off`, `bullet_on_a_checkbox_line_replaces_the_prefix`, `checkbox_keeps_turkish_text_intact` (`"ığşçöü İ"`), `link_wraps_the_selection`, `keyboard_is_open_when_the_viewport_shrinks_by_150px`.
-- [ ] **Step 2:** FAIL → uygula → PASS.
-- [ ] **Step 3:** Klavye açıkken (`visualViewport` resize) sekme çubuğu ve hızlı yakalama düğmesi gizlenir, araç şeridi klavyenin üstünde durur.
+- [x] **Step 1: Failing tests** — `heading_toggles_on_and_off`, `bullet_on_a_checkbox_line_replaces_the_prefix`, `checkbox_keeps_turkish_text_intact` (`"ığşçöü İ"`), `link_wraps_the_selection`, `keyboard_is_open_when_the_viewport_shrinks_by_150px`.
+- [x] **Step 2:** FAIL → uygula → PASS.
+- [x] **Step 3:** Klavye açıkken (`visualViewport` resize) sekme çubuğu ve hızlı yakalama düğmesi gizlenir, araç şeridi klavyenin üstünde durur.
 - [ ] **Step 4:** Telefonda MOB-UI-002/-003 kontrol listesi (0.7 README'deki liste) Gboard ve Samsung Keyboard'da yeniden; sonuç PR açıklamasına.
-- [ ] **Step 5:** Commit: `feat(mobile): keep the editor above the keyboard and add a Markdown toolbar`
+- [x] **Step 5:** Commit: `feat(mobile): keep the editor above the keyboard and add a Markdown toolbar`
+
+Uygulandığı gibi (2026-12-10): M0 0.7 denemesi Samsung Klavye ile 7 maddenin tamamından geçti (PR 48), yedek editör (R2) gerekmedi. **Gboard denenmedi** (telefonda kurulu değil): Step 4'ün Gboard yarısı açık. Kök görünüm yalnız klavye kadar doldurulur; denemedeki gibi sistem çubukları da doldurulup tüketilmez, çünkü kabuk üst/alt boşluğu kendi `--safe-top`/`--safe-bottom` değerleriyle verir. Klavye açıkken alt sistem çubuğunun payı sayfaya geçmez (klavye onu zaten örter). Sayfa klavyeyle birlikte küçüldüğü için `keyboardOpen` iki yüksekliği değil, aynı genişlikte görülen en uzun yüksekliği karşılaştırır (`KeyboardWatch`).
 
 ### Task 2.7: Paylaşım ve kısayollar [M2a-6, MOB-CAP-001…003]
 

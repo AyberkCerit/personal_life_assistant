@@ -580,6 +580,11 @@ const dict = {
     "mobile.links": "Bu nota bağlananlar",
     "mobile.todayTasks": "Bugünün görevleri",
     "mobile.todayTasks.none": "Bugün için görev yok.",
+    "mobile.md.toolbar": "Biçim",
+    "mobile.md.heading": "Başlık",
+    "mobile.md.bullet": "Madde işareti",
+    "mobile.md.checkbox": "Yapılacak kutusu",
+    "mobile.md.link": "Nota bağlantı",
   },
   en: {
     "welcome.title": "Welcome to PLA",
@@ -1161,6 +1166,11 @@ const dict = {
     "mobile.links": "Notes linking here",
     "mobile.todayTasks": "Today's tasks",
     "mobile.todayTasks.none": "No tasks for today.",
+    "mobile.md.toolbar": "Formatting",
+    "mobile.md.heading": "Heading",
+    "mobile.md.bullet": "Bullet",
+    "mobile.md.checkbox": "Checkbox",
+    "mobile.md.link": "Link to a note",
   },
 } as const;
 
