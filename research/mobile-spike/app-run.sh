@@ -50,7 +50,10 @@ fi
 before="$("$ADB" shell ls "$FILES/results" 2>/dev/null | tr -d '\r' | grep "^$MODE-.*\.csv$" || true)"
 "$ADB" logcat -c
 "$ADB" shell am start -n "$PKG/.MainActivity" --es mode "$MODE" --es model "$MODEL" --ei threads "$THREADS" --ei minutes "$MINUTES" >/dev/null
-[ "$MODE" = fg ] || echo ">>> turn the screen off now (and keep the charger in for worker)"
+if [ "$MODE" != fg ]; then
+  sleep 5; "$ADB" shell input keyevent KEYCODE_SLEEP  # screen off, as in real background use
+  echo ">>> screen turned off (keep the charger in for worker)"
+fi
 limit=$(( (MINUTES + 5) * 60 )); [ "$MODE" = worker ] && limit=$(( 60 * 60 ))
 for ((s = 0; s < limit; s += 15)); do
   sleep 15
