@@ -80,7 +80,46 @@ fn clean(input: &RoutineInput) -> Result<(String, Vec<RoutineDay>), RoutineError
     Ok((title.to_owned(), days))
 }
 
-/// Inserts an extracted routine; the caller has validated `days` (see `clean`).
+/// The UUID v5 namespace of PLA's derived record ids. Fixed forever: changing it changes every derived id.
+const ID_NAMESPACE: uuid::Uuid = uuid::Uuid::from_u128(0x8b81_c4a1_ea44_42ec_9b7c_6ffe_2378_9c47);
+
+/// A UUID v5 over `parts` as 32 hex digits, the shape of `new_id`. The parts are joined with U+001F so no two lists of parts share a name.
+fn derived_id(kind: &str, parts: &[&str]) -> String {
+    let name = std::iter::once(kind).chain(parts.iter().copied()).collect::<Vec<_>>().join("\u{1f}");
+    uuid::Uuid::new_v5(&ID_NAMESPACE, name.as_bytes()).simple().to_string()
+}
+
+/// The id of a routine's occurrence on `date` (`YYYY-MM-DD`): two devices that roll the same routine make the same task (MOB-SYN-006).
+pub fn routine_task_id(routine_id: &str, date: &str) -> String {
+    derived_id("routine-task", &[routine_id, date])
+}
+
+/// The id of a routine extracted from a block, from the note's vault-relative path, the block text's hash and the routine's signature,
+/// so two devices that extract the same block make the same routine (MOB-SYN-006).
+pub fn extracted_routine_id(note_rel: &str, block_text_hash: &str, routine_signature: &str) -> String {
+    derived_id("extracted-routine", &[note_rel, block_text_hash, routine_signature])
+}
+
+/// `id` when `table` has no row with it, else the first free `id` derived with a counter. Deterministic, so a taken id
+/// (two identical blocks in one note, or a past occurrence kept as history after its routine was deleted) gives every device the same next id.
+fn first_free_id(conn: &Connection, table: &str, column: &str, id: String) -> rusqlite::Result<String> {
+    let taken = |candidate: &str| -> rusqlite::Result<bool> {
+        Ok(conn.query_row(&format!("SELECT 1 FROM {table} WHERE {column} = ?1"), [candidate], |_| Ok(())).optional()?.is_some())
+    };
+    if !taken(&id)? {
+        return Ok(id);
+    }
+    for n in 2u32.. {
+        let candidate = derived_id("taken", &[&id, &n.to_string()]);
+        if !taken(&candidate)? {
+            return Ok(candidate);
+        }
+    }
+    unreachable!("u32 counter exhausted")
+}
+
+/// Inserts an extracted routine; the caller has validated `days` (see `clean`). A routine from a block gets
+/// `extracted_routine_id`; one without a block or signature (only tests make those) a random id.
 pub(crate) fn insert_routine(
     conn: &Connection,
     title: &str,
@@ -89,7 +128,16 @@ pub(crate) fn insert_routine(
     signature: Option<&str>,
     now: &str,
 ) -> rusqlite::Result<String> {
-    let id = new_id();
+    let source: Option<(String, String)> = match block_id {
+        Some(block_id) => {
+            conn.query_row("SELECT note_path, text_hash FROM block WHERE block_id = ?1", [block_id], |r| Ok((r.get(0)?, r.get(1)?))).optional()?
+        }
+        None => None,
+    };
+    let id = match (source, signature) {
+        (Some((note, hash)), Some(signature)) => first_free_id(conn, "routine", "routine_id", extracted_routine_id(&note, &hash, signature))?,
+        _ => new_id(),
+    };
     conn.execute(
         "INSERT INTO routine (routine_id, title, days_json, origin, block_id, item_signature, created_at, updated_at)
          VALUES (?1, ?2, ?3, 'extracted', ?4, ?5, ?6, ?6)",
@@ -171,10 +219,11 @@ pub(crate) fn roll_one(conn: &Connection, routine_id: &str, today: NaiveDate, no
                 continue;
             }
             let notify_at = time.as_ref().map(|t| format!("{date}T{t}"));
+            let task_id = first_free_id(conn, "task", "task_id", routine_task_id(routine_id, date))?;
             changed += conn.execute(
                 "INSERT INTO task (task_id, title, date, time, notify_at, status, origin, block_id, item_signature, routine_id, routine_date, created_at, updated_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, 'open', 'extracted', ?6, NULL, ?7, ?3, ?8, ?8)",
-                params![new_id(), title, date, time, notify_at, block_id, routine_id, now_s],
+                params![task_id, title, date, time, notify_at, block_id, routine_id, now_s],
             )?;
         }
         Ok(changed > 0)
@@ -570,5 +619,95 @@ mod tests {
         assert_eq!(count(&conn, "SELECT count(*) FROM task WHERE status = 'open'"), 0);
         assert_eq!(count(&conn, "SELECT count(*) FROM task WHERE status = 'done' AND routine_id IS NULL"), 1);
         assert!(matches!(delete_routine(&conn, &id, now()), Err(RoutineError::NotFound)));
+    }
+
+    /// A database whose only block has id `block_id` and is `Spor` in `n.md`: each device gives its blocks its own random ids.
+    fn device(block_id: &str) -> (tempfile::TempDir, Connection) {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = open_databases(tmp.path()).unwrap().pla;
+        conn.execute(
+            "INSERT INTO block (block_id, note_path, position, text, text_hash, first_seen_at, last_seen_at) VALUES (?1, 'n.md', 0, 'Spor', 'h', ?2, ?2)",
+            [block_id, NOW],
+        )
+        .unwrap();
+        (tmp, conn)
+    }
+    fn task_ids(conn: &Connection) -> Vec<(String, String)> {
+        conn.prepare("SELECT task_id, date FROM task ORDER BY date")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    #[test]
+    fn same_routine_and_date_give_the_same_task_id() {
+        assert_eq!(routine_task_id("r1", "2026-10-26"), routine_task_id("r1", "2026-10-26"));
+        assert_eq!(routine_task_id("r1", "2026-10-26").len(), 32);
+    }
+
+    #[test]
+    fn different_dates_give_different_ids() {
+        assert_ne!(routine_task_id("r1", "2026-10-26"), routine_task_id("r1", "2026-10-27"));
+        assert_ne!(routine_task_id("r1", "2026-10-26"), routine_task_id("r2", "2026-10-26"));
+        // The separator keeps shifted parts apart.
+        assert_ne!(extracted_routine_id("a", "bc", "s"), extracted_routine_id("ab", "c", "s"));
+    }
+
+    #[test]
+    fn the_same_extracted_routine_on_two_databases_gets_the_same_routine_id() {
+        let (_a, phone) = device("phone-block");
+        let (_b, desktop) = device("desktop-block");
+        let on_phone = insert_routine(&phone, "Spor", &spor_days(), Some("phone-block"), Some("routine:spor"), NOW).unwrap();
+        let on_desktop = insert_routine(&desktop, "Spor", &spor_days(), Some("desktop-block"), Some("routine:spor"), NOW).unwrap();
+        assert_eq!(on_phone, on_desktop);
+        assert_eq!(on_phone, extracted_routine_id("n.md", "h", "routine:spor"));
+    }
+
+    #[test]
+    fn rolling_twice_on_two_databases_gives_identical_task_ids() {
+        let (_a, phone) = device("phone-block");
+        let (_b, desktop) = device("desktop-block");
+        let r1 = insert_routine(&phone, "Spor", &spor_days(), Some("phone-block"), Some("routine:spor"), NOW).unwrap();
+        let r2 = insert_routine(&desktop, "Spor", &spor_days(), Some("desktop-block"), Some("routine:spor"), NOW).unwrap();
+        for conn in [&phone, &desktop] {
+            roll(conn, d("2026-10-26"), now()).unwrap();
+            roll(conn, d("2026-10-26"), now()).unwrap();
+        }
+        assert_eq!(r1, r2);
+        let ids = task_ids(&phone);
+        assert_eq!(ids.len(), 2);
+        assert_eq!(ids, task_ids(&desktop));
+        assert_eq!(ids[0].0, routine_task_id(&r1, "2026-10-26"));
+    }
+
+    #[test]
+    fn two_identical_blocks_in_one_note_get_two_routines() {
+        let (_t, conn) = device("b1");
+        conn.execute(
+            "INSERT INTO block (block_id, note_path, position, text, text_hash, first_seen_at, last_seen_at) VALUES ('b2', 'n.md', 1, 'Spor', 'h', ?1, ?1)",
+            [NOW],
+        )
+        .unwrap();
+        let first = insert_routine(&conn, "Spor", &spor_days(), Some("b1"), Some("routine:spor"), NOW).unwrap();
+        let second = insert_routine(&conn, "Spor", &spor_days(), Some("b2"), Some("routine:spor"), NOW).unwrap();
+        assert_ne!(first, second);
+        assert_eq!(count(&conn, "SELECT count(*) FROM routine"), 2);
+    }
+
+    #[test]
+    fn an_occurrence_kept_after_its_routine_was_deleted_does_not_block_the_roll() {
+        let (_t, conn) = device("b1");
+        let id = insert_routine(&conn, "Spor", &spor_days(), Some("b1"), Some("routine:spor"), NOW).unwrap();
+        roll(&conn, d("2026-10-26"), now()).unwrap();
+        conn.execute("UPDATE task SET status = 'done' WHERE date = '2026-10-26'", []).unwrap();
+        delete_routine(&conn, &id, now()).unwrap();
+        // Extraction brings the routine back (rejection undone): same id, while the done Monday keeps the derived task id.
+        conn.execute("DELETE FROM rejection", []).unwrap();
+        assert_eq!(insert_routine(&conn, "Spor", &spor_days(), Some("b1"), Some("routine:spor"), NOW).unwrap(), id);
+        roll(&conn, d("2026-10-26"), now()).unwrap();
+        assert_eq!(count(&conn, "SELECT count(*) FROM task WHERE routine_id IS NOT NULL AND date = '2026-10-26'"), 1);
+        assert_eq!(count(&conn, "SELECT count(*) FROM task WHERE date = '2026-10-26'"), 2);
     }
 }
