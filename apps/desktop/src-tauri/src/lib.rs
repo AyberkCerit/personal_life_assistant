@@ -124,6 +124,8 @@ pub fn run() {
             mobile_storage::mobile_storage_status,
             mobile_storage::mobile_request_all_files,
             mobile_storage::mobile_setup_vault,
+            mobile_storage::mobile_storage_lost,
+            mobile_storage::rescan_on_resume,
             commands::set_language,
             commands::take_ui_events,
             commands::quit_app,
