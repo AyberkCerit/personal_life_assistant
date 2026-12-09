@@ -144,7 +144,7 @@ Nota hiçbir şey yazılmaz. Doğrulamadan geçemeyen çıktı görev listesine 
 
 ## Durum
 
-PLA v0.1'de ve tek geliştiricisi benim. Yedi MVP kabul ölçütünün altısı karşılanıyor; yedincisi, PLA'yı dört hafta boyunca tek not ve görev uygulamam olarak kullanmak, 13 Kasım 2026'ya kadar sürüyor. Sırada `- [ ]` onay kutularıyla görevlerin iki yönlü eşitlenmesi, Obsidian açıkken dosyaları canlı izleme, isteğe bağlı şifreleme, daha zengin tekrar kuralları ve bir GPU derlemesi var.
+PLA v0.2'de ve tek geliştiricisi benim. Yedi MVP kabul ölçütünün altısı karşılanıyor; yedincisi, PLA'yı dört hafta boyunca tek not ve görev uygulamam olarak kullanmak, 13 Kasım 2026'ya kadar sürüyor. Sırada `- [ ]` onay kutularıyla görevlerin iki yönlü eşitlenmesi, Obsidian açıkken dosyaları canlı izleme, isteğe bağlı şifreleme, daha zengin tekrar kuralları ve bir GPU derlemesi var.
 
 ## Katkı
 
