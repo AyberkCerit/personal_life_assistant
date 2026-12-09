@@ -10,10 +10,12 @@ EVAL="$SPIKE/../f1-model-eval"
 OUT="$RESULTS/thermal-${MODEL%.gguf}-t$THREADS.csv"
 mkdir -p "$RESULTS"
 
-"$ADB" shell "pkill -f llama-server" 2>/dev/null || true
-"$ADB" shell "cd $DEV_DIR && nohup ./llama-server -m $MODEL -t $THREADS $SERVER_FLAGS --host 127.0.0.1 --port $DEV_PORT > server.log 2>&1 &"
+"$ADB" shell 'kill $(pidof llama-server)' 2>/dev/null || true
+"$ADB" shell "cd $DEV_DIR && nohup ./llama-server -m $MODEL -t $THREADS $SERVER_FLAGS --host 127.0.0.1 --port $DEV_PORT > server.log 2>&1 < /dev/null" < /dev/null &
+# adb shell does not return while the server runs (even with nohup/setsid/-n -T), so it is backgrounded here.
 "$ADB" forward "tcp:$HOST_PORT" "tcp:$DEV_PORT"
-trap '"$ADB" shell "pkill -f llama-server" 2>/dev/null || true; "$ADB" forward --remove "tcp:$HOST_PORT" 2>/dev/null || true' EXIT
+cleanup() { "$ADB" shell 'kill $(pidof llama-server)' 2>/dev/null || true; "$ADB" forward --remove "tcp:$HOST_PORT" 2>/dev/null || true; }
+trap cleanup EXIT
 until curl -sf "http://127.0.0.1:$HOST_PORT/health" >/dev/null; do sleep 1; done
 
 python3 - "$EVAL" "$HOST_PORT" "$((MINUTES * 60))" "$OUT" "$ADB" <<'EOF'

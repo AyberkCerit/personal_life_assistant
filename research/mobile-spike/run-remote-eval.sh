@@ -17,14 +17,15 @@ TAG=".phone-$(echo "${MODEL%.gguf}" | sed 's/.*-it-//')-t$THREADS-$VARIANT.test"
 "$ADB" shell mkdir -p "$DEV_DIR"
 "$ADB" push "$SPIKE/out/$VARIANT/llama-server" "$DEV_DIR/" >/dev/null
 push_model "$MODELS_DIR/$MODEL" "$DEV_DIR/$MODEL"
-"$ADB" shell "pkill -f llama-server" 2>/dev/null || true
-"$ADB" shell "cd $DEV_DIR && nohup ./llama-server -m $MODEL -t $THREADS $SERVER_FLAGS --host 127.0.0.1 --port $DEV_PORT > server.log 2>&1 &"
+"$ADB" shell 'kill $(pidof llama-server)' 2>/dev/null || true
+"$ADB" shell "cd $DEV_DIR && nohup ./llama-server -m $MODEL -t $THREADS $SERVER_FLAGS --host 127.0.0.1 --port $DEV_PORT > server.log 2>&1 < /dev/null" < /dev/null &
+# adb shell does not return while the server runs (even with nohup/setsid/-n -T), so it is backgrounded here.
 "$ADB" forward "tcp:$HOST_PORT" "tcp:$DEV_PORT"
 
 flag="$RESULTS/.rss-eval"; mkdir -p "$RESULTS"; touch "$flag.running"
 sample_rss llama-server "$flag" &
 sampler=$!
-cleanup() { rm -f "$flag.running"; "$ADB" shell "pkill -f llama-server" 2>/dev/null || true; "$ADB" forward --remove "tcp:$HOST_PORT" 2>/dev/null || true; }
+cleanup() { rm -f "$flag.running"; "$ADB" shell 'kill $(pidof llama-server)' 2>/dev/null || true; "$ADB" forward --remove "tcp:$HOST_PORT" 2>/dev/null || true; }
 trap cleanup EXIT
 
 (cd "$EVAL" && [ -f data/test.jsonl ] || python3 testset.py >/dev/null)
