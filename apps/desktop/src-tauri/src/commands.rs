@@ -22,9 +22,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::errors::{own_code, ue};
 use crate::notify::{show_info, strings, AppNotifier};
+use crate::platform;
 use crate::scheduler::{Pending, SchedCommand, Scheduler, SchedulerHandle};
-use crate::system::DesktopProbe;
-use crate::watcher::{watch, SelfWrites, WatchHandle};
+use crate::watcher::{SelfWrites, WatchHandle};
 use crate::worker::{Command, Worker, WorkerHandle};
 
 /// One open vault. Fields drop in order: the scheduler stops first, then the watcher, then the
@@ -249,13 +249,13 @@ fn start_session(app: &AppHandle, root: &Path, settings: &AppSettings, own: Arc<
         Some(memory),
     );
     let cache = dbs.cache;
-    let watch_handle = watch(vault.clone(), own, handle.sender(), indexer.sender(), app.clone()).ok();
+    let watch_handle = platform::start_watcher(vault.clone(), own, handle.sender(), indexer.sender(), app.clone());
     let sched_db = connect(&dir.join("pla.db")).map_err(ue)?;
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<SchedCommand>();
     let notifier = AppNotifier::new(app.clone(), cmd_tx.clone());
     let weekly = Arc::new(Mutex::new(settings.weekly_report.clone()));
     let reports = vault.root.join(&vault.config.folders.reports).join("weekly");
-    let mut scheduler = Scheduler::new(vault.root.clone(), sched_db, Box::new(notifier), Box::new(DesktopProbe), Box::new(|| Local::now().fixed_offset()))
+    let mut scheduler = Scheduler::new(vault.root.clone(), sched_db, Box::new(notifier), platform::current(), Box::new(|| Local::now().fixed_offset()))
         .with_weekly_report(reports, Arc::clone(&weekly));
     if let Some(device) = device {
         scheduler = scheduler.with_device(device);
@@ -770,7 +770,7 @@ pub fn quit_app(app: AppHandle) {
 /// The user touched the window. Off Windows idle time is measured from this (`system.rs`).
 #[tauri::command]
 pub fn user_active() {
-    crate::system::mark_user_active();
+    crate::platform::mark_user_active();
 }
 
 /// FR-SCH-001: closing the window keeps PLA in the tray; the first time, say so.

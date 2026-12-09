@@ -17,7 +17,7 @@ use pla_core::routines;
 use rusqlite::Connection;
 use serde::Serialize;
 
-pub use crate::system::SystemProbe;
+use crate::platform::{Notifier, SystemProbe};
 
 const IDLE_FOR_MAINTENANCE_SECS: u64 = 300;
 /// FR-SCH-013: the weekly report waits while the user typed or moved the mouse in the last minute.
@@ -29,22 +29,6 @@ const ASK_REPORT_AGAIN_MINUTES: i64 = 30;
 const LATE_AFTER_MINUTES: i64 = 5;
 /// A block missing this long, with nothing pointing at it, is deleted (owner decision 2026-10-13).
 const PRUNE_MISSING_AFTER_DAYS: i64 = 60;
-
-pub trait Notifier: Send {
-    fn reminder(&self, reminder: &DueReminder);
-    fn missed(&self, reminders: &[DueReminder]);
-    fn problem(&self, message: &str);
-    fn tasks_changed(&self);
-    /// A backup ran (or failed), so the settings screen can refresh its status.
-    fn backup_changed(&self) {}
-    /// The daily maintenance window is open: the model may summarise past days (FR-MEM-006).
-    fn maintenance(&self) {}
-    /// `week`'s report is due and missing: the worker writes it (FR-SCH-007, -012). `false` when
-    /// it could not be passed on (no session yet, at start): asked again on the next tick.
-    fn weekly_report(&self, _week: Week) -> bool {
-        false
-    }
-}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchedCommand {

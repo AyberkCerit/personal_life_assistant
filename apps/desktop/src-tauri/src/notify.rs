@@ -8,7 +8,8 @@ use std::sync::Mutex;
 use pla_core::reminders::DueReminder;
 use tauri::{AppHandle, Emitter};
 
-use crate::scheduler::{Notifier, SchedCommand};
+use crate::platform::Notifier;
+use crate::scheduler::SchedCommand;
 
 // Toasts, their buttons and the reminder texts exist on Windows only.
 #[cfg_attr(not(windows), allow(dead_code))]
