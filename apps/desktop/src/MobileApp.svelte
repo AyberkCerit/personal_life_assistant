@@ -7,6 +7,8 @@
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import PenLine from "@lucide/svelte/icons/pen-line";
   import { open } from "@tauri-apps/plugin-dialog";
+  import { onBackButtonPress } from "@tauri-apps/api/app";
+  import type { PluginListener } from "@tauri-apps/api/core";
   import { api, inTauri, type MetricRecord, type TreeEntry, type VaultInfo } from "./lib/api";
   import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
   import { applyTheme, type ThemePref } from "./theme/mode";
@@ -79,16 +81,41 @@
       : t(`mobile.tab.${screen.tab}` as Key),
   );
 
+  /**
+   * Back (MOB-UI-006). In the app, Android's back gesture comes as Tauri's back-button event, which
+   * PLA takes only while there is a step back; on Today's root nobody listens and the system leaves
+   * the app as usual. (The web view's own history is not used: Android's WebView skipped the
+   * entries the shell added, so back left the app from inside a tab.) A browser preview with the
+   * mock backend uses the page history instead, keeping one entry to go back to.
+   */
+  let backListener: PluginListener | null = null;
+  let backWanted = false;
+  async function listenForBack(wanted: boolean) {
+    backWanted = wanted;
+    if (wanted && !backListener) {
+      const l = await onBackButtonPress(() => void stepBack());
+      if (backWanted && !backListener) backListener = l;
+      else await l.unregister();
+    } else if (!wanted && backListener) {
+      const l = backListener;
+      backListener = null;
+      await l.unregister();
+    }
+  }
+
   /** A popstate the shell caused itself (dropping its back entry), not the user's back gesture. */
   let ownPop = false;
 
-  /** Shows a screen and keeps the web view's history in step: one entry to go back to, or none on
-   * Today's root so that the system back gesture leaves the app there (MOB-UI-006). */
+  /** Shows a screen and keeps the back handling in step with it. */
   function apply(next: Screen) {
     const had = keepsBackEntry(screen);
     const wants = keepsBackEntry(next);
     screen = next;
     showLinks = false;
+    if (inTauri) {
+      void listenForBack(wants);
+      return;
+    }
     if (!had && wants) history.pushState(toState(next), "");
     else if (had && wants) history.replaceState(toState(next), "");
     else if (had && !wants) {
@@ -128,9 +155,28 @@
     if (await navigate(() => nav.push(path), text !== null && path === notePath)) reveal = text;
   }
 
+  /** The top bar's back arrow: the same step as the system gesture. */
   function goBack() {
-    // the same step as the system gesture: let the web view go back, popstate does the rest
-    if (keepsBackEntry(screen)) history.back();
+    if (!keepsBackEntry(screen)) return;
+    if (inTauri) void stepBack();
+    else history.back(); // popstate takes the step
+  }
+
+  /** One step back; false when it could not be taken (the open note could not be saved). */
+  async function stepBack(): Promise<boolean> {
+    const before = screen;
+    const r = nav.back();
+    if (r === "exit") return true;
+    if (editorPath(r, todayPath) !== editorPath(before, todayPath) && !(await leaveNote(editor?.close, (err) => (error = failure(err))))) {
+      nav.restore(before);
+      return false;
+    }
+    reveal = null;
+    atEnd = false;
+    showLinks = false;
+    screen = r;
+    if (inTauri) void listenForBack(keepsBackEntry(r));
+    return true;
   }
 
   async function onPop() {
@@ -139,19 +185,10 @@
       return;
     }
     const before = screen;
-    const r = nav.back();
-    const next = r === "exit" ? before : r;
-    if (editorPath(next, todayPath) !== editorPath(before, todayPath) && !(await leaveNote(editor?.close, (err) => (error = failure(err))))) {
-      nav.restore(before);
-      history.pushState(toState(before), ""); // stay: the note could not be saved
-      return;
-    }
-    reveal = null;
-    atEnd = false;
-    showLinks = false;
-    screen = next;
-    // the web view is now on the base entry: arm the next back unless this is Today's root
-    if (keepsBackEntry(next)) history.pushState(toState(next), "");
+    const moved = await stepBack();
+    // the page is now on the base entry: arm the next back unless this is Today's root
+    const now = moved ? screen : before;
+    if (keepsBackEntry(now)) history.pushState(toState(now), "");
   }
 
   /** MOB-CAP-002: today's note at its end, keyboard open. */
@@ -330,8 +367,10 @@
         loaded = true;
       }
     })();
-    history.replaceState(null, ""); // the base entry: back from here leaves the app
-    window.addEventListener("popstate", onPop);
+    if (!inTauri) {
+      history.replaceState(null, ""); // the base entry: back from here leaves the preview
+      window.addEventListener("popstate", onPop);
+    }
     // The phone may end PLA at any time once it is in the background: what was typed is saved
     // then, and a new day or files changed meanwhile are picked up when it comes back.
     const visibility = () => {
@@ -350,6 +389,7 @@
     const unProblem = api.onBackgroundProblem((message) => (error = failure(message, "background")));
     return () => {
       window.removeEventListener("popstate", onPop);
+      void listenForBack(false);
       document.removeEventListener("visibilitychange", visibility);
       void unTree.then((f) => f());
       void unTasks.then((f) => f());
@@ -487,7 +527,7 @@
     box-shadow: var(--shadow-raised); cursor: pointer;
   }
   .capture:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
-  .welcome { margin: auto; max-width: 26rem; padding: var(--space-8) var(--space-4); display: flex; flex-direction: column; align-items: center; gap: var(--space-3); text-align: center; }
+  .welcome { margin: auto; max-width: 26rem; padding: calc(var(--space-8) + var(--safe-top)) var(--space-4) calc(var(--space-8) + var(--safe-bottom)); display: flex; flex-direction: column; align-items: center; gap: var(--space-3); text-align: center; }
   .welcome h1 { margin: var(--space-2) 0 0; font-size: var(--text-2xl); font-weight: 600; }
   .welcome p { margin: 0; }
   .pitch { font-size: var(--text-lg); }
