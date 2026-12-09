@@ -1,7 +1,7 @@
 <script lang="ts">
   import { failure, type Failure } from "./i18n";
   import ErrorBanner from "./ui/ErrorBanner.svelte";
-  import { onMount } from "svelte";
+  import { onMount, type Snippet } from "svelte";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Lock from "@lucide/svelte/icons/lock";
   import { editorExtensions } from "./editorTheme";
@@ -15,7 +15,8 @@
   import { NoteSession } from "./triggers";
   import { revealRange } from "./tasks";
   import { completionQuery, linkAt, linkRest } from "./links";
-  import { autocompletion, type CompletionContext } from "@codemirror/autocomplete";
+  import { autocompletion, startCompletion, type CompletionContext } from "@codemirror/autocomplete";
+  import { applyMd, diff, type MdAction } from "./mdToolbar";
   import { keymap } from "@codemirror/view";
   import { t, tf, tIn } from "./i18n";
   import { blocksExtension, completionIcon, slashCompletion, type BlocksConfig } from "./editorBlocks";
@@ -36,6 +37,7 @@
     onTag = () => {},
     onOpenNote = () => {},
     onOpenCited = () => {},
+    toolbar,
   }: {
     path: string;
     reveal?: string | null;
@@ -51,6 +53,8 @@
     /** FR-MEM-006: a source note or a note the day's summary names. */
     onOpenNote?: (path: string) => void;
     onOpenCited?: (target: string) => void;
+    /** The phone's Markdown strip (MOB-UI-002), given the function that applies an action. */
+    toolbar?: Snippet<[(action: MdAction) => void]>;
   } = $props();
 
   // FR-EDT-006/007: the strip follows the text as it is typed (a short pause, not every key).
@@ -239,6 +243,17 @@
     }
   }
 
+  /** A toolbar button: the change goes in as typing would (one undo step), the keyboard stays. */
+  function applyAction(action: MdAction) {
+    if (!view || readOnly) return;
+    const { from, to } = view.state.selection.main;
+    const old = view.state.doc.toString();
+    const next = applyMd(old, from, to, action);
+    view.dispatch({ changes: diff(old, next.doc), selection: { anchor: next.from, head: next.to }, scrollIntoView: true, userEvent: "input" });
+    view.focus();
+    if (action === "link" && from === to) startCompletion(view); // `[[` typed: offer the notes
+  }
+
   onMount(() => {
     load().catch((e) => (error = failure(e)));
     const unChanged = api.onNoteChanged((changed) => {
@@ -282,6 +297,7 @@
 <DaySummary {path} {onOpenNote} {onOpenCited} />
 <Properties {meta} {onTag} />
 <div class="editor" bind:this={host}></div>
+{#if toolbar && !readOnly}{@render toolbar(applyAction)}{/if}
 
 <style>
   .editor { flex: 1; overflow: auto; }
