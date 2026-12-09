@@ -59,7 +59,8 @@ for ((s = 0; s < limit; s += 15)); do
   sleep 15
   if "$ADB" logcat -d -s PlaSpike:I | grep -qE "done:|failed"; then break; fi
 done
-"$ADB" logcat -d | grep -iE "PlaSpike|phantom|excessive cpu|killing.*$PKG|libllama_server" > "$RESULTS/app-$MODE-logcat.txt" || true
+# Only this app's own lines and kill/phantom notices: the full log carries other apps' activity.
+"$ADB" logcat -d | grep -E " PlaSpike|PhantomProcess|[Ee]xcessive cpu|Killing [0-9]+:$PKG" > "$RESULTS/app-$MODE-logcat.txt" || true
 
 # 5. pull the newest result of this mode
 mkdir -p "$RESULTS"
