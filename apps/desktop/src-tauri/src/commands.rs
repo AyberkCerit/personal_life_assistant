@@ -148,7 +148,14 @@ pub(crate) fn app_root() -> Result<PathBuf, String> {
     default_app_root().ok_or_else(|| ue(crate::errors::UserError::new("no_app_data", "")))
 }
 
+/// The llama-server shipped with PLA, if present: on Android in `nativeLibraryDir` (Task 1.6).
+#[cfg(target_os = "android")]
+pub fn bundled_server(_app: &AppHandle) -> Option<PathBuf> {
+    crate::model_paths::android_server()
+}
+
 /// The llama-server shipped next to PLA (tauri.conf.json resources), if present.
+#[cfg(not(target_os = "android"))]
 pub fn bundled_server(app: &AppHandle) -> Option<PathBuf> {
     use tauri::Manager;
     let name = format!("llama-server{}", std::env::consts::EXE_SUFFIX);

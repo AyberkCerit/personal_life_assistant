@@ -21,6 +21,27 @@ pub fn server_bin(settings: &AppSettings, env: &dyn Fn(&str) -> Option<PathBuf>,
     first_existing([settings.llama_server.clone(), env("PLA_LLAMA_SERVER"), bundled_server])
 }
 
+/// Android packages llama-server as `libllama_server.so` (Android plan Task 1.5): the package manager
+/// extracts it to `nativeLibraryDir`, the only app folder it may run from, next to PLA's own library.
+pub const ANDROID_SERVER_LIB: &str = "libllama_server.so";
+/// PLA's own library on Android (the Tauri `cdylib`).
+pub const ANDROID_APP_LIB: &str = "libpla_desktop_lib.so";
+
+/// The folder `lib` was loaded from, read from a `/proc/self/maps` text. Saves a JNI call for
+/// `applicationInfo.nativeLibraryDir`: it is where the package manager put PLA's own library.
+pub fn loaded_library_dir(maps: &str, lib: &str) -> Option<PathBuf> {
+    maps.lines()
+        .filter_map(|line| line.split_whitespace().nth(5))
+        .find(|path| path.starts_with('/') && Path::new(path).file_name().is_some_and(|n| n == lib))
+        .and_then(|path| Path::new(path).parent().map(Path::to_path_buf))
+}
+
+/// `nativeLibraryDir/libllama_server.so` on this phone.
+pub fn android_server() -> Option<PathBuf> {
+    let maps = std::fs::read_to_string("/proc/self/maps").ok()?;
+    first_existing([loaded_library_dir(&maps, ANDROID_APP_LIB).map(|d| d.join(ANDROID_SERVER_LIB))])
+}
+
 /// The real environment, for `server_config`.
 pub fn process_env(key: &str) -> Option<PathBuf> {
     std::env::var_os(key).map(PathBuf::from)
@@ -56,6 +77,20 @@ mod tests {
         let p = dir.join(name);
         std::fs::write(&p, b"x").unwrap();
         p
+    }
+
+    #[test]
+    fn the_server_is_found_next_to_plas_own_library() {
+        // Android plan Task 1.6 (MOB-MDL-007): an extracted APK's nativeLibraryDir, as /proc/self/maps shows it.
+        let dir = "/data/app/~~x1Q==/dev.ayberkcerit.pla-Yz2==/lib/arm64";
+        let maps = format!(
+            "7b1c000000-7b1c021000 r--p 00000000 fd:2e 131 /apex/com.android.runtime/lib64/bionic/libc.so\n\
+             7b2a000000-7b2a800000 r-xp 00000000 fe:35 9 {dir}/libpla_desktop_lib.so\n\
+             7b2b000000-7b2b001000 rw-p 00000000 00:00 0 [anon:libc_malloc]\n"
+        );
+        assert_eq!(loaded_library_dir(&maps, ANDROID_APP_LIB), Some(PathBuf::from(dir)));
+        assert_eq!(loaded_library_dir(&maps, "libother.so"), None);
+        assert_eq!(loaded_library_dir("7b2b000000-7b2b001000 rw-p 00000000 00:00 0\n", ANDROID_APP_LIB), None, "anonymous mapping");
     }
 
     #[test]
