@@ -20,6 +20,17 @@ pub enum Theme {
     Light,
 }
 
+/// Where text shared from another app goes on the phone (MOB-CAP-001…003).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureTarget {
+    /// Today's daily note, made from the daily template when it is missing.
+    #[default]
+    Today,
+    /// One note in the inbox folder that collects every share.
+    Inbox,
+}
+
 /// How the assistant speaks to the user in Turkish: "sen" or "siz".
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -80,6 +91,8 @@ pub struct AppSettings {
     pub weekly_report: crate::report::WeeklySchedule,
     /// The assistant's name and how it addresses the user; older files load the default.
     pub persona: Persona,
+    /// Where shared text goes (phone); older files load the default, today's note.
+    pub capture_target: CaptureTarget,
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -3,6 +3,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { mockBackend, mockListeners } from "./mock";
 import type { FolderReport } from "./wizard";
 import type { StorageMode, StorageStatus } from "./storageChoice";
+import type { Capture } from "./captures";
 import type { JobStatus, RestoreOffer } from "./settings";
 import type { Folders } from "./tree";
 import type { DayValue, MetricKind } from "./metrics";
@@ -73,7 +74,8 @@ export interface WizardDefaults { suggested_vault: string | null }
 /** The assistant's name ("" = PLA), what it calls the user ("" = nothing particular), sen or siz. */
 export interface Persona { name: string; address: string; formality: "informal" | "formal" }
 export type PersonaKey = "assistant_name" | "user_address" | "formality";
-export interface SettingsView { language: "tr" | "en" | null; theme: ThemePref; autostart: boolean; paused: boolean; vault_path: string | null; persona: Persona }
+export interface SettingsView { language: "tr" | "en" | null; theme: ThemePref; autostart: boolean; paused: boolean; vault_path: string | null; persona: Persona; capture_target: CaptureTarget }
+export type CaptureTarget = "today" | "inbox";
 export interface BackupStatus { job: JobStatus; backups: string[] }
 /** FR-SCH-016: 0 = Monday … 6 = Sunday; time "HH:MM". */
 export interface WeeklySchedule { enabled: boolean; weekday: number; time: string }
@@ -166,6 +168,10 @@ export const api = {
   storageStatus: () => call<StorageStatus>("mobile_storage_status"),
   requestAllFiles: () => call<StorageStatus>("mobile_request_all_files"),
   mobileSetupVault: (mode: StorageMode, name: string, lang: string) => call<VaultInfo>("mobile_setup_vault", { mode, name, lang }),
+  /** MOB-CAP-001…003: shares and shortcuts that arrived since the last call (capture_cmds.rs). */
+  takeCaptures: () => call<Capture[]>("mobile_take_captures"),
+  /** Adds the shared text to today's note (or the inbox's); returns the note's path. */
+  shareCapture: (text: string, sourceApp: string | null, lang: string) => call<string>("share_capture", { text, sourceApp, lang }),
   /** MOB-VLT-007: the `storage_lost|…` error when the vault at `path` lost its storage, else null. */
   mobileStorageLost: (path: string) => call<string | null>("mobile_storage_lost", { path }),
   /** MOB-VLT-008: rescans after PLA comes back; how many notes went to the queue. */
@@ -235,7 +241,7 @@ export const api = {
   onOpenQuickMetric: (cb: () => void) => on<unknown>("open-quick-metric", () => cb()),
   settingsGet: () => call<SettingsView>("settings_get"),
   /** Applies at once; errors are `invalid_setting|<key>|<value>`. */
-  settingsSet: (key: "language" | "theme" | PersonaKey, value: string | null) => call<SettingsView>("settings_set", { key, value }),
+  settingsSet: (key: "language" | "theme" | "capture_target" | PersonaKey, value: string | null) => call<SettingsView>("settings_set", { key, value }),
   setAutostart: (enabled: boolean) => call<void>("set_autostart", { enabled }),
   sendTestNotification: () => call<void>("send_test_notification"),
   notificationStatus: () => call<boolean>("notification_status"),

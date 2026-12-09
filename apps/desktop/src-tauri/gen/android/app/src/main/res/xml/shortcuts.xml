@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MOB-CAP-003: long-press shortcuts. The plugin reads pla://today and pla://new from the intent;
+     the intents name MainActivity, so no other app can send them. -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="today"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_today">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="pla://today"
+            android:targetPackage="dev.ayberkcerit.pla"
+            android:targetClass="dev.ayberkcerit.pla.MainActivity" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="pla://new"
+            android:targetPackage="dev.ayberkcerit.pla"
+            android:targetClass="dev.ayberkcerit.pla.MainActivity" />
+    </shortcut>
+</shortcuts>

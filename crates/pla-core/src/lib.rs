@@ -1,5 +1,6 @@
 //! PLA core: everything that does not need a window.
 
+pub mod capture;
 pub mod db;
 pub mod device;
 pub mod export;

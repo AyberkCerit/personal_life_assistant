@@ -79,6 +79,7 @@ let setupDone = false;
 let mockStorage = { all_files: false, documents_dir: "/storage/emulated/0/Documents", app_dir: "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files" };
 let mockLang: "tr" | "en" | null = null;
 let mockTheme: ThemePref = "system";
+let mockCaptureTarget: "today" | "inbox" = "today";
 let mockAutostart = false;
 const mockPersona: { name: string; address: string; formality: "informal" | "formal" } = { name: "", address: "", formality: "informal" };
 let lastBackup: string | null = null;
@@ -405,6 +406,10 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "mobile_request_all_files":
       mockStorage = { ...mockStorage, all_files: true };
       return mockStorage as T;
+    case "mobile_take_captures":
+      return [] as T;
+    case "share_capture":
+      return "daily/2026/2026-12-10.md" as T;
     case "mobile_storage_lost":
       return null as T;
     case "rescan_on_resume":
@@ -467,14 +472,15 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "open_today":
       return mockTree(cmd, args) as T;
     case "settings_get":
-      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona } } as T;
+      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget } as T;
     case "settings_set":
       if (args.key === "language") mockLang = args.value as "tr" | "en" | null;
       else if (args.key === "theme") mockTheme = args.value as ThemePref;
       else if (args.key === "assistant_name") mockPersona.name = String(args.value).trim().slice(0, 40);
       else if (args.key === "user_address") mockPersona.address = String(args.value).trim().slice(0, 40);
       else if (args.key === "formality") mockPersona.formality = args.value as "informal" | "formal";
-      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona } } as T;
+      else if (args.key === "capture_target") mockCaptureTarget = args.value as "today" | "inbox";
+      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget } as T;
     case "set_autostart":
       mockAutostart = Boolean(args.enabled);
       emit("autostart-changed", mockAutostart);
