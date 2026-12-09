@@ -1,0 +1,72 @@
+# M0 results (draft, 2026-12-09)
+
+Spec §18 M0 exit criteria (a)–(f), plan Task 0.8. Editor trial (f) is still open; the go/no-go decision is the owner's.
+
+## Phone
+
+Samsung Galaxy S25 FE (SM-S731B), Exynos 2400 (`s5e9945`, 10 cores), 8 GB (7.0 GiB visible), Android 17 / API 37.
+CPU features include `asimddp`, `i8mm`, `sve2`. GPU is Xclipse (AMD), not Adreno, so the OpenCL variant does not apply.
+Raw: `results/device.txt`.
+
+## Speed (`llama-bench`, CPU, flash attention, KV q8_0)
+
+| Model | Threads | pp512 tk/s | tg128 tk/s | Peak RSS |
+|---|---|---|---|---|
+| Q3_K_M (desktop model) | 2 / 4 / 6 | 7.6 / 10.9 / 16.6 | 5.2 / 7.6 / 9.2 | 2.4–2.6 GB |
+| **Q4_0** | 2 / 4 / 6 | 25.8 / 40.4 / **54.7** | 10.1 / 9.6 / **9.8** | 2.8–3.3 GB |
+| Q4_K_M | 2 / 4 / 6 | 9.9 / 14.4 / 16.7 | 7.0 / 8.1 / 9.8 | 2.9–3.1 GB |
+
+Q4_0 is repacked for i8mm/KleidiAI; Q3_K is not, and Q4_K on this build gets no KleidiAI kernel.
+Generation is memory-bound at ~10 tk/s whatever the thread count. Raw: `results/bench-*.csv`.
+
+## Quality (held-out test set, 200 notes, prompt v3)
+
+| Run | Field accuracy (TR / EN) | Valid JSON | McNemar p vs desktop Q3_K_M | p50 / p95 per note |
+|---|---|---|---|---|
+| Desktop Windows Q3_K_M (baseline) | 0.91 (0.91 / 0.91) | 1.0 | – | – / 4.47 s |
+| Desktop Linux Q3_K_M | 0.915 (0.92 / 0.91) | 1.0 | 1.0 | 2.31 / 5.01 s |
+| Desktop Linux Q4_0 | 0.93 (0.92 / 0.94) | 1.0 | 0.42 | 2.17 / 5.76 s |
+| **Phone Q4_0, 6 threads (adb)** | **0.935 (0.94 / 0.93)** | **1.0** | **0.30** | **5.91 / 17.39 s** |
+
+Phone peak server RSS during the eval: 2.9 GB. Raw: `../f1-model-eval/results/*.linux-*`, `*.phone-*`, `results/compare.*.json`.
+
+## Thermal (10 minutes continuous extraction, Q4_0, 6 threads, adb)
+
+- From a cool start: thermal status NONE throughout, battery 35.5 → 39.9 °C; per-request latency ~6.5 s for six minutes, ~12 s in the last two.
+- Started hot right after the hour-long eval: MODERATE from the start, latency 3.9 → 11.4 s (about 3× throttling).
+
+Raw: `results/thermal-*.csv`.
+
+## Inside an app (`fgs-app`, Q4_0, 6 threads; a "note" is 10 consecutive blocks)
+
+| Run | cpuset | Model load | Note p50 / p95 | Peak RSS | Thermal | Server killed |
+|---|---|---|---|---|---|---|
+| App in front, screen on, 10 min | `/top-app` | 5.1 s | ~47 / 86.7 s | 2.6 GB | MODERATE at 5.3 min | no |
+| `dataSync` FGS, screen off, 10 min | `/foreground-boost` | – | ~65 / 95.9 s | 2.5 GB | NONE | no |
+| WorkManager, charging, screen off, no `setForeground` | `/background` | 47.5 s | no answer: two requests timed out at 300 s each | 1.5 GB | NONE | no |
+
+Raw: `results/app-*.csv`, `results/app-*-logcat.txt`.
+
+## Exit criteria
+
+| | Criterion | Result |
+|---|---|---|
+| (a) | Valid JSON 100 % and MH1 | **Pass** (Q4_0, p = 0.30, TR 0.94 / EN 0.93) |
+| (b) | Note of 10 blocks, FGS, screen off, p95 ≤ 95 s (MH2) | **Borderline fail**: 95.9 s, from only 7 notes |
+| (c) | Model process peak RSS ≤ 2.2 GB | **Fail**: 2.5–2.6 GB in the app, 2.9 GB under adb |
+| (d) | Thermal < SEVERE over 10 minutes | **Pass** (at most MODERATE) |
+| (e) | Child process not killed under FGS and WorkManager | **Pass**, but under WorkManager it did no work |
+| (f) | Editor checklist (Gboard, Samsung Keyboard) | Open (Task 0.7) |
+
+## Findings that change the spec
+
+1. **Quantization:** Q4_0 for the phone (3.3× faster prompt processing than Q3_K_M, same quality). The desktop can move to the same file (one model, one quality number); the owner decides.
+2. **Automatic channel:** a WorkManager job without a foreground service gets the `/background` cpuset and cannot finish a single block in five minutes. Automatic extraction needs `setForeground` (a foreground service) or must run while the app is open. Spec §8.2 (two channels) needs revisiting.
+3. **Memory limit:** 2.2 GB (NFR-MOB-PERF-005) is not met by Q4_0, because repacked weights live in anonymous memory. Options: raise the limit for 8 GB phones, try `--no-repack` (slower, to be measured), or a smaller context/batch.
+4. **Sustained load:** throughput drops after ~8 minutes even at thermal status NONE, and about 3× when the phone is already hot. Spec MOB-BG-003 (10-minute sessions) should plan for it.
+
+## Decision (owner, 2026-12-09)
+
+Ayberk chose **(a): continue with Q4_0 and 6 threads**. Applied to the spec (v1.1): §2.3 reference phone, §7.3 quantization (İK-15), §8.2 model work only in the foreground service or with the app open, WorkManager for model-free work (İK-19, MOB-BG-004/006/007/008), §13.2 model RSS limit 3.0 GB (İK-20), §18 M0 row. The desktop's move to Q4_0 is a separate decision. Still open: the editor trial (f).
+
+Other options were (b) try path C (LiteRT-LM, GPU) and (c) phone without on-device AI.

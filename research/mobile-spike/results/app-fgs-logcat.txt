@@ -1,0 +1,2 @@
+12-09 20:04:32.334 15795 15826 I PlaSpike: done: /storage/emulated/0/Android/data/dev.ayberkcerit.plaspike/files/results/fgs-1796835255.csv
+12-09 20:04:34.171  1451  1530 I ActivityManager: Process PhantomProcessRecord {93ff405 15828:15795:libllama_server.so/u0a34} died

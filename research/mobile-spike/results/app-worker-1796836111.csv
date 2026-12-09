@@ -1,0 +1,4 @@
+# mode=worker model=gemma-4-E2B-it-Q4_0.gguf threads=6 load_s=47.54
+t_s,idx,id,latency_s,note_idx,note_s,rss_kb,headroom,thermal_status,importance,cpuset,server_alive
+300.1,0,tr-001,300.02,0,,1479768,0.697,0,230,/background,true
+600.1,1,tr-002,300.02,0,,1511636,0.670,0,230,/background,true
