@@ -1,9 +1,15 @@
-//! What the scheduler needs to know about the computer: is the user away, is it on mains power.
+//! The desktop side of `platform`: idle time, mains power and free memory from Windows or Linux,
+//! and the vault watcher.
 
-pub trait SystemProbe: Send {
-    fn idle_seconds(&self) -> u64;
-    fn on_ac_power(&self) -> bool;
-}
+use std::sync::mpsc::Sender;
+use std::sync::Arc;
+
+use pla_core::vault::Vault;
+use tauri::AppHandle;
+
+use super::SystemProbe;
+use crate::watcher::{watch, SelfWrites, WatchHandle};
+use crate::worker::Command;
 
 /// The desktop probe. On Windows it asks the OS; elsewhere see the `cfg(not(windows))` impl.
 pub struct DesktopProbe;
@@ -136,6 +142,18 @@ fn read_power_supplies() -> Vec<(String, String)> {
         }
     }
     entries
+}
+
+/// Watches the vault for edits made outside PLA; `None` when the OS refused the watch (the app
+/// then runs without live updates, as before).
+pub fn start_watcher(
+    vault: Vault,
+    own: Arc<SelfWrites>,
+    worker: Sender<Command>,
+    indexer: Sender<crate::indexer::IndexCommand>,
+    app: AppHandle,
+) -> Option<WatchHandle> {
+    watch(vault, own, worker, indexer, app).ok()
 }
 
 #[cfg(test)]

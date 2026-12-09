@@ -13,12 +13,12 @@ pub mod model_cmds;
 pub mod model_download;
 pub mod model_paths;
 mod notify;
+pub mod platform;
 pub mod qa_cmds;
 pub mod routine_cmds;
 pub mod scheduler;
 pub mod settings_screen;
 pub mod summary_cmds;
-pub mod system;
 pub mod task_cmds;
 mod tray;
 pub mod watcher;
@@ -39,6 +39,17 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // An Android app process has no HOME or APPDATA, so PLA's own folders (settings,
+            // databases, models, the server's pid file) go to the app's private data folder.
+            // Set before anything reads them; nothing else runs yet. M2a decides the vault folder.
+            #[cfg(target_os = "android")]
+            {
+                use tauri::Manager;
+                if let Ok(dir) = app.path().app_data_dir() {
+                    std::env::set_var("APPDATA", &dir);
+                    std::env::set_var("LOCALAPPDATA", &dir);
+                }
+            }
             // MOB-MDL-007: a server a killed or crashed PLA left running ends before any model starts.
             if let Ok(root) = commands::app_root() {
                 pla_core::llm::ModelHost::cleanup_orphans(&root);

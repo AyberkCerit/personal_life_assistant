@@ -93,3 +93,6 @@ research/mobile-spike/fgs-app/app/build/
 research/mobile-spike/fgs-app/.gradle/
 research/mobile-spike/results/*.answers.jsonl
 research/mobile-spike/results/*.server.log
+
+# Editor trial (Task 0.7): node_modules is a symlink to apps/desktop/node_modules
+research/mobile-spike/editor-app/node_modules
