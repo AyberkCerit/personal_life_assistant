@@ -74,9 +74,9 @@ export function describeError(e: unknown): string | Failure {
 /** What the vault offers when it opens (FR-BKP-004/008, FR-LOG-007). */
 export interface RestoreOffer { backup: string | null; damaged: boolean }
 
-/** The day a backup was taken, from its name `pla-<YYYY-MM-DD>.db`. */
+/** The day a backup was taken, from its name `pla-<device>-<YYYY-MM-DD>.db` (`pla-<YYYY-MM-DD>.db` before 0.2). */
 export function backupDay(name: string): string | null {
-  const m = /^pla-(\d{4}-\d{2}-\d{2})\.db$/.exec(name);
+  const m = /^pla-(?:[0-9a-f]{8}-)?(\d{4}-\d{2}-\d{2})\.db$/.exec(name);
   return m ? m[1] : null;
 }
 

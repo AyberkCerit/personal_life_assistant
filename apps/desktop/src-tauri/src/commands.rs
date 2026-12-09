@@ -175,8 +175,17 @@ fn extractor(app: &AppHandle, settings: &AppSettings) -> Option<Box<dyn Extracto
 fn start_session(app: &AppHandle, root: &Path, settings: &AppSettings, own: Arc<SelfWrites>, paused: bool) -> Result<Session, String> {
     let mut vault = open_vault_dir(root).map_err(ue)?;
     let dir = resolve_data_dir(&app_root()?, &mut vault).map_err(ue)?;
+    // This computer (Android spec §9.4-7): kept in PLA's app folder, never in the vault. Without it
+    // PLA works as before 0.2 (old-style backup names, no heartbeat).
+    let device = pla_core::device::Device::load_or_create(&app_root()?).map_err(|e| crate::applog::error(&format!("no device id: {e}"))).ok();
+    let now = Local::now().fixed_offset();
     // before the databases open: a damaged pla.db goes aside, a missing one may come from a backup
-    let offer = pla_core::recovery::before_open(&dir, &vault.root, Local::now().fixed_offset()).map_err(ue)?;
+    let offer = pla_core::recovery::before_open(&dir, &vault.root, device.as_ref().map(|d| d.short_id()), now).map_err(ue)?;
+    if let Some(device) = &device {
+        if let Err(e) = pla_core::device::write_heartbeat(&vault.root, device, now) {
+            crate::applog::error(&format!("writing the device heartbeat failed: {e}"));
+        }
+    }
     let paused = paused || offer.is_some();
     let dbs = open_databases(&dir).map_err(ue)?;
     let ui_db = connect(&dir.join("pla.db")).map_err(ue)?;
@@ -246,8 +255,11 @@ fn start_session(app: &AppHandle, root: &Path, settings: &AppSettings, own: Arc<
     let notifier = AppNotifier::new(app.clone(), cmd_tx.clone());
     let weekly = Arc::new(Mutex::new(settings.weekly_report.clone()));
     let reports = vault.root.join(&vault.config.folders.reports).join("weekly");
-    let scheduler = Scheduler::new(vault.root.clone(), sched_db, Box::new(notifier), Box::new(DesktopProbe), Box::new(|| Local::now().fixed_offset()))
+    let mut scheduler = Scheduler::new(vault.root.clone(), sched_db, Box::new(notifier), Box::new(DesktopProbe), Box::new(|| Local::now().fixed_offset()))
         .with_weekly_report(reports, Arc::clone(&weekly));
+    if let Some(device) = device {
+        scheduler = scheduler.with_device(device);
+    }
     let pending = scheduler.pending();
     let scheduler = scheduler.spawn(std::time::Duration::from_secs(30));
     // Toast buttons send to `cmd_tx`; forward them to the scheduler thread.
@@ -678,7 +690,7 @@ pub fn backup_now(state: State<AppState>) -> Result<(), String> {
     })
 }
 
-/// FR-BKP-005: the vault's backups, newest first (`pla-<YYYY-MM-DD>.db`).
+/// FR-BKP-005: the vault's backups, newest first (`pla-<device>-<YYYY-MM-DD>.db`, or `pla-<YYYY-MM-DD>.db` from before 0.2).
 #[tauri::command]
 pub fn backup_list(state: State<AppState>) -> Result<Vec<String>, String> {
     with_session(&state, |s| Ok(pla_core::jobs::backups(&s.vault.root)))

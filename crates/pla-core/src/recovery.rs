@@ -28,7 +28,13 @@ pub struct RestoreOffer {
 /// aside as `pla-damaged-<time>.db`, never deleted; then, when there is no `pla.db` and the vault
 /// has a backup, the newest intact one is offered, and offered again at every start until it is
 /// answered (`answered`). Marks the data as open until `closed_cleanly`.
-pub fn before_open(data_dir: &Path, vault_root: &Path, now: DateTime<FixedOffset>) -> std::io::Result<Option<RestoreOffer>> {
+///
+/// `this_device` is this device's short id (`Device::short_id`). Another device's backup is not
+/// offered while that device's heartbeat is recent: both are in use on this vault, and restoring
+/// would make two devices continue the same data apart (MOB-SYN-007). Restoring it by hand stays
+/// possible. Backups named before devices, and those of a device not seen for a month (moving to a
+/// new computer, FR-BKP-004), are offered as before.
+pub fn before_open(data_dir: &Path, vault_root: &Path, this_device: Option<&str>, now: DateTime<FixedOffset>) -> std::io::Result<Option<RestoreOffer>> {
     std::fs::create_dir_all(data_dir)?;
     let db = data_dir.join("pla.db");
     let mut damaged = false;
@@ -45,7 +51,11 @@ pub fn before_open(data_dir: &Path, vault_root: &Path, now: DateTime<FixedOffset
     }
     // the newest that passes the check (FR-BKP-006): a cut-off copy is never the one offered
     let folder = vault_root.join(".pla").join("backup");
-    let backup = crate::jobs::backups(vault_root).into_iter().find(|name| intact(&folder.join(name)));
+    let offerable = |name: &String| match crate::jobs::backup_parts(name) {
+        Some((Some(device), _)) if Some(device) != this_device => !crate::device::recently_seen(vault_root, device, now),
+        _ => true,
+    };
+    let backup = crate::jobs::backups(vault_root).into_iter().filter(offerable).find(|name| intact(&folder.join(name)));
     let offer = (backup.is_some() || damaged).then_some(RestoreOffer { backup, damaged });
     if let Some(offer) = &offer {
         std::fs::write(data_dir.join(OFFER), serde_json::to_string(offer).expect("offer serializes"))?;
@@ -141,7 +151,7 @@ mod tests {
     fn vault_with_backup(tmp: &Path) -> PathBuf {
         let vault = tmp.join("kasa");
         let conn = open_databases(&tmp.join("elsewhere")).unwrap().pla;
-        crate::jobs::backup(&conn, &vault, NaiveDate::from_ymd_opt(2026, 10, 5).unwrap()).unwrap();
+        crate::jobs::backup(&conn, &vault, NaiveDate::from_ymd_opt(2026, 10, 5).unwrap(), None).unwrap();
         vault
     }
 
@@ -150,9 +160,9 @@ mod tests {
         // FR-BKP-004/008: the vault was copied to another computer
         let tmp = tempfile::tempdir().unwrap();
         let vault = vault_with_backup(tmp.path());
-        let offer = before_open(&tmp.path().join("pc2"), &vault, at("2026-10-06T10:00:00+03:00")).unwrap();
+        let offer = before_open(&tmp.path().join("pc2"), &vault, None, at("2026-10-06T10:00:00+03:00")).unwrap();
         assert_eq!(offer, Some(RestoreOffer { backup: Some("pla-2026-10-05.db".into()), damaged: false }));
-        assert_eq!(before_open(&tmp.path().join("pc3"), &tmp.path().join("no-backups"), at("2026-10-06T10:00:00+03:00")).unwrap(), None);
+        assert_eq!(before_open(&tmp.path().join("pc3"), &tmp.path().join("no-backups"), None, at("2026-10-06T10:00:00+03:00")).unwrap(), None);
     }
 
     #[test]
@@ -162,10 +172,10 @@ mod tests {
         let vault = vault_with_backup(tmp.path());
         let data = tmp.path().join("data");
         drop(open_databases(&data).unwrap());
-        assert_eq!(before_open(&data, &vault, at("2026-10-06T09:00:00+03:00")).unwrap(), None, "a healthy start");
+        assert_eq!(before_open(&data, &vault, None, at("2026-10-06T09:00:00+03:00")).unwrap(), None, "a healthy start");
         // the process is killed (no closed_cleanly), and the file is damaged meanwhile
         std::fs::write(data.join("pla.db"), b"half written".repeat(500)).unwrap();
-        let offer = before_open(&data, &vault, at("2026-10-06T10:00:00+03:00")).unwrap();
+        let offer = before_open(&data, &vault, None, at("2026-10-06T10:00:00+03:00")).unwrap();
         assert_eq!(offer, Some(RestoreOffer { backup: Some("pla-2026-10-05.db".into()), damaged: true }));
         assert!(!data.join("pla.db").exists());
         assert_eq!(damaged_files(&data), [data.join("pla-damaged-20261006-100000.db")], "kept, never deleted");
@@ -177,7 +187,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vault = vault_with_backup(tmp.path());
         std::fs::write(vault.join(".pla/backup/pla-2026-10-06.db"), b"cut off".repeat(400)).unwrap();
-        let offer = before_open(&tmp.path().join("pc2"), &vault, at("2026-10-07T10:00:00+03:00")).unwrap();
+        let offer = before_open(&tmp.path().join("pc2"), &vault, None, at("2026-10-07T10:00:00+03:00")).unwrap();
         assert_eq!(offer, Some(RestoreOffer { backup: Some("pla-2026-10-05.db".into()), damaged: false }));
     }
 
@@ -187,9 +197,9 @@ mod tests {
         let data = tmp.path().join("data");
         drop(open_databases(&data).unwrap());
         let no_backups = tmp.path().join("kasa");
-        before_open(&data, &no_backups, at("2026-10-06T09:00:00+03:00")).unwrap();
+        before_open(&data, &no_backups, None, at("2026-10-06T09:00:00+03:00")).unwrap();
         std::fs::write(data.join("pla.db"), b"half written".repeat(500)).unwrap();
-        assert_eq!(before_open(&data, &no_backups, at("2026-10-06T10:00:00+03:00")).unwrap(), Some(RestoreOffer { backup: None, damaged: true }));
+        assert_eq!(before_open(&data, &no_backups, None, at("2026-10-06T10:00:00+03:00")).unwrap(), Some(RestoreOffer { backup: None, damaged: true }));
     }
 
     #[test]
@@ -198,8 +208,8 @@ mod tests {
         let vault = vault_with_backup(tmp.path());
         let data = tmp.path().join("data");
         drop(open_databases(&data).unwrap());
-        before_open(&data, &vault, at("2026-10-06T09:00:00+03:00")).unwrap();
-        assert_eq!(before_open(&data, &vault, at("2026-10-06T10:00:00+03:00")).unwrap(), None, "crashed, but intact");
+        before_open(&data, &vault, None, at("2026-10-06T09:00:00+03:00")).unwrap();
+        assert_eq!(before_open(&data, &vault, None, at("2026-10-06T10:00:00+03:00")).unwrap(), None, "crashed, but intact");
         assert!(data.join("pla.db").exists());
         closed_cleanly(&data);
         assert!(!data.join(RUNNING).exists());
@@ -211,14 +221,14 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vault = vault_with_backup(tmp.path());
         let data = tmp.path().join("pc2");
-        let first = before_open(&data, &vault, at("2026-10-06T10:00:00+03:00")).unwrap();
+        let first = before_open(&data, &vault, None, at("2026-10-06T10:00:00+03:00")).unwrap();
         assert!(first.is_some());
         drop(open_databases(&data).unwrap()); // the session made an empty pla.db, then PLA quit
         assert!(pending(&data));
-        assert_eq!(before_open(&data, &vault, at("2026-10-06T11:00:00+03:00")).unwrap(), first);
+        assert_eq!(before_open(&data, &vault, None, at("2026-10-06T11:00:00+03:00")).unwrap(), first);
         answered(&data);
         assert!(!pending(&data));
-        assert_eq!(before_open(&data, &vault, at("2026-10-06T12:00:00+03:00")).unwrap(), None);
+        assert_eq!(before_open(&data, &vault, None, at("2026-10-06T12:00:00+03:00")).unwrap(), None);
     }
 
     #[test]
@@ -243,5 +253,58 @@ mod tests {
             ]
         );
         assert_eq!(std::fs::read_to_string(data.join("pla-damaged-20261006-100000.db")).unwrap(), "birinci");
+    }
+
+    /// A vault holding one backup of device `0a1b2c3d` (the other device), and maybe its heartbeat.
+    fn vault_with_other_devices_backup(tmp: &Path, seen: Option<&str>) -> PathBuf {
+        let vault = tmp.join("kasa");
+        let conn = open_databases(&tmp.join("phone")).unwrap().pla;
+        crate::jobs::backup(&conn, &vault, NaiveDate::from_ymd_opt(2026, 12, 8).unwrap(), Some("0a1b2c3d")).unwrap();
+        if let Some(seen) = seen {
+            let phone = crate::device::Device { id: "0a1b2c3d".repeat(4), name: "Telefon".into(), platform: "android".into() };
+            crate::device::write_heartbeat(&vault, &phone, at(seen)).unwrap();
+        }
+        vault
+    }
+
+    #[test]
+    fn a_backup_from_another_device_with_a_recent_heartbeat_is_not_offered_automatically() {
+        // MOB-SYN-007: both devices use this vault; restoring would fork their data
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = vault_with_other_devices_backup(tmp.path(), Some("2026-12-08T22:00:00+03:00"));
+        let offer = before_open(&tmp.path().join("pc"), &vault, Some("ffff0000"), at("2026-12-09T10:00:00+03:00")).unwrap();
+        assert_eq!(offer, None);
+        assert_eq!(crate::jobs::backups(&vault), ["pla-0a1b2c3d-2026-12-08.db"], "still there to restore by hand");
+    }
+
+    #[test]
+    fn a_backup_from_another_device_without_heartbeat_is_offered_as_today() {
+        // FR-BKP-004: moving to a new computer still works
+        let tmp = tempfile::tempdir().unwrap();
+        let expected = Some(RestoreOffer { backup: Some("pla-0a1b2c3d-2026-12-08.db".into()), damaged: false });
+        let vault = vault_with_other_devices_backup(tmp.path(), None);
+        assert_eq!(before_open(&tmp.path().join("pc"), &vault, Some("ffff0000"), at("2026-12-09T10:00:00+03:00")).unwrap(), expected);
+        // a heartbeat older than 30 days: that device is no longer used here
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = vault_with_other_devices_backup(tmp.path(), Some("2026-11-01T10:00:00+03:00"));
+        assert_eq!(before_open(&tmp.path().join("pc"), &vault, Some("ffff0000"), at("2026-12-09T10:00:00+03:00")).unwrap(), expected);
+    }
+
+    #[test]
+    fn this_devices_own_backup_is_offered_despite_its_heartbeat() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = vault_with_other_devices_backup(tmp.path(), Some("2026-12-08T22:00:00+03:00"));
+        let offer = before_open(&tmp.path().join("again"), &vault, Some("0a1b2c3d"), at("2026-12-09T10:00:00+03:00")).unwrap();
+        assert_eq!(offer.and_then(|o| o.backup).as_deref(), Some("pla-0a1b2c3d-2026-12-08.db"));
+    }
+
+    #[test]
+    fn old_style_backup_names_behave_as_today() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = vault_with_backup(tmp.path());
+        let phone = crate::device::Device { id: "0a1b2c3d".repeat(4), name: "Telefon".into(), platform: "android".into() };
+        crate::device::write_heartbeat(&vault, &phone, at("2026-10-06T09:00:00+03:00")).unwrap();
+        let offer = before_open(&tmp.path().join("pc2"), &vault, Some("ffff0000"), at("2026-10-06T10:00:00+03:00")).unwrap();
+        assert_eq!(offer, Some(RestoreOffer { backup: Some("pla-2026-10-05.db".into()), damaged: false }));
     }
 }
