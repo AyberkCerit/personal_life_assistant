@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.util.Log
 import android.widget.TextView
 import androidx.work.Constraints
 import androidx.work.OneTimeWorkRequestBuilder
@@ -23,6 +24,9 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val status = TextView(this).apply { textSize = 16f; setPadding(32, 64, 32, 32) }
         setContentView(status)
+        // Create the files dir as the app before adb pushes the model into it: a dir made by the
+        // shell user leaves the model unreadable to the app (EACCES through FUSE).
+        getExternalFilesDir(null)
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
         }
@@ -34,6 +38,8 @@ class MainActivity : Activity() {
         when (mode) {
             "fg" -> Thread {
                 val csv = runCatching { Runner(this, "fg", AtomicBoolean(false)).run(model, threads, minutes * 60) }
+                // app-run.sh waits for this line, as it does for the service and the worker
+                csv.fold({ Log.i(ExtractionService.TAG, "done: $it") }, { Log.e(ExtractionService.TAG, "run failed", it) })
                 runOnUiThread { status.append("\n${csv.getOrElse { "failed: $it" }}") }
             }.start()
             "fgs" -> startForegroundService(Intent(this, ExtractionService::class.java)

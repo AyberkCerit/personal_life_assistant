@@ -30,15 +30,21 @@ fi
 export ANDROID_HOME="$SDK"
 (cd "$APP" && "$G/bin/gradle" --quiet assembleDebug)
 APK="$APP/app/build/outputs/apk/debug/app-debug.apk"
-"$SDK"/build-tools/*/zipalign -c -P 16 -v 4 "$APK" | tail -1
+ZIPALIGN="$(ls -d "$SDK"/build-tools/* | sort -V | tail -1)/zipalign"  # Gradle may add a second build-tools
+"$ZIPALIGN" -c -P 16 -v 4 "$APK" | tail -1
 "$ADB" install -r -g "$APK" >/dev/null
 
 # 3. model into the app's external files dir (readable by the app without permissions)
 FILES="/sdcard/Android/data/$PKG/files"
-"$ADB" shell mkdir -p "$FILES"
-if ! "$ADB" shell "[ -f $FILES/$MODEL ]"; then
-  "$ADB" shell "[ -f $DEV_DIR/$MODEL ]" && "$ADB" shell cp "$DEV_DIR/$MODEL" "$FILES/" || "$ADB" push "$(readlink -f "$MODELS_DIR/$MODEL")" "$FILES/$MODEL"
+# The app must create its files dir itself (MainActivity does on an idle start); if the shell makes
+# it, the model pushed into it is unreadable to the app.
+if [ "$("$ADB" shell stat -c %U "$FILES" 2>/dev/null | tr -d '\r')" != "$("$ADB" shell stat -c %U "/sdcard/Android/data/$PKG" 2>/dev/null | tr -d '\r')" ]; then
+  "$ADB" shell rm -rf "$FILES"
 fi
+"$ADB" shell am start -W -n "$PKG/.MainActivity" >/dev/null
+"$ADB" shell am force-stop "$PKG"
+"$ADB" shell "[ -f $FILES/$MODEL ]" && [ "$("$ADB" shell stat -c %s "$FILES/$MODEL" | tr -d '\r')" = "$(stat -c %s "$(readlink -f "$MODELS_DIR/$MODEL")")" ] \
+  || "$ADB" push "$(readlink -f "$MODELS_DIR/$MODEL")" "$FILES/$MODEL"
 
 # 4. run
 before="$("$ADB" shell ls "$FILES/results" 2>/dev/null | tr -d '\r' | grep "^$MODE-.*\.csv$" || true)"
