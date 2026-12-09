@@ -4,7 +4,7 @@
 
 **Goal:** PLA'yı Android telefonda çalışır hale getirip Google Play'de yayımlamak; bu plan M0 (fizibilite) ve M1'i (çekirdek Android'de) adım adım, M2–M5'i kilometre taşı düzeyinde tanımlar.
 
-**Architecture:** Aynı Tauri 2 uygulaması (`apps/desktop`) masaüstü ve Android hedeflerini birlikte taşır; `pla-core` değişmez. Model `llama-server`'ın Android derlemesi (`libllama_server.so`) foreground service / WorkManager içinde alt süreç olarak çalışır. Arayüz kapalıyken Kotlin bileşenleri Rust'a JNI başsız giriş noktasıyla girer.
+**Architecture:** Aynı Tauri 2 uygulaması (`apps/desktop`) masaüstü ve Android hedeflerini birlikte taşır; `pla-core` değişmez. Model `llama-server`'ın Android derlemesi (`libllama_server.so`) foreground service içinde ya da uygulama öndeyken alt süreç olarak çalışır; WorkManager yalnız modelsiz işleri yapar (İK-19). Arayüz kapalıyken Kotlin bileşenleri Rust'a JNI başsız giriş noktasıyla girer.
 
 **Tech Stack:** Rust (stable, MSRV ≥ 1.90 Tauri 2.12 için), Tauri 2.12, Svelte 5, CodeMirror 6, Android SDK (compileSdk/targetSdk 36–37, minSdk 30), NDK r28+, Kotlin 2, Gradle 9, llama.cpp b11280, cargo-ndk.
 
@@ -23,7 +23,7 @@
 
 ## Review Focus
 
-1. **Arayüz ve arka plan işi aynı anda `pla.db`'ye yazar** (kullanıcı görevi tamamlarken WorkManager çıkarım yazıyor): kilitlenme hatası kullanıcıya görünmemeli, iki yazma da kalmalı. `busy_timeout` 5 s zaten var (`db.rs:90`); test: Task 1.4'te iki worker'ın kuyruğu paylaşması, M2'de başsız giriş + arayüz eşzamanlı yazma enstrümantasyon testi.
+1. **Arayüz ve arka plan işi aynı anda `pla.db`'ye yazar** (kullanıcı görevi tamamlarken FGS çıkarım yazıyor ya da WorkManager bakımı çalışıyor): kilitlenme hatası kullanıcıya görünmemeli, iki yazma da kalmalı. `busy_timeout` 5 s zaten var (`db.rs:90`); test: Task 1.4'te iki worker'ın kuyruğu paylaşması, M2'de başsız giriş + arayüz eşzamanlı yazma enstrümantasyon testi.
 2. **Süreç çıkarımın ortasında öldürülür** (`am kill`, düşük bellek): kuyruk kaldığı yerden devam etmeli, aynı blok için ikinci öğe oluşmamalı. Test: M2'de MOB-PLT-004 enstrümantasyon testi; M1'de kuyruk sahiplenme birim testi (Task 1.4); kira süresi dolup iş devralındığında aynı bloğun iki kez çıkarılması **açık bir risk** (`needs_extraction` commit'ten sonra hesaplanıyor, model çağrısı kilit dışında, `pipeline/mod.rs:183-200`); test bunu sınar, gerekirse öğe yazımına `(block_id, item_signature)` üzerinde `INSERT OR IGNORE` koruması eklenir.
 3. **Tüm dosyalara erişim izni geri alınır** (kullanıcı ayarlardan kapatır): uygulama çökmemeli, MOB-VLT-007 ekranı gelmeli. Test: M2.
 4. **Telefonun saat dilimi değişir / cihaz yeniden başlar**: bekleyen alarmlar yeniden kurulmalı, kaçanlar tek listede toplanmalı. Test: M2 (MOB-NTF-003, -006).
@@ -281,7 +281,7 @@ fn an_edit_during_processing_keeps_the_note_queued() { /* A sahiplenir, enqueue 
 
 ## M2–M5 — Kilometre taşları (her biri kendi ayrıntılı planını M'ye gelindiğinde alır)
 
-Her kilometre taşı başlarken `superpowers:writing-plans` ile bu dosyanın yanına ayrı bir plan yazılır (`2026-MM-DD-pla-mobile-m2.md` vb.), çünkü ayrıntılar bir önceki aşamanın ölçümlerine bağlı.
+Her kilometre taşı başlarken `superpowers:writing-plans` ile bu dosyanın yanına ayrı bir plan yazılır (`2026-MM-DD-pla-mobile-m2.md` vb.), çünkü ayrıntılar bir önceki aşamanın ölçümlerine bağlı. M2 planı: `2026-12-09-pla-mobile-m2.md`.
 
 ### M2a — Mobil kabuk ve depolama (~5 hafta) · M2b — Hatırlatıcılar ve başsız kapılar (~4 hafta)
 
@@ -299,7 +299,7 @@ M2a: madde 2, 3, 4, 6, 7, 8 ve 9 (kapalı test M2a sonunda başlar). M2b: madde 
 
 ### M3 — Cihaz üstü yapay zekâ (~4 hafta) + Play beyan tamponu (~1–2 hafta)
 1. Cihaz sınıfı tespiti (MOB-MDL-001) ve model indirme akışı (Wi-Fi, hücresel onay, boş alan) (MOB-MDL-002…004).
-2. `pla-android-runtime`: `dataSync` FGS (yalnız `interactive` kanal işleri), WorkManager (`auto` kanal), FGS reddinde ve `onTimeout`'ta WorkManager'a devir, termal headroom ve batarya kuralları (MOB-BG-001…008).
+2. `pla-android-runtime`: model işi yalnız `dataSync` FGS'de ya da uygulama öndeyken (İK-19): FGS önce `interactive`, sonra oturum sınırı içinde kuyruktaki `auto` işleri işler (MOB-BG-008); WorkManager yalnız modelsiz işler (bakım, tarama, alarmların yeniden kurulması, yedek; MOB-BG-004); FGS reddinde ve `onTimeout`'ta iş kuyrukta kalıp bir sonraki FGS oturumunu bekler (MOB-BG-006, -007); termal headroom ve batarya kuralları (MOB-BG-001…008).
 3. `ModelHost` Android yaşam döngüsü: yalnız FGS/job varken ayakta, `UI_HIDDEN`/`BACKGROUND`'da kapatma (MOB-PLT-006).
 4. ✦ öğeler, Geri al, kaynak bağlantısı (MOB-UI-005); asistan sekmesi (M0 ölçümü MH2'yi karşıladıysa).
 5. Değerlendirme setleri telefonda (MH1), performans ve batarya ölçümleri (MH2, MH3, §13).
