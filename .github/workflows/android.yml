@@ -34,7 +34,10 @@ jobs:
           distribution: temurin
           java-version: 21
 
+      # Puts sdkmanager on PATH; the default package list still names the removed "tools" package.
       - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
 
       - name: Install NDK, platform and build tools
         run: |
