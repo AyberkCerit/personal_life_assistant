@@ -25,6 +25,7 @@ pub mod watcher;
 pub mod wizard;
 pub mod worker;
 
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = tauri::Builder::default();
     // Desktop only (Android plan Task 1.3): a phone has no second launch, tray or sign-in start.

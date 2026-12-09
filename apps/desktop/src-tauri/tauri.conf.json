@@ -25,6 +25,7 @@
     "publisher": "Ayberk Cerit",
     "copyright": "© 2026 Ayberk Cerit",
     "shortDescription": "Offline personal assistant for your notes",
+    "android": { "minSdkVersion": 30 },
     "windows": {
       "webviewInstallMode": { "type": "embedBootstrapper", "silent": true },
       "nsis": {

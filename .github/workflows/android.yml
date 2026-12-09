@@ -1,0 +1,87 @@
+name: Android
+
+# Builds the Android app (debug, arm64) on every pull request and push to main (Android plan Task 1.7):
+# pla-core must compile for Android without desktop-only features, the APK must assemble, its native
+# libraries must be 16 KB aligned (Google Play, Android 15+), and the download must stay under
+# NFR-MOB-PERF-007's 100 MB. llama-server is not built here: an empty placeholder takes its place.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NDK_VERSION: "30.0.16248370"
+  BUILD_TOOLS: "36.1.0"
+  MAX_APK_MB: "100"
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      # Puts sdkmanager on PATH; the default package list still names the removed "tools" package.
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Install NDK, platform and build tools
+        run: |
+          sdkmanager --install "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;${BUILD_TOOLS}"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - name: Add the Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-ndk
+
+      - name: Check pla-core for Android (no PDF)
+        run: cargo ndk -t arm64-v8a check -p pla-core --no-default-features --locked
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - name: Placeholder for llama-server
+        working-directory: apps/desktop
+        run: npm run fetch-llama-android -- --placeholder
+
+      - name: Build the debug APK
+        working-directory: apps/desktop
+        run: npx tauri android build --target aarch64 --debug --apk
+
+      - name: Check alignment and size
+        run: |
+          set -o pipefail
+          apk=apps/desktop/src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk
+          "${ANDROID_HOME}/build-tools/${BUILD_TOOLS}/zipalign" -c -P 16 -v 4 "$apk" | tail -1
+          mb=$(( $(stat -c %s "$apk") / 1048576 ))
+          echo "APK: ${mb} MB (debug, unstripped; limit ${MAX_APK_MB} MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -l "$apk" | grep '\.so$' | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$mb" -le "$MAX_APK_MB" ]
