@@ -38,6 +38,10 @@ pub fn run() {
     let app = builder
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
+            // MOB-MDL-007: a server a killed or crashed PLA left running ends before any model starts.
+            if let Ok(root) = commands::app_root() {
+                pla_core::llm::ModelHost::cleanup_orphans(&root);
+            }
             // FR-SET-012: tray and notifications speak the language chosen in PLA.
             if let Some(root) = pla_core::vault::default_app_root() {
                 notify::set_ui_language(pla_core::settings::peek_language(&root).as_deref());

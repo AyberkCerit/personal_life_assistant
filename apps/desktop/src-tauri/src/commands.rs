@@ -157,9 +157,18 @@ pub fn bundled_server(app: &AppHandle) -> Option<PathBuf> {
     crate::model_paths::first_existing([from_resources, next_to_exe])
 }
 
+/// Keeps the server's pid in PLA's app folder, so the next start can end a server a killed PLA left
+/// behind (`ModelHost::cleanup_orphans`, MOB-MDL-007).
+pub(crate) fn with_pid_dir(cfg: pla_core::llm::ServerConfig) -> pla_core::llm::ServerConfig {
+    match app_root() {
+        Ok(dir) => cfg.with_pid_dir(&dir),
+        Err(_) => cfg,
+    }
+}
+
 /// The model host for these settings, or none while no model is installed (FR-SET-010).
 fn extractor(app: &AppHandle, settings: &AppSettings) -> Option<Box<dyn Extractor + Send>> {
-    let cfg = crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled_server(app))?;
+    let cfg = with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled_server(app))?);
     Some(Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)))
 }
 
