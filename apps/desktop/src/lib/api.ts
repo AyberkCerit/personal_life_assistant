@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { mockBackend, mockListeners } from "./mock";
 import type { FolderReport } from "./wizard";
+import type { StorageMode, StorageStatus } from "./storageChoice";
 import type { JobStatus, RestoreOffer } from "./settings";
 import type { Folders } from "./tree";
 import type { DayValue, MetricKind } from "./metrics";
@@ -161,6 +162,10 @@ export const api = {
   inspectVaultFolder: (path: string) => call<FolderReport>("inspect_vault_folder", { path }),
   /** Errors are `<code>|<path>|<reason>` (see `setupError`). */
   setupVault: (path: string, lang: string) => call<VaultInfo>("setup_vault", { path, lang }),
+  /** The phone's storage (mobile_storage.rs). Android only; the browser preview mocks it. */
+  storageStatus: () => call<StorageStatus>("mobile_storage_status"),
+  requestAllFiles: () => call<StorageStatus>("mobile_request_all_files"),
+  mobileSetupVault: (mode: StorageMode, name: string, lang: string) => call<VaultInfo>("mobile_setup_vault", { mode, name, lang }),
   setLanguage: (lang: string) => call<void>("set_language", { lang }),
   finishSetup: () => call<void>("finish_setup"),
   /** FR-QA-003: starts an answer; its progress comes as `qa-event`s with the returned turn id. */

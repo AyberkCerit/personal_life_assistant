@@ -75,6 +75,8 @@ function addMockTask(input: MockInput, origin: Task["origin"]): Task {
 };
 let vault: string | null = null;
 let setupDone = false;
+// The phone preview's storage (mobile_storage.rs): access not yet given.
+let mockStorage = { all_files: false, documents_dir: "/storage/emulated/0/Documents", app_dir: "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files" };
 let mockLang: "tr" | "en" | null = null;
 let mockTheme: ThemePref = "system";
 let mockAutostart = false;
@@ -391,13 +393,23 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "inspect_vault_folder": {
       // Browser check: the name picks the state ("notlar" = notes, "\\\\" = network, ".txt" = file).
       const p = String(args.path).trim();
-      const state = p.startsWith("\\\\") ? "network" : !/^[A-Za-z]:[\\/]/.test(p) ? "relative" : /appdata[\\/](roaming|local)[\\/]pla([\\/]|$)/i.test(p) ? "app_data" : p.endsWith(".txt") ? "not_folder" : /notlar/i.test(p) ? "notes" : "missing";
+      const state = p.startsWith("\\\\") ? "network" : !/^([A-Za-z]:[\\/]|\/)/.test(p) ? "relative" : /appdata[\\/](roaming|local)[\\/]pla([\\/]|$)/i.test(p) ? "app_data" : p.endsWith(".txt") ? "not_folder" : /notlar/i.test(p) ? "notes" : "missing";
       return { check: { state, md_files: state === "notes" ? 128 : 0, more: false }, in_onedrive: /onedrive/i.test(p) } as T;
     }
     case "setup_vault":
       if (String(args.path).includes("Program Files")) throw `not_writable|${args.path}|Erişim engellendi. (os error 5)`;
       vault = String(args.path).trim();
       return vaultInfo(vault) as T;
+    case "mobile_storage_status":
+      return mockStorage as T;
+    case "mobile_request_all_files":
+      mockStorage = { ...mockStorage, all_files: true };
+      return mockStorage as T;
+    case "mobile_setup_vault": {
+      const base = args.mode === "device" ? mockStorage.documents_dir : mockStorage.app_dir;
+      vault = `${base}/${String(args.name).trim() || "PLA Vault"}`;
+      return vaultInfo(vault) as T;
+    }
     case "set_language":
       mockLang = args.lang as "tr" | "en";
       return undefined as T;
