@@ -118,10 +118,13 @@ Sekme içerikleri (spec §11.2): **Bugün** — `api.openToday(lang)` notu `Edit
 - Produces (Rust): `pub enum StorageMode { Device, App }`; `pub fn vault_dir(mode: StorageMode, documents_dir: &Path, app_dir: &Path, name: &str) -> PathBuf` (Device → `documents_dir/<name>`, App → `app_dir/<name>`; varsayılan ad `PLA Vault`); komut `mobile_setup_vault(mode: StorageMode, lang: String) -> Result<VaultInfo, String>` (masaüstü `setup_vault` yolunu kullanır)
 - Produces (TS): `function storageOptions(status: { all_files: boolean }): { mode: "device" | "app"; needsPermission: boolean }[]`
 
-- [ ] **Step 1: Failing tests** — Rust: `device_mode_puts_the_vault_under_documents`, `app_mode_puts_the_vault_under_the_app_dir`, `vault_dir_never_lands_in_the_data_dir_of_pla_db`. TS: izin varsa cihaz seçeneği `needsPermission: false`.
-- [ ] **Step 2:** FAIL → uygula → `cargo test -p pla-desktop mobile_storage`, `npm test` PASS; `cargo ndk -t arm64-v8a check -p pla-desktop` PASS.
-- [ ] **Step 3:** Mobil sihirbaz: dil → depolama seçimi (iki kart, fark cümlesi spec §6.2-2'deki uyarı) → vault. Uygulama deposu seçilince kalıcı uyarı banner'ı.
-- [ ] **Step 4:** Commit: `feat(android): choose device or app storage for the vault on first start`
+- [x] **Step 1: Failing tests** — Rust: `device_mode_puts_the_vault_under_documents`, `app_mode_puts_the_vault_under_the_app_dir`, `vault_dir_never_lands_in_the_data_dir_of_pla_db`. TS: izin varsa cihaz seçeneği `needsPermission: false`.
+- [x] **Step 2:** FAIL → uygula → `cargo test -p pla-desktop mobile_storage`, `npm test` PASS; `cargo ndk -t arm64-v8a check -p pla-desktop` PASS.
+- [x] **Step 3:** Mobil sihirbaz: dil → depolama seçimi (iki kart, fark cümlesi spec §6.2-2'deki uyarı) → vault. Uygulama deposu seçilince kalıcı uyarı banner'ı.
+- [x] **Step 4:** Commit: `feat(android): choose device or app storage for the vault on first start`
+
+Uygulandığı gibi (2026-12-10): App modunun klasörü `getExternalFilesDir(null)` (`/storage/emulated/0/Android/data/<paket>/files`): uygulamayla silinir, izin istemez, `pla.db`'nin durduğu özel `dataDir`'in dışındadır ve notlar USB ile bilgisayara kopyalanabilir. Telefonda denendi (2026-12-10, S25 FE): durum okuma, izinsiz Belgeler reddi (`needs_permission`), `../x` reddi, App modunda vault + karşılama notu ve kalıcı uyarı banner'ı. `pla-android-storage` her platformda bağımlılık (masaüstünde boş), `StorageStatus` tek tip kalsın diye; plugin yalnız Android'de kaydolur. Masaüstü sihirbazı telefona sığmıyordu (kaymayan pencerede ortalanmış sütun, yazılacak yol, model adımı): telefonun kendi sihirbazı `lib/mobile/MobileWizard.svelte` (dil → depolama → klasör adı → bitti), sistem çubukları arasında kayar, düğmeler altta sabit. Hoş geldin ekranındaki klasör seçici telefonda `content://` adresi verdiği için sihirbazın depolama adımına gider.
+
 
 ### Task 2.5: İzin geri alınması ve öne gelince tarama [M2a-2, MOB-VLT-003, -007, -008]
 

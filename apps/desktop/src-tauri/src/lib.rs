@@ -9,6 +9,7 @@ pub mod links_cmds;
 pub mod media_cmds;
 pub mod memory_cmds;
 pub mod metrics_cmds;
+pub mod mobile_storage;
 pub mod model_cmds;
 pub mod model_download;
 pub mod model_paths;
@@ -36,8 +37,11 @@ pub fn run() {
             tray::show_main(app);
         }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, Some(vec!["--hidden"])));
-    let app = builder
-        .plugin(tauri_plugin_dialog::init())
+    let app = builder.plugin(tauri_plugin_dialog::init());
+    // Android only: all-files access and the vault's folders (mobile plan Task 2.4).
+    #[cfg(target_os = "android")]
+    let app = app.plugin(pla_android_storage::init());
+    let app = app
         .setup(|app| {
             // An Android app process has no HOME or APPDATA, so PLA's own folders (settings,
             // databases, models, the server's pid file) go to the app's private data folder.
@@ -117,6 +121,9 @@ pub fn run() {
             commands::wizard_defaults,
             commands::inspect_vault_folder,
             commands::setup_vault,
+            mobile_storage::mobile_storage_status,
+            mobile_storage::mobile_request_all_files,
+            mobile_storage::mobile_setup_vault,
             commands::set_language,
             commands::take_ui_events,
             commands::quit_app,

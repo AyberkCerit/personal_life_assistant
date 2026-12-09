@@ -6,20 +6,19 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import PenLine from "@lucide/svelte/icons/pen-line";
-  import { open } from "@tauri-apps/plugin-dialog";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import type { PluginListener } from "@tauri-apps/api/core";
   import { api, inTauri, type MetricRecord, type TreeEntry, type VaultInfo } from "./lib/api";
   import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
   import { applyTheme, type ThemePref } from "./theme/mode";
-  import { describeError, type RestoreOffer, type Section } from "./lib/settings";
-  import type { Progress } from "./lib/wizard";
+  import type { RestoreOffer, Section } from "./lib/settings";
+  import { DEFAULT_VAULT_NAME, storageModeOf, type MobileProgress, type StorageMode } from "./lib/storageChoice";
   import type { MetricKind } from "./lib/metrics";
   import { fold } from "./lib/media";
   import type { Folders, TreeActions } from "./lib/tree";
   import { TabHistory, fromState, toState, type MobileTab, type Screen } from "./lib/mobileNav";
   import { editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
-  import Wizard from "./lib/Wizard.svelte";
+  import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import Settings from "./lib/Settings.svelte";
   import RestoreDialog from "./lib/RestoreDialog.svelte";
   import Editor from "./lib/Editor.svelte";
@@ -49,7 +48,9 @@
   let keyboard = $state(false);
   const keyboardWatch = new KeyboardWatch();
   const measureKeyboard = () => (keyboard = keyboardWatch.update(window.innerWidth, window.visualViewport?.height ?? window.innerHeight));
-  let wizardProgress = $state<Progress>({ step: "language", path: "", opened: null });
+  let wizardProgress = $state<MobileProgress>({ step: "language", mode: null, name: DEFAULT_VAULT_NAME, opened: null });
+  // App storage: the notes go with the app, so the phone says so for as long as it lasts (§6.2-2).
+  let storageMode = $state<StorageMode | null>(null);
   let uiLang = $state<Lang>(lang);
   let vaultPath = $state<string | null>(null);
   let entries = $state<TreeEntry[]>([]);
@@ -227,18 +228,24 @@
     folders = info.folders;
     restoreOffer = info.restore_offer;
     error = null;
+    void readStorageMode();
     await refresh();
     await loadToday();
   }
 
-  async function chooseVault() {
-    const picked = inTauri ? await open({ directory: true }) : "C:/Deneme Kasası";
-    if (typeof picked !== "string") return;
+  async function readStorageMode() {
     try {
-      await vaultOpened(await api.openVault(picked));
-    } catch (e) {
-      error = describeError(e);
+      storageMode = storageModeOf(vaultPath, await api.storageStatus());
+    } catch {
+      storageMode = null; // only the banner depends on it
     }
+  }
+
+  // A phone's folder picker hands back a content:// address, not a folder PLA can read, so the
+  // vault is chosen again the wizard's way (mobile plan Task 2.4).
+  function chooseVault() {
+    wizardProgress = { step: "storage", mode: null, name: DEFAULT_VAULT_NAME, opened: null };
+    wizard = true;
   }
 
   function switchLanguage(l: Lang) {
@@ -366,6 +373,7 @@
         inbox = info.inbox ?? "inbox";
         folders = info.folders;
         if (vaultPath) {
+          void readStorageMode();
           await refresh();
           await loadToday();
         }
@@ -420,7 +428,7 @@
 {#if !loaded}
   <!-- startup: nothing to flash before we know whether the wizard is due -->
 {:else if wizard}
-  <Wizard bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => { wizard = false; void vaultOpened(v); }} />
+  <MobileWizard bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => { wizard = false; void vaultOpened(v); }} />
 {:else if vaultPath === null}
   <main class="welcome">
     <Logo size={64} />
@@ -442,6 +450,7 @@
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
       {#if error}<ErrorBanner {error} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
+      {#if storageMode === "app"}<Banner kind="warning" icon={CircleAlert}>{t("mobile.appStorage.banner")}</Banner>{/if}
     </div>
     <main class="content">
       {#if screen.tab === "today" && screen.note === null}

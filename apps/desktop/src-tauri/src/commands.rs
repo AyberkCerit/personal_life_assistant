@@ -480,13 +480,17 @@ pub fn inspect_vault_folder(path: String) -> FolderReport {
 /// it, and greet a new vault with a welcome note.
 #[tauri::command(async)]
 pub fn setup_vault(app: AppHandle, state: State<AppState>, path: String, lang: String) -> Result<VaultInfo, String> {
+    setup_vault_at(&app, &state, &crate::wizard::clean_path(&path), &lang)
+}
+
+/// `setup_vault` for a path already worked out (the phone's wizard builds it: mobile_storage.rs).
+pub(crate) fn setup_vault_at(app: &AppHandle, state: &State<AppState>, path: &Path, lang: &str) -> Result<VaultInfo, String> {
     let _settings_guard = state.settings_lock.lock().expect("settings lock");
-    let path = crate::wizard::clean_path(&path);
-    let fresh = crate::wizard::prepare_folder(&path).map_err(String::from)?;
-    let info = open_vault_locked(&app, &state, &path)?;
+    let fresh = crate::wizard::prepare_folder(path).map_err(String::from)?;
+    let info = open_vault_locked(app, state, path)?;
     if fresh {
         if let Some(session) = state.session.lock().expect("session lock").as_ref() {
-            write_welcome_note(&session.vault, &state.self_writes, &lang)?;
+            write_welcome_note(&session.vault, &state.self_writes, lang)?;
         }
     }
     Ok(info)

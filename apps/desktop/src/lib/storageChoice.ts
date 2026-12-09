@@ -1,0 +1,72 @@
+// The phone's storage choice (mobile spec §6.2, İK-05; MOB-VLT-001, -005), kept out of the
+// component so it can be tested. The Rust side is src-tauri/src/mobile_storage.rs.
+import { splitError, type Key } from "./i18n";
+
+export type StorageMode = "device" | "app";
+export interface StorageStatus { all_files: boolean; documents_dir: string; app_dir: string }
+export interface StorageOption { mode: StorageMode; needsPermission: boolean }
+
+export const DEFAULT_VAULT_NAME = "PLA Vault";
+
+/** Device first (the spec's default), then App; App is missing when the phone has no shared storage. */
+export function storageOptions(status: { all_files: boolean; app_dir?: string }): StorageOption[] {
+  const options: StorageOption[] = [{ mode: "device", needsPermission: !status.all_files }];
+  if (status.app_dir !== "") options.push({ mode: "app", needsPermission: false });
+  return options;
+}
+
+/** The folder `mobile_setup_vault` will use, shown before the user commits to it. */
+export function vaultPathFor(mode: StorageMode, status: StorageStatus, name: string): string {
+  const base = mode === "device" ? status.documents_dir : status.app_dir;
+  return `${base.replace(/\/+$/, "")}/${name.trim() || DEFAULT_VAULT_NAME}`;
+}
+
+/** Same rule as `vault_name` in Rust: no separators, not hidden. */
+export function validName(name: string): boolean {
+  const n = name.trim();
+  return n === "" || (!n.startsWith(".") && !/[/\\\0]/.test(n));
+}
+
+/** Which mode an open vault is in; null when it is in neither folder (opened some other way). */
+export function storageModeOf(vaultPath: string | null, status: StorageStatus | null): StorageMode | null {
+  if (!vaultPath || !status) return null;
+  const inside = (base: string) => base !== "" && (vaultPath === base || vaultPath.startsWith(base.replace(/\/+$/, "") + "/"));
+  if (inside(status.app_dir)) return "app";
+  if (inside(status.documents_dir)) return "device";
+  return null;
+}
+
+const CODES: Record<string, Key> = {
+  needs_permission: "mobile.storage.error.needs_permission",
+  no_app_storage: "mobile.storage.error.no_app_storage",
+  bad_name: "mobile.storage.error.bad_name",
+};
+
+/** The phone's own `mobile_setup_vault` errors; others go on to the desktop's `setupError`. */
+export function mobileSetupError(err: string): Key | null {
+  return CODES[splitError(err).code] ?? null;
+}
+
+/** The phone wizard's steps: no model step, the phone runs no model in M2 (MOB-UI-001). */
+export const MOBILE_STEPS = ["language", "storage", "vault", "done"] as const;
+export type MobileStep = (typeof MOBILE_STEPS)[number];
+
+/** Wizard progress, kept by MobileApp so a language switch (a re-mount) does not lose it. */
+export interface MobileProgress {
+  step: MobileStep;
+  mode: StorageMode | null;
+  name: string;
+  opened: import("./api").VaultInfo | null;
+  refocus?: boolean;
+}
+
+export function mobileStep(step: MobileStep, by: 1 | -1): MobileStep {
+  const i = Math.min(Math.max(MOBILE_STEPS.indexOf(step) + by, 0), MOBILE_STEPS.length - 1);
+  return MOBILE_STEPS[i];
+}
+
+/** The storage step goes on once a mode is chosen and, for Documents, access is granted. */
+export function storageReady(mode: StorageMode | null, status: StorageStatus | null): boolean {
+  if (!mode || !status) return false;
+  return mode === "app" ? status.app_dir !== "" : status.all_files;
+}
