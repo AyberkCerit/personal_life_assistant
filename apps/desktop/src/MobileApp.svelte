@@ -12,7 +12,7 @@
   import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
   import { applyTheme, type ThemePref } from "./theme/mode";
   import type { RestoreOffer, Section } from "./lib/settings";
-  import { DEFAULT_VAULT_NAME, storageModeOf, type MobileProgress, type StorageMode } from "./lib/storageChoice";
+  import { DEFAULT_VAULT_NAME, onResume, storageLostSuspect, storageModeOf, type MobileProgress, type StorageMode } from "./lib/storageChoice";
   import type { MetricKind } from "./lib/metrics";
   import { fold } from "./lib/media";
   import type { Folders, TreeActions } from "./lib/tree";
@@ -20,6 +20,7 @@
   import { editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
+  import StorageLost from "./lib/mobile/StorageLost.svelte";
   import Settings from "./lib/Settings.svelte";
   import RestoreDialog from "./lib/RestoreDialog.svelte";
   import Editor from "./lib/Editor.svelte";
@@ -52,6 +53,10 @@
   let wizardProgress = $state<MobileProgress>({ step: "language", mode: null, name: DEFAULT_VAULT_NAME, opened: null });
   // App storage: the notes go with the app, so the phone says so for as long as it lasts (§6.2-2).
   let storageMode = $state<StorageMode | null>(null);
+  /** MOB-VLT-007: the vault whose all-files access went away; the storage screen covers the app. */
+  let lostVault = $state<string | null>(null);
+  let regranting = $state(false);
+  let regrantDenied = $state(false);
   let uiLang = $state<Lang>(lang);
   let vaultPath = $state<string | null>(null);
   let entries = $state<TreeEntry[]>([]);
@@ -227,7 +232,7 @@
   // until asked; asked at start and each time PLA comes to the front (a share brings it there).
   let taking = false;
   async function takeCaptures() {
-    if (taking || !vaultPath || wizard) return;
+    if (taking || !vaultPath || wizard || lostVault !== null) return;
     taking = true;
     try {
       const { shares, show } = captureSteps(await api.takeCaptures());
@@ -273,6 +278,59 @@
     } catch {
       storageMode = null; // only the banner depends on it
     }
+  }
+
+  // A refused file operation, or a start that could not read the vault: ask whether the all-files
+  // access went away (MOB-VLT-007) and show the way back instead of the error.
+  $effect(() => {
+    const raw = error && typeof error !== "string" ? error.raw : undefined;
+    const path = storageLostSuspect(raw, vaultPath);
+    if (!path || lostVault !== null) return;
+    void api.mobileStorageLost(path).then((lost) => {
+      if (lost) lostVault = path;
+    }, () => {});
+  });
+
+  async function regrant() {
+    if (lostVault === null) return;
+    regranting = true;
+    regrantDenied = false;
+    try {
+      const status = await api.requestAllFiles();
+      if (!status.all_files) {
+        regrantDenied = true;
+        return;
+      }
+      const path = lostVault;
+      lostVault = null;
+      error = null;
+      // a running vault only needs its tree again; one that failed to start is opened now
+      if (vaultPath) {
+        await resume();
+        void takeCaptures(); // a share that came while the storage screen was up
+      }
+      else await vaultOpened(await api.openVault(path));
+    } catch (e) {
+      error = failure(e);
+    } finally {
+      regranting = false;
+    }
+  }
+
+  // The notes stay where they are; a new, empty vault is made in PLA's own storage (the screen says so).
+  function switchToAppStorage() {
+    lostVault = null;
+    error = null;
+    wizardProgress = { step: "vault", mode: "app", name: DEFAULT_VAULT_NAME, opened: null };
+    wizard = true;
+  }
+
+  async function resume() {
+    await onResume(editor?.flush, async () => {
+      await api.rescanOnResume();
+      await refresh();
+    }, (e) => (error = failure(e)));
+    await loadToday();
   }
 
   // A phone's folder picker hands back a content:// address, not a folder PLA can read, so the
@@ -426,10 +484,7 @@
     // then, and a new day or files changed meanwhile are picked up when it comes back.
     const visibility = () => {
       if (document.visibilityState === "hidden") void editor?.flush().catch((e) => (error = failure(e)));
-      else if (vaultPath) {
-        void refresh().catch(() => {});
-        void loadToday();
-      }
+      else if (vaultPath && lostVault === null) void resume();
     };
     document.addEventListener("visibilitychange", visibility);
     const captures = () => document.visibilityState === "visible" && void takeCaptures();
@@ -465,6 +520,8 @@
 {#key uiLang}
 {#if !loaded}
   <!-- startup: nothing to flash before we know whether the wizard is due -->
+{:else if lostVault !== null && !wizard}
+  <StorageLost path={lostVault} asking={regranting} denied={regrantDenied} onGrant={() => void regrant()} onAppStorage={switchToAppStorage} />
 {:else if wizard}
   <MobileWizard bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => { wizard = false; void vaultOpened(v); }} />
 {:else if vaultPath === null}

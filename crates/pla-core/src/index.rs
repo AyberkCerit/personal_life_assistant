@@ -317,28 +317,47 @@ pub fn sync_vault(conn: &Connection, root: &Path) -> rusqlite::Result<SyncReport
 
 /// `sync_vault` that stops between two notes once `stop` is set (a vault switch must not wait, I4).
 pub fn sync_vault_until(conn: &Connection, root: &Path, stop: &AtomicBool) -> rusqlite::Result<SyncReport> {
+    sync_vault_changes(conn, root, stop).map(|(report, _)| report)
+}
+
+/// `sync_vault_until` that also names the notes whose index changed (re-read, gone, or no longer
+/// readable): the phone's rescan on resume treats them as watcher events it missed (MOB-VLT-008).
+pub fn sync_vault_changes(conn: &Connection, root: &Path, stop: &AtomicBool) -> rusqlite::Result<(SyncReport, Vec<String>)> {
     let mut report = SyncReport::default();
+    let mut changed = Vec::new();
     if stop.load(Ordering::SeqCst) {
-        return Ok(report);
+        return Ok((report, changed));
     }
     let files = markdown_files(root);
     let indexed: Vec<String> = conn.prepare("SELECT note_path FROM note_index")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     for gone in indexed.iter().filter(|p| files.binary_search(p).is_err()) {
         remove_note(conn, gone)?;
         report.removed += 1;
+        changed.push(gone.clone());
     }
     for rel in &files {
         if stop.load(Ordering::SeqCst) {
             break;
         }
-        match refresh(conn, root, rel, known_stamp(conn, rel)?)? {
+        let known = known_stamp(conn, rel)?;
+        let was_known = known.is_some();
+        match refresh(conn, root, rel, known)? {
             Refresh::Indexed => report.indexed += 1,
-            Refresh::Unchanged => report.unchanged += 1,
+            Refresh::Unchanged => {
+                report.unchanged += 1;
+                continue;
+            }
             Refresh::Removed => report.removed += 1,
-            Refresh::Unreadable => report.unreadable += 1,
+            Refresh::Unreadable => {
+                report.unreadable += 1;
+                if !was_known {
+                    continue;
+                }
+            }
         }
+        changed.push(rel.clone());
     }
-    Ok(report)
+    Ok((report, changed))
 }
 
 /// A watcher event for one path: re-index, or remove when it is gone. Returns whether the index changed.
@@ -1126,5 +1145,43 @@ mod tests {
         let stop = std::sync::atomic::AtomicBool::new(true);
         let report = sync_vault_until(&conn, &root, &stop).unwrap();
         assert_eq!(report.indexed, 0, "stopped before the first note");
+    }
+
+    #[test]
+    fn a_sync_names_only_the_notes_that_changed() {
+        // MOB-VLT-008: what changed while the phone kept PLA in the background
+        let (tmp, conn) = db();
+        let root = tmp.path().join("kasa");
+        std::fs::create_dir_all(&root).unwrap();
+        for name in ["aynı", "değişen", "silinen"] {
+            std::fs::write(root.join(format!("{name}.md")), "ilk").unwrap();
+        }
+        sync_vault(&conn, &root).unwrap();
+        std::fs::write(root.join("değişen.md"), "başka bir uygulamada yazıldı").unwrap();
+        std::fs::remove_file(root.join("silinen.md")).unwrap();
+        std::fs::write(root.join("yeni.md"), "x").unwrap();
+        let (report, mut changed) = sync_vault_changes(&conn, &root, &AtomicBool::new(false)).unwrap();
+        changed.sort();
+        assert_eq!(changed, ["değişen.md", "silinen.md", "yeni.md"]);
+        assert_eq!((report.indexed, report.removed, report.unchanged), (2, 1, 1));
+    }
+
+    #[test]
+    fn rescan_of_2000_unchanged_notes_takes_under_one_second() {
+        // MOB-VLT-008: a resume must not stall the phone; measured on the desktop (Task 2.9 repeats it on a phone)
+        let (tmp, conn) = db();
+        let root = tmp.path().join("kasa");
+        for folder in 0..20 {
+            std::fs::create_dir_all(root.join(format!("k{folder}"))).unwrap();
+            for i in 0..100 {
+                std::fs::write(root.join(format!("k{folder}/not {i}.md")), format!("# Not {i}\n\n- [ ] görev [[Not {}]]\n", i + 1)).unwrap();
+            }
+        }
+        sync_vault(&conn, &root).unwrap();
+        let started = std::time::Instant::now();
+        let (report, changed) = sync_vault_changes(&conn, &root, &AtomicBool::new(false)).unwrap();
+        let took = started.elapsed();
+        assert_eq!((report.unchanged, changed.len()), (2000, 0));
+        assert!(took < std::time::Duration::from_secs(1), "{took:?}");
     }
 }

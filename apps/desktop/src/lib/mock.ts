@@ -410,6 +410,10 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       return [] as T;
     case "share_capture":
       return "daily/2026/2026-12-10.md" as T;
+    case "mobile_storage_lost":
+      return null as T;
+    case "rescan_on_resume":
+      return 0 as T;
     case "mobile_setup_vault": {
       const base = args.mode === "device" ? mockStorage.documents_dir : mockStorage.app_dir;
       vault = `${base}/${String(args.name).trim() || "PLA Vault"}`;

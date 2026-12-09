@@ -137,11 +137,13 @@ Uygulandığı gibi (2026-12-10): App modunun klasörü `getExternalFilesDir(nul
 **Interfaces:**
 - Produces: `pub fn classify_io_error(e: &std::io::Error, mode: StorageMode) -> Option<&'static str>` (Device + `PermissionDenied` → `Some("storage_lost")`); komut `rescan_on_resume() -> Result<usize /* kuyruğa giren not */, String>`
 
-- [ ] **Step 1: Failing tests** — `permission_denied_on_save_reports_storage_lost`, `permission_denied_in_app_mode_is_an_ordinary_error`, `rescan_on_resume_never_overwrites_the_open_note` (açık notun diskteki hash'i değişmeden kalır; dış değişiklik FR-EXT-003 kuralıyla kuyruğa girer), `rescan_of_2000_unchanged_notes_takes_under_one_second` (masaüstünde ölçü olarak; telefonda Task 2.9'da tekrar).
-- [ ] **Step 2:** FAIL → uygula → PASS.
-- [ ] **Step 3:** `StorageLost` ekranı: neden açılamadığını söyler, "İzni yeniden ver" ve "Uygulama deposuna geç" (ikincisi notları taşımaz, yeni boş vault açar ve bunu açıkça söyler). `pla.db` hiçbir yolda silinmez ya da taşınmaz.
-- [ ] **Step 4:** `MobileApp` `visibilitychange` → `visible` olunca önce açık not kaydedilmiş olmalı (Task 2.2), sonra `rescan_on_resume`.
-- [ ] **Step 5:** Commit: `feat(android): survive revoked file access and rescan the vault on resume`
+- [x] **Step 1: Failing tests** — `permission_denied_on_save_reports_storage_lost`, `permission_denied_in_app_mode_is_an_ordinary_error`, `rescan_on_resume_never_overwrites_the_open_note` (açık notun diskteki hash'i değişmeden kalır; dış değişiklik FR-EXT-003 kuralıyla kuyruğa girer), `rescan_of_2000_unchanged_notes_takes_under_one_second` (masaüstünde ölçü olarak; telefonda Task 2.9'da tekrar).
+- [x] **Step 2:** FAIL → uygula → PASS.
+- [x] **Step 3:** `StorageLost` ekranı: neden açılamadığını söyler, "İzni yeniden ver" ve "Uygulama deposuna geç" (ikincisi notları taşımaz, yeni boş vault açar ve bunu açıkça söyler). `pla.db` hiçbir yolda silinmez ya da taşınmaz.
+- [x] **Step 4:** `MobileApp` `visibilitychange` → `visible` olunca önce açık not kaydedilmiş olmalı (Task 2.2), sonra `rescan_on_resume`.
+- [x] **Step 5:** Commit: `feat(android): survive revoked file access and rescan the vault on resume`
+
+Uygulandığı gibi (2026-12-10): `rescan_on_resume` her notu yeniden kuyruğa koymaz: indeksleyici `Resume` komutuyla tüm vault'a boyut/zamana göre bakar (`index::sync_vault_changes`), yalnız değişen notları döner; bunlar izleyicinin kaçırdığı olaylar gibi `watcher::classify` + `watcher::apply`'dan geçer (PLA'nın kendi kayıtları sessiz kalır, dış değişiklik FR-EXT-003 bekleme süresiyle kuyruğa girer). Dönüş değeri kuyruğa giren not sayısı. `classify_io_error` yanında `storage_lost(root, status)` var: Belgeler'deki vault için izin kapalıysa ya da klasör okunamıyorsa `storage_lost`; sayfa `permission` ya da `storage_lost` hatası görünce `mobile_storage_lost` ile sorar ve StorageLost ekranını açar (açılışta vault okunamadığında da). "Uygulama deposuna geç" sihirbazı App modunda klasör adımından açar. Telefonda denenmedi.
 
 ### Task 2.6: Telefonda editör [M2a-4, MOB-UI-002, -003]
 

@@ -607,6 +607,11 @@ const dict = {
     "settings.captureTarget.hint": "Başka bir uygulamadan PLA'ya paylaştığın metin, saati ve geldiği uygulamayla buraya eklenir.",
     "settings.captureTarget.today": "Bugünün notu",
     "settings.captureTarget.inbox": "Gelen kutusundaki Paylaşılanlar notu",
+    "mobile.storageLost.title": "Notlarına şu an ulaşılamıyor",
+    "mobile.storageLost.body": "Tüm dosyalara erişim izni kapatılmış, bu yüzden PLA Belgeler klasöründeki notlarını okuyamıyor. Notların yerinde duruyor; PLA'nın veritabanına da dokunulmadı.",
+    "mobile.storageLost.grant": "İzni yeniden ver",
+    "mobile.storageLost.appStorage": "Uygulama deposuna geç",
+    "mobile.storageLost.appStorageNote": "Uygulama deposuna geçmek notlarını taşımaz: PLA'nın içinde yeni ve boş bir not klasörü açılır. Belgeler'deki notların orada kalır.",
   },
   en: {
     "welcome.title": "Welcome to PLA",
@@ -1215,6 +1220,11 @@ const dict = {
     "settings.captureTarget.hint": "Text you share to PLA from another app is added here, with the time and the app it came from.",
     "settings.captureTarget.today": "Today's note",
     "settings.captureTarget.inbox": "The Shared note in the inbox",
+    "mobile.storageLost.title": "Your notes cannot be reached right now",
+    "mobile.storageLost.body": "Access to all files was turned off, so PLA cannot read your notes in the Documents folder. Your notes are still there, and PLA's database was not touched.",
+    "mobile.storageLost.grant": "Allow access again",
+    "mobile.storageLost.appStorage": "Switch to app storage",
+    "mobile.storageLost.appStorageNote": "Switching to app storage does not move your notes: a new, empty notes folder is made inside PLA. Your notes in Documents stay where they are.",
   },
 } as const;
 

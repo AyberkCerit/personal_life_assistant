@@ -172,6 +172,10 @@ export const api = {
   takeCaptures: () => call<Capture[]>("mobile_take_captures"),
   /** Adds the shared text to today's note (or the inbox's); returns the note's path. */
   shareCapture: (text: string, sourceApp: string | null, lang: string) => call<string>("share_capture", { text, sourceApp, lang }),
+  /** MOB-VLT-007: the `storage_lost|…` error when the vault at `path` lost its storage, else null. */
+  mobileStorageLost: (path: string) => call<string | null>("mobile_storage_lost", { path }),
+  /** MOB-VLT-008: rescans after PLA comes back; how many notes went to the queue. */
+  rescanOnResume: () => call<number>("rescan_on_resume"),
   setLanguage: (lang: string) => call<void>("set_language", { lang }),
   finishSetup: () => call<void>("finish_setup"),
   /** FR-QA-003: starts an answer; its progress comes as `qa-event`s with the returned turn id. */

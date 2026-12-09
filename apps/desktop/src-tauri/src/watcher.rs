@@ -112,23 +112,30 @@ pub fn watch(
         if rescan {
             let _ = indexer.send(crate::indexer::IndexCommand::Rescan);
         }
-        let changes = classify(&vault, &paths, &own);
-        for note in changes.vanished {
-            let _ = worker.send(Command::Enqueue(note));
-        }
-        if changes.rescan {
-            let _ = worker.send(Command::Rescan);
-        }
-        for note in changes.notes {
-            let _ = app.emit("note-changed", &note); // the editor reloads or flags a conflict at once
-            let _ = worker.send(Command::EnqueueLater(note));
-        }
-        if changes.tree_changed {
-            let _ = app.emit("tree-changed", ());
-        }
+        apply(classify(&vault, &paths, &own), &worker, &app);
     })?;
     debouncer.watch(&root, RecursiveMode::Recursive)?;
     Ok(WatchHandle { _debouncer: debouncer })
+}
+
+/// What the page and the queue do about `changes`: outside edits wait for quiet (FR-EXT-003), the
+/// open editor hears of them at once. Returns how many notes went to the queue.
+pub(crate) fn apply(changes: Changes, worker: &Sender<Command>, app: &AppHandle) -> usize {
+    let queued = changes.vanished.len() + changes.notes.len();
+    for note in changes.vanished {
+        let _ = worker.send(Command::Enqueue(note));
+    }
+    if changes.rescan {
+        let _ = worker.send(Command::Rescan);
+    }
+    for note in changes.notes {
+        let _ = app.emit("note-changed", &note); // the editor reloads or flags a conflict at once
+        let _ = worker.send(Command::EnqueueLater(note));
+    }
+    if changes.tree_changed {
+        let _ = app.emit("tree-changed", ());
+    }
+    queued
 }
 
 /// Code review 2026-11-14: these events were dropped, and what changed meanwhile waited for the

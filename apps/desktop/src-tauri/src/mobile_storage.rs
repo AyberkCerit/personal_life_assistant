@@ -3,6 +3,11 @@
 //! and App (PLA's own folder on shared storage, removed with the app). `pla.db`, `cache.db` and the
 //! models stay in the private data folder in both. The path rules here compile and are tested on
 //! every platform; the commands only do something on Android, through `pla-android-storage`.
+//!
+//! Access can go away while PLA runs (MOB-VLT-007): the user turns all-files access off in the
+//! system settings. A Device vault then answers `storage_lost`, and the page shows what happened
+//! and the way back; `pla.db` is never touched. Coming back to the front rescans the vault
+//! (MOB-VLT-003, -008): Android may have frozen PLA long enough for the watcher to miss changes.
 
 use std::path::{Path, PathBuf};
 
@@ -45,6 +50,32 @@ pub fn vault_name(input: &str) -> Option<String> {
         return None;
     }
     Some(name.into())
+}
+
+/// What a file error means for the vault: in a Device vault a refusal is the lost all-files access
+/// (`storage_lost`, MOB-VLT-007); anything else, and every error in an App vault, is ordinary.
+pub fn classify_io_error(e: &std::io::Error, mode: StorageMode) -> Option<&'static str> {
+    (mode == StorageMode::Device && e.kind() == std::io::ErrorKind::PermissionDenied).then_some("storage_lost")
+}
+
+/// Which mode a vault at `root` was set up in: inside the Documents folder means Device.
+pub fn mode_of(root: &Path, documents_dir: &Path) -> StorageMode {
+    if !documents_dir.as_os_str().is_empty() && root.starts_with(documents_dir) {
+        StorageMode::Device
+    } else {
+        StorageMode::App
+    }
+}
+
+/// `storage_lost` for the vault at `root`, or `None` while it can be read. `all_files` is what the
+/// phone allows now; without it Documents cannot be listed, whatever the folder still answers.
+pub fn storage_lost(root: &Path, status: &StorageStatus) -> Option<String> {
+    let mode = mode_of(root, Path::new(&status.documents_dir));
+    if mode == StorageMode::Device && !status.all_files {
+        return Some(own_code("storage_lost", root.display(), "all-files access is off"));
+    }
+    let e = std::fs::read_dir(root).err()?;
+    classify_io_error(&e, mode).map(|code| own_code(code, root.display(), e))
 }
 
 #[cfg(target_os = "android")]
@@ -94,6 +125,47 @@ pub fn mobile_setup_vault(app: AppHandle, state: State<AppState>, mode: StorageM
     crate::commands::setup_vault_at(&app, &state, &path, &lang)
 }
 
+/// Whether the vault at `path` lost its storage (MOB-VLT-007): the page asks after a failed file
+/// operation or open, and shows the storage screen instead of the error. Returns the error text.
+#[tauri::command]
+pub fn mobile_storage_lost(app: AppHandle, path: String) -> Result<Option<String>, String> {
+    #[cfg(target_os = "android")]
+    return Ok(storage_lost(Path::new(&path), &storage(&app)?.status()?));
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = (app, path);
+        Ok(None)
+    }
+}
+
+/// PLA came back to the front (MOB-VLT-003, -008). The page saved the open note first; here the
+/// index looks at the whole vault, and what changed meanwhile is handled as the watcher would have:
+/// the editor hears of it, the queue waits for quiet (FR-EXT-003), PLA's own saves stay quiet.
+/// Nothing is written to the vault. Returns how many notes went to the queue.
+#[tauri::command(async)]
+pub fn rescan_on_resume(app: AppHandle, state: State<AppState>) -> Result<usize, String> {
+    let (vault, worker, reply) = {
+        let guard = state.session.lock().expect("session lock");
+        let Some(session) = guard.as_ref() else { return Ok(0) };
+        #[cfg(target_os = "android")]
+        if let Some(lost) = storage_lost(&session.vault.root, &storage(&app)?.status()?) {
+            return Err(lost);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        session.indexer.send(crate::indexer::IndexCommand::Resume(tx));
+        (session.vault.clone(), session.worker.sender(), rx)
+    };
+    // a first sync of a large vault may still be running ahead of it; the page does not wait on it
+    let Ok(changed) = reply.recv_timeout(std::time::Duration::from_secs(60)) else { return Ok(0) };
+    Ok(crate::watcher::apply(resume_changes(&vault, &changed, &state.self_writes), &worker, &app))
+}
+
+/// The notes the index found changed, read as watcher events.
+fn resume_changes(vault: &pla_core::vault::Vault, changed: &[String], own: &crate::watcher::SelfWrites) -> crate::watcher::Changes {
+    let paths: Vec<PathBuf> = changed.iter().map(|rel| vault.root.join(rel)).collect();
+    crate::watcher::classify(vault, &paths, own)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -134,6 +206,65 @@ mod tests {
         for bad in ["..", "../x", "a/b", r"a\b", ".gizli"] {
             assert_eq!(vault_name(bad), None, "{bad}");
         }
+    }
+
+    fn status(all_files: bool) -> StorageStatus {
+        StorageStatus { all_files, documents_dir: DOCUMENTS.into(), app_dir: APP_DIR.into() }
+    }
+
+    #[test]
+    fn permission_denied_on_save_reports_storage_lost() {
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(classify_io_error(&denied, StorageMode::Device), Some("storage_lost"));
+        let missing = std::io::Error::from(std::io::ErrorKind::NotFound);
+        assert_eq!(classify_io_error(&missing, StorageMode::Device), None, "a deleted folder is not lost access");
+    }
+
+    #[test]
+    fn permission_denied_in_app_mode_is_an_ordinary_error() {
+        let denied = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
+        assert_eq!(classify_io_error(&denied, StorageMode::App), None);
+    }
+
+    #[test]
+    fn a_vault_under_documents_is_a_device_vault() {
+        assert_eq!(mode_of(Path::new("/storage/emulated/0/Documents/PLA Vault"), Path::new(DOCUMENTS)), StorageMode::Device);
+        assert_eq!(mode_of(&Path::new(APP_DIR).join("PLA Vault"), Path::new(DOCUMENTS)), StorageMode::App);
+        assert_eq!(mode_of(Path::new("/storage/emulated/0/DocumentsX/v"), Path::new(DOCUMENTS)), StorageMode::App, "whole folder names only");
+        assert_eq!(mode_of(Path::new("/x"), Path::new("")), StorageMode::App);
+    }
+
+    #[test]
+    fn turning_all_files_access_off_loses_a_device_vault_only() {
+        let device = Path::new("/storage/emulated/0/Documents/PLA Vault");
+        let lost = storage_lost(device, &status(false)).expect("lost");
+        assert!(lost.starts_with("storage_lost|/storage/emulated/0/Documents/PLA Vault|"), "{lost}");
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(storage_lost(tmp.path(), &status(false)), None, "an App vault needs no permission");
+    }
+
+    #[test]
+    fn rescan_on_resume_never_overwrites_the_open_note() {
+        // Review Focus 1: the open note was saved before the rescan; another app changed a second one
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = pla_core::vault::open_vault(tmp.path()).unwrap();
+        let cache = pla_core::db::open_databases(&tmp.path().join(".data")).unwrap().cache;
+        let own = crate::watcher::SelfWrites::new();
+        std::fs::write(vault.root.join("notes/açık.md"), "ilk").unwrap();
+        std::fs::write(vault.root.join("notes/dış.md"), "ilk").unwrap();
+        pla_core::index::sync_vault(&cache, &vault.root).unwrap();
+
+        let saved = "editörde yazılan ığşçöü İ";
+        std::fs::write(vault.root.join("notes/açık.md"), saved).unwrap();
+        own.record_text("notes/açık.md", saved);
+        std::fs::write(vault.root.join("notes/dış.md"), "Obsidian'da değişti").unwrap();
+
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let (_, changed) = pla_core::index::sync_vault_changes(&cache, &vault.root, &stop).unwrap();
+        let changes = resume_changes(&vault, &changed, &own);
+        assert_eq!(changes.notes, vec!["notes/dış.md"], "only the outside change waits in the queue");
+        assert!(changes.vanished.is_empty());
+        assert_eq!(std::fs::read_to_string(vault.root.join("notes/açık.md")).unwrap(), saved, "the open note is untouched");
     }
 
     #[test]
