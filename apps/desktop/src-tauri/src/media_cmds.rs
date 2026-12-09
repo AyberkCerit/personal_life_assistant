@@ -6,6 +6,7 @@ use std::time::{Duration, Instant};
 
 use chrono::Local;
 use pla_core::media::{self, FrontMatter, MediaError};
+#[cfg(desktop)]
 use pla_core::pdf::{self, Imported, PdfError};
 use pla_core::vault::Vault;
 use serde::Serialize;
@@ -82,6 +83,7 @@ pub fn save_image(app: AppHandle, state: State<'_, AppState>, request: Request<'
     Ok(saved)
 }
 
+#[cfg(desktop)]
 fn pdf_code(e: PdfError) -> String {
     match e {
         PdfError::LibraryMissing(_) | PdfError::Library(_) => own_code("no_pdfium", "", e),
@@ -96,6 +98,7 @@ fn pdf_code(e: PdfError) -> String {
 }
 
 /// PDFium, shipped next to PLA (tauri.conf.json resources) like llama-server.
+#[cfg(desktop)]
 fn pdfium_dir(app: &AppHandle) -> PathBuf {
     use tauri::Manager;
     let from_resources = app.path().resource_dir().ok().map(|d| d.join("pdfium"));
@@ -105,6 +108,7 @@ fn pdfium_dir(app: &AppHandle) -> PathBuf {
 
 /// A PDF dropped on (or picked in) the assistant: into `attachments/`, its text into `sources/`. Sent
 /// as the raw body with its name in `x-name`, like `save_image`.
+#[cfg(desktop)]
 #[tauri::command(async)]
 pub fn import_pdf(app: AppHandle, state: State<'_, AppState>, request: Request<'_>) -> Result<Imported, String> {
     let InvokeBody::Raw(bytes) = request.body() else { return Err(own_code("not_pdf", "", "")) };
@@ -113,6 +117,13 @@ pub fn import_pdf(app: AppHandle, state: State<'_, AppState>, request: Request<'
     let imported = pdf::import(&vault, &pdfium_dir(&app), bytes, name.as_deref().unwrap_or("PDF.pdf")).map_err(pdf_code)?;
     let _ = app.emit("tree-changed", ());
     Ok(imported)
+}
+
+/// The phone build has no PDFium (PDF import is v1.1 there): the page hears the library is missing.
+#[cfg(mobile)]
+#[tauri::command(async)]
+pub fn import_pdf() -> Result<(), String> {
+    Err(own_code("no_pdfium", "", ""))
 }
 
 /// `encodeURIComponent` undone (a header carries only ASCII).
@@ -143,6 +154,11 @@ mod tests {
         assert_eq!(percent_decode("Ekran%20g%C3%B6r%C3%BCnt%C3%BCs%C3%BC.png"), "Ekran görüntüsü.png");
         assert_eq!(percent_decode("a%2"), "a%2", "a broken escape stays as it is");
         assert_eq!(media_code(MediaError::TooBig), "too_big|20|");
+    }
+
+    #[cfg(desktop)]
+    #[test]
+    fn pdf_errors_have_screen_codes() {
         assert_eq!(pdf_code(PdfError::TooBig), "too_big|100|");
         assert_eq!(pdf_code(PdfError::NoText), "no_text||");
     }

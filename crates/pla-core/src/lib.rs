@@ -16,6 +16,7 @@ pub mod memory;
 pub mod metrics;
 pub mod models;
 pub mod notes;
+#[cfg(feature = "pdf")]
 pub mod pdf;
 pub mod pipeline;
 pub mod qa;

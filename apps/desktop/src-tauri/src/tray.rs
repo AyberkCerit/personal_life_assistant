@@ -1,24 +1,37 @@
 //! The tray icon (FR-SCH-001/002, FR-SET-016): PLA keeps running with the window closed.
+//! The tray, its menu and sign-in start are desktop only; on a phone the window queue and
+//! `show_main` remain, and the rest does nothing (Android plan Task 1.3).
 
 use std::sync::Mutex;
 
+#[cfg(desktop)]
 use crate::errors::ue;
+#[cfg(desktop)]
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
+#[cfg(desktop)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, Wry};
+#[cfg(desktop)]
+use tauri::Wry;
+use tauri::{AppHandle, Emitter, Manager};
+#[cfg(desktop)]
 use tauri_plugin_autostart::ManagerExt;
 
 /// The check items of the current menu, so a change made in the window also updates the tray
 /// (final review I4); replaced when the menu is rebuilt in another language.
+#[cfg(desktop)]
 #[derive(Default)]
 struct TrayItems(Mutex<Option<(CheckMenuItem<Wry>, CheckMenuItem<Wry>)>>);
 
 pub fn set_pause_checked(app: &AppHandle, paused: bool) {
+    #[cfg(mobile)]
+    let _ = (app, paused);
+    #[cfg(desktop)]
     if let Some((pause, _)) = app.try_state::<TrayItems>().and_then(|items| items.0.lock().expect("tray lock").clone()) {
         let _ = pause.set_checked(paused);
     }
 }
 
+#[cfg(desktop)]
 pub fn set_autostart_checked(app: &AppHandle, on: bool) {
     if let Some((_, autostart)) = app.try_state::<TrayItems>().and_then(|items| items.0.lock().expect("tray lock").clone()) {
         let _ = autostart.set_checked(on);
@@ -26,6 +39,7 @@ pub fn set_autostart_checked(app: &AppHandle, on: bool) {
 }
 
 /// The simplified logo (no dot, thicker P): sharp at the tray's 16 px (design spec § 8).
+#[cfg(desktop)]
 fn tray_icon() -> tauri::image::Image<'static> {
     tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png")).expect("bundled tray icon")
 }
@@ -39,6 +53,7 @@ pub struct UiQueue(Mutex<(Vec<(String, serde_json::Value)>, bool)>);
 
 impl UiQueue {
     /// Queues `event` unless the page listens; returns it back when it does (to emit at once).
+    #[cfg_attr(mobile, allow(dead_code))] // only `to_ui` asks; phone notifications reach it in M2
     pub fn offer(&self, event: &str, payload: serde_json::Value) -> Option<(String, serde_json::Value)> {
         let mut q = self.0.lock().expect("ui queue lock");
         if q.1 {
@@ -76,6 +91,7 @@ pub fn show_main(app: &AppHandle) -> bool {
     };
     if let Some(window) = window {
         let _ = window.show();
+        #[cfg(desktop)]
         let _ = window.unminimize();
         let _ = window.set_focus();
     }
@@ -83,6 +99,7 @@ pub fn show_main(app: &AppHandle) -> bool {
 }
 
 /// Shows the window and tells it `event`: at once when its page listens, once it is up otherwise.
+#[cfg_attr(mobile, allow(dead_code))] // the tray and Windows notifications call it; phone notifications in M2
 pub fn to_ui(app: &AppHandle, event: &str, payload: serde_json::Value) {
     show_main(app);
     let ready = match app.try_state::<UiQueue>() {
@@ -95,11 +112,13 @@ pub fn to_ui(app: &AppHandle, event: &str, payload: serde_json::Value) {
 }
 
 /// How long Quit waits for an open window to save its note and answer with `quit_app`.
+#[cfg(desktop)]
 const QUIT_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 
 /// Quit from the tray. An open window holds the note being written, which saves 2 s after the last
 /// key: it is asked to save first and answers with `quit_app` (code review 2026-11-14). A window
 /// that does not answer in time (still loading, or stuck) is not waited for any longer.
+#[cfg(desktop)]
 fn quit(app: &AppHandle) {
     let Some(window) = app.get_webview_window("main") else {
         app.exit(0);
@@ -113,7 +132,25 @@ fn quit(app: &AppHandle) {
     });
 }
 
+/// Whether PLA starts at sign-in (FR-SET-016); never on a phone.
+pub fn autostart_on(app: &AppHandle) -> bool {
+    #[cfg(desktop)]
+    return app.autolaunch().is_enabled().unwrap_or(false);
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        false
+    }
+}
+
+/// A phone has no start at sign-in: the setting is refused.
+#[cfg(mobile)]
+pub fn apply_autostart(_app: &AppHandle, _on: bool) -> Result<(), String> {
+    Err(crate::errors::own_code("invalid_setting", "autostart", ""))
+}
+
 /// FR-SET-016: one path for the tray item and the settings screen, so both agree.
+#[cfg(desktop)]
 pub fn apply_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
     let manager = app.autolaunch();
     if on { manager.enable() } else { manager.disable() }.map_err(ue)?;
@@ -123,6 +160,7 @@ pub fn apply_autostart(app: &AppHandle, on: bool) -> Result<(), String> {
 }
 
 /// The menu in the current UI language, with the checks as they are now.
+#[cfg(desktop)]
 fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
     let s = crate::notify::strings();
     let paused = app.state::<crate::commands::AppState>().paused.load(std::sync::atomic::Ordering::SeqCst);
@@ -142,16 +180,28 @@ fn menu(app: &AppHandle) -> tauri::Result<Menu<Wry>> {
 
 /// Rebuilds the menu after a language change (FR-SET-012).
 pub fn refresh(app: &AppHandle) {
+    #[cfg(mobile)]
+    let _ = app;
+    #[cfg(desktop)]
     if let (Some(tray), Ok(menu)) = (app.tray_by_id("pla"), menu(app)) {
         let _ = tray.set_menu(Some(menu));
     }
 }
 
+#[cfg(desktop)]
 fn checked(app: &AppHandle, pick: impl Fn(&(CheckMenuItem<Wry>, CheckMenuItem<Wry>)) -> &CheckMenuItem<Wry>) -> bool {
     let items = app.state::<TrayItems>().0.lock().expect("tray lock").clone();
     items.as_ref().is_some_and(|i| pick(i).is_checked().unwrap_or(false))
 }
 
+/// On a phone only the window queue is set up: there is no tray.
+#[cfg(mobile)]
+pub fn build(app: &AppHandle) -> tauri::Result<()> {
+    app.manage(UiQueue::default());
+    Ok(())
+}
+
+#[cfg(desktop)]
 pub fn build(app: &AppHandle) -> tauri::Result<()> {
     app.manage(TrayItems::default());
     app.manage(UiQueue::default());
