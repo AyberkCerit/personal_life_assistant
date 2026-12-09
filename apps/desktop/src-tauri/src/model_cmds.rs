@@ -71,7 +71,7 @@ fn install_model(app: &AppHandle, model_path: &Path, model_id: Option<&str>, ins
     })?;
     if let Some(cfg) = crate::model_paths::server_config(&settings, &crate::model_paths::process_env, bundled_server(app)) {
         if let Some(session) = app.state::<AppState>().session.lock().expect("session lock").as_ref() {
-            session.worker.send(Command::UseModel(cfg));
+            session.worker.send(Command::UseModel(crate::commands::with_pid_dir(cfg)));
         }
     }
     let _ = app.emit("model-changed", installed);

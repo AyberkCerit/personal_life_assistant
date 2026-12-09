@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::net::TcpListener;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -25,7 +25,14 @@ pub struct ServerConfig {
     pub startup_timeout: Duration,
     /// Run as the embedding server (FR-MEM-004) instead of the chat model.
     pub embedding: bool,
+    /// Where the running server's process id is kept, so the next start can end a server a killed
+    /// PLA left behind (`ModelHost::cleanup_orphans`, MOB-MDL-007). None: no file.
+    pub pid_file: Option<PathBuf>,
 }
+
+/// The pid files of the chat and the embedding server, in the folder `with_pid_dir` names.
+pub const PID_FILE: &str = "llama.pid";
+pub const EMBED_PID_FILE: &str = "llama-embed.pid";
 
 /// NFR-PERF-012: a model uses at most N−1 logical cores (one stays for the editor), and at most
 /// four: more gives little on a laptop and heats it. The reference PC has four.
@@ -39,12 +46,18 @@ fn default_threads() -> u32 {
 
 impl ServerConfig {
     pub fn new(server_bin: PathBuf, model: PathBuf) -> Self {
-        Self { server_bin, model, ctx_size: 8192, threads: default_threads(), startup_timeout: Duration::from_secs(30), embedding: false }
+        Self { server_bin, model, ctx_size: 8192, threads: default_threads(), startup_timeout: Duration::from_secs(30), embedding: false, pid_file: None }
     }
 
     /// EmbeddingGemma: a 2 048-token window, one batch as large as a whole input.
     pub fn embedding(server_bin: PathBuf, model: PathBuf) -> Self {
-        Self { server_bin, model, ctx_size: 2048, threads: default_threads(), startup_timeout: Duration::from_secs(30), embedding: true }
+        Self { server_bin, model, ctx_size: 2048, threads: default_threads(), startup_timeout: Duration::from_secs(30), embedding: true, pid_file: None }
+    }
+
+    /// Keeps the server's pid in `dir` (`PID_FILE`, or `EMBED_PID_FILE` for the embedding server).
+    pub fn with_pid_dir(mut self, dir: &Path) -> Self {
+        self.pid_file = Some(dir.join(if self.embedding { EMBED_PID_FILE } else { PID_FILE }));
+        self
     }
 
     pub fn args(&self, port: u16) -> Vec<String> {
@@ -220,6 +233,83 @@ pub(crate) fn kill_with_parent(child: &Child) {
 #[cfg(not(windows))]
 pub(crate) fn kill_with_parent(_child: &Child) {}
 
+/// Linux and Android: the child gets SIGKILL when the thread that started it ends, which is when PLA
+/// exits, crashes or is killed (FR-MDL-017, MOB-MDL-007); the worker thread that owns the server
+/// stops it itself before it ends. Set before `spawn`, unlike the Windows job object.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub(crate) fn die_with_parent(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: getpid is async-signal-safe; it runs before the fork.
+    let parent = unsafe { libc::getpid() };
+    // SAFETY: the closure runs in the forked child before exec and calls only async-signal-safe functions.
+    unsafe {
+        cmd.pre_exec(move || {
+            if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL as libc::c_ulong, 0, 0, 0) != 0 {
+                return Err(std::io::Error::last_os_error());
+            }
+            // PLA died between the fork and the prctl: the signal will never come, so do not start.
+            if libc::getppid() != parent {
+                return Err(std::io::Error::from(std::io::ErrorKind::BrokenPipe));
+            }
+            Ok(())
+        });
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+pub(crate) fn die_with_parent(_cmd: &mut Command) {}
+
+/// When a process started, in clock ticks since boot (`/proc/<pid>/stat` field 22): with the pid it
+/// names one process, so a pid the system gave to something else since is never killed.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+fn process_start(pid: u32) -> Option<u64> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // The command name (field 2) may hold spaces and parentheses: count from its closing one.
+    stat.rsplit_once(')')?.1.split_whitespace().nth(19)?.parse().ok()
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "android")))]
+fn process_start(_pid: u32) -> Option<u64> {
+    None
+}
+
+/// Records a running server in `file`: `<pid> <start>`, or `<pid>` where the start time is unknown.
+fn write_pid_file(file: &Path, pid: u32) -> std::io::Result<()> {
+    if let Some(dir) = file.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let line = match process_start(pid) {
+        Some(start) => format!("{pid} {start}\n"),
+        None => format!("{pid}\n"),
+    };
+    std::fs::write(file, line)
+}
+
+/// Ends the server `file` names if it is still the same process, and removes the file. Returns
+/// whether a process was ended. Only Linux and Android can tell that the pid was not reused; on
+/// Windows the job object already ends the server with PLA, so the file is only removed.
+fn end_orphan(file: &Path) -> bool {
+    let Ok(text) = std::fs::read_to_string(file) else { return false };
+    let mut parts = text.split_whitespace();
+    let pid = parts.next().and_then(|p| p.parse::<u32>().ok());
+    let start = parts.next().and_then(|s| s.parse::<u64>().ok());
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    let ended = match (pid, start) {
+        (Some(pid), Some(start)) if pid > 1 && process_start(pid) == Some(start) => {
+            // SAFETY: plain syscall; the pid names the very process PLA started (same start time).
+            unsafe { libc::kill(pid as libc::pid_t, libc::SIGKILL) == 0 }
+        }
+        _ => false,
+    };
+    #[cfg(not(any(target_os = "linux", target_os = "android")))]
+    let ended = {
+        let _ = (pid, start);
+        false
+    };
+    let _ = std::fs::remove_file(file);
+    ended
+}
+
 pub struct LlamaServer {
     child: Child,
     base_url: String,
@@ -230,6 +320,8 @@ pub struct LlamaServer {
     /// A stopped chat request still running in llama-server (`-np 1`): the next request waits for
     /// it, so a resumed extraction does not time out behind it (final review I4).
     in_flight: Mutex<Option<JoinHandle<()>>>,
+    /// Removed when the server is stopped.
+    pid_file: Option<PathBuf>,
 }
 
 impl LlamaServer {
@@ -251,8 +343,13 @@ impl LlamaServer {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
+        die_with_parent(&mut cmd);
         let mut child = cmd.spawn()?;
         kill_with_parent(&child);
+        if let Some(file) = &cfg.pid_file {
+            // Best effort: without the file only the next start's cleanup is lost, not the server.
+            let _ = write_pid_file(file, child.id());
+        }
 
         // Keep the last stderr lines for error messages; the pipe must be drained or the server blocks.
         let stderr_tail = Arc::new(Mutex::new(VecDeque::with_capacity(STDERR_TAIL_LINES)));
@@ -272,8 +369,16 @@ impl LlamaServer {
             })
         });
 
-        let mut server =
-            Self { child, base_url: format!("http://127.0.0.1:{port}"), api_key, agent: http_agent(), stderr_tail, stderr_reader, in_flight: Mutex::new(None) };
+        let mut server = Self {
+            child,
+            base_url: format!("http://127.0.0.1:{port}"),
+            api_key,
+            agent: http_agent(),
+            stderr_tail,
+            stderr_reader,
+            in_flight: Mutex::new(None),
+            pid_file: cfg.pid_file.clone(),
+        };
         match wait_until_healthy(&mut server.child, &health_agent(), &server.base_url, cfg.startup_timeout) {
             Ok(()) => Ok(server),
             Err(LlmError::Exited(status)) => {
@@ -449,6 +554,9 @@ impl Drop for LlamaServer {
     fn drop(&mut self) {
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some(file) = &self.pid_file {
+            let _ = std::fs::remove_file(file);
+        }
     }
 }
 
@@ -486,6 +594,13 @@ impl ModelHost {
 
     pub fn is_running(&self) -> bool {
         self.server.is_some()
+    }
+
+    /// At startup, before any model runs: ends the chat and embedding servers a previous PLA left in
+    /// `pid_dir` (killed or crashed while its model ran, MOB-MDL-007) and removes their pid files.
+    /// Returns how many servers were ended.
+    pub fn cleanup_orphans(pid_dir: &Path) -> usize {
+        [PID_FILE, EMBED_PID_FILE].iter().filter(|name| end_orphan(&pid_dir.join(name))).count()
     }
 
     pub fn start_attempts(&self) -> u32 {
@@ -816,6 +931,100 @@ mod tests {
             }
             assert!(Instant::now() < deadline, "child {pid} outlived its parent");
             std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    fn sleeper() -> Child {
+        Command::new("sleep").arg("60").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn().unwrap()
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn orphan_server_from_a_previous_run_is_killed_on_start() {
+        // MOB-MDL-007: PLA was killed while its model ran; the next start ends the server it left.
+        use std::os::unix::process::ExitStatusExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut orphan = sleeper();
+        write_pid_file(&tmp.path().join(PID_FILE), orphan.id()).unwrap();
+        assert_eq!(ModelHost::cleanup_orphans(tmp.path()), 1);
+        assert_eq!(orphan.wait().unwrap().signal(), Some(libc::SIGKILL));
+        assert!(!tmp.path().join(PID_FILE).exists());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_pid_reused_by_another_process_is_left_alone() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut other = sleeper();
+        let start = process_start(other.id()).unwrap();
+        // The file names this pid with another start time: the server ended and the pid went to someone else.
+        std::fs::write(tmp.path().join(EMBED_PID_FILE), format!("{} {}\n", other.id(), start + 1)).unwrap();
+        assert_eq!(ModelHost::cleanup_orphans(tmp.path()), 0);
+        assert!(matches!(other.try_wait(), Ok(None)), "the other process still runs");
+        assert!(!tmp.path().join(EMBED_PID_FILE).exists());
+        other.kill().unwrap();
+        other.wait().unwrap();
+    }
+
+    #[test]
+    fn nothing_to_clean_up_is_fine() {
+        let tmp = tempfile::tempdir().unwrap();
+        assert_eq!(ModelHost::cleanup_orphans(tmp.path()), 0);
+        std::fs::write(tmp.path().join(PID_FILE), "not a pid").unwrap();
+        assert_eq!(ModelHost::cleanup_orphans(tmp.path()), 0);
+        assert!(!tmp.path().join(PID_FILE).exists());
+    }
+
+    #[test]
+    fn each_server_keeps_its_own_pid_file() {
+        let dir = Path::new("data");
+        assert_eq!(ServerConfig::new("s".into(), "m".into()).with_pid_dir(dir).pid_file, Some(dir.join(PID_FILE)));
+        assert_eq!(ServerConfig::embedding("s".into(), "m".into()).with_pid_dir(dir).pid_file, Some(dir.join(EMBED_PID_FILE)));
+    }
+
+    #[test]
+    fn a_stopped_server_leaves_no_pid_file() {
+        let (tmp, cfg) = dying_config();
+        let cfg = cfg.with_pid_dir(tmp.path());
+        assert!(LlamaServer::start(&cfg).is_err());
+        assert!(!tmp.path().join(PID_FILE).exists());
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn child_processes_die_with_their_parent_on_linux() {
+        // The Linux side of final review C2: PR_SET_PDEATHSIG instead of a job object.
+        if std::env::var_os("PLA_PDEATH_PARENT").is_some() {
+            let mut cmd = Command::new("sleep");
+            cmd.arg("60").stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            die_with_parent(&mut cmd);
+            let child = cmd.spawn().unwrap();
+            println!("CHILD_PID={}", child.id());
+            std::process::exit(0); // leaves without killing the child
+        }
+        let mut parent = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "llm::tests::child_processes_die_with_their_parent_on_linux", "--nocapture", "--test-threads=1"])
+            .env("PLA_PDEATH_PARENT", "1")
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut reader = BufReader::new(parent.stdout.take().unwrap());
+        let mut pid = None;
+        let mut line = String::new();
+        while pid.is_none() && reader.read_line(&mut line).unwrap() > 0 {
+            pid = line.split("CHILD_PID=").nth(1).and_then(|s| s.trim().parse::<u32>().ok());
+            line.clear();
+        }
+        let pid = pid.expect("parent printed the child pid");
+        parent.wait().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(5);
+        // Gone, or a zombie waiting for its new parent to reap it: either way no longer running.
+        while std::fs::read_to_string(format!("/proc/{pid}/stat"))
+            .is_ok_and(|stat| !stat.rsplit_once(')').is_some_and(|(_, rest)| rest.trim_start().starts_with('Z')))
+        {
+            assert!(Instant::now() < deadline, "child {pid} outlived its parent");
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 }
