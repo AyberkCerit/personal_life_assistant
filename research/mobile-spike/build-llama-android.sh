@@ -7,6 +7,9 @@ set -euo pipefail
 
 VARIANT="${1:-cpu}"
 LLAMA_TAG="b11280" # same build as the desktop app (apps/desktop/scripts/fetch-llama.mjs)
+# A shallow clone has no git history, so the build number would be 1 (llama-server --version);
+# it is passed explicitly. The web UI is not embedded: PLA runs the server with --no-webui, and
+# fetching the UI from Hugging Face at build time fails offline or picks mismatched "latest" assets.
 API_LEVEL=30       # spec MOB-PLT-002: minSdk 30
 HERE="$(cd "$(dirname "$0")" && pwd)"
 CACHE="$HERE/.cache"
@@ -54,6 +57,7 @@ cmake -S "$SRC" -B "$BUILD" -G Ninja \
   -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
   -DGGML_NATIVE=OFF -DGGML_CPU_KLEIDIAI=ON -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF \
   -DLLAMA_OPENSSL=OFF -DLLAMA_BUILD_TESTS=OFF -DLLAMA_BUILD_EXAMPLES=OFF \
+  -DLLAMA_BUILD_NUMBER="${LLAMA_TAG#b}" -DLLAMA_USE_PREBUILT_UI=OFF -DLLAMA_BUILD_UI=OFF \
   "${EXTRA[@]}"
 cmake --build "$BUILD" --target llama-server llama-bench
 
