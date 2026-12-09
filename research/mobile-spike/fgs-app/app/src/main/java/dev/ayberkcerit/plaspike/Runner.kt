@@ -40,7 +40,9 @@ class Runner(private val ctx: Context, private val mode: String, private val sto
             val t0 = System.nanoTime()
             while (!healthy(base)) {
                 check(proc.isAlive) { "llama-server exited during start, see server.log" }
-                check(System.nanoTime() - t0 < 120_000_000_000) { "llama-server not healthy in 120 s" }
+                // A WorkManager job with the screen off took over 120 s to load the model; give it 6 minutes
+                // so the load time itself is measured (load_s in the CSV header).
+                check(System.nanoTime() - t0 < 360_000_000_000) { "llama-server not healthy in 360 s" }
                 Thread.sleep(250)
             }
             val loadS = (System.nanoTime() - t0) / 1e9
