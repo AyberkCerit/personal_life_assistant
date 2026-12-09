@@ -85,6 +85,11 @@
   --duration-fast: 120ms;
   --duration-base: 200ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  /* the phone shell (mobile spec § 11.2): touch targets of at least 48 dp (MOB-UI-004) */
+  --size-touch: 48px;
+  --size-tabbar: 56px;
+  --safe-top: env(safe-area-inset-top, 0px);
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 @media (prefers-reduced-motion: reduce) {

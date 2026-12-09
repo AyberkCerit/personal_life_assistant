@@ -29,6 +29,7 @@
   let {
     path,
     reveal = null,
+    atEnd = false,
     onSavedCopy,
     onOpenLink = () => {},
     suggest = async () => [],
@@ -38,6 +39,8 @@
   }: {
     path: string;
     reveal?: string | null;
+    /** The phone's quick capture (MOB-CAP-002): the cursor at the end of the note, keyboard open. */
+    atEnd?: boolean;
     onSavedCopy: (rel: string) => void;
     /** FR-EDT-008: Ctrl+click or Ctrl+Enter on a wikilink. */
     onOpenLink?: (target: string) => void;
@@ -198,7 +201,15 @@
         current.dispatch({ selection: range, scrollIntoView: true });
         current.focus(); // show the selected source line (FR-TSK-017)
       }
+    } else if (atEnd && !note.read_only) {
+      current.dispatch({ selection: { anchor: current.state.doc.length }, scrollIntoView: true });
+      current.focus();
     }
+  }
+
+  /** Saves what was typed without leaving the note (the phone app going to the background). */
+  export async function flush(): Promise<void> {
+    await session?.blurred();
   }
 
   /** Leaving the note: save, queue it if edited, and never drop text (a copy is written if needed). */
