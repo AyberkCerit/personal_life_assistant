@@ -35,11 +35,19 @@
   import ErrorBanner from "./lib/ui/ErrorBanner.svelte";
   import TopBar from "./lib/mobile/TopBar.svelte";
   import TabBar from "./lib/mobile/TabBar.svelte";
+  import MarkdownToolbar from "./lib/mobile/MarkdownToolbar.svelte";
+  import { KeyboardWatch } from "./lib/keyboard";
+  import type { MdAction } from "./lib/mdToolbar";
   import TodayTasks from "./lib/mobile/TodayTasks.svelte";
   import NotesTab from "./lib/mobile/NotesTab.svelte";
 
   let loaded = $state(false);
   let wizard = $state(false);
+  // MOB-UI-003: while the keyboard is up, the tab bar and the capture button make way for the
+  // Markdown strip, which then sits right on top of the keyboard.
+  let keyboard = $state(false);
+  const keyboardWatch = new KeyboardWatch();
+  const measureKeyboard = () => (keyboard = keyboardWatch.update(window.innerWidth, window.visualViewport?.height ?? window.innerHeight));
   let wizardProgress = $state<MobileProgress>({ step: "language", mode: null, name: DEFAULT_VAULT_NAME, opened: null });
   // App storage: the notes go with the app, so the phone says so for as long as it lasts (§6.2-2).
   let storageMode = $state<StorageMode | null>(null);
@@ -389,6 +397,9 @@
       }
     };
     document.addEventListener("visibilitychange", visibility);
+    measureKeyboard();
+    window.visualViewport?.addEventListener("resize", measureKeyboard);
+    window.addEventListener("resize", measureKeyboard);
     const unTree = api.onTreeChanged(() => void refresh());
     const unTasks = api.onTasksChanged(() => tasksVersion++);
     const unAdded = api.onItemsAdded((items) => {
@@ -399,6 +410,8 @@
       window.removeEventListener("popstate", onPop);
       void listenForBack(false);
       document.removeEventListener("visibilitychange", visibility);
+      window.visualViewport?.removeEventListener("resize", measureKeyboard);
+      window.removeEventListener("resize", measureKeyboard);
       void unTree.then((f) => f());
       void unTasks.then((f) => f());
       void unAdded.then((f) => f());
@@ -406,6 +419,10 @@
     };
   });
 </script>
+
+{#snippet markdownStrip(apply: (action: MdAction) => void)}
+  {#if keyboard}<MarkdownToolbar onAction={apply} />{/if}
+{/snippet}
 
 {#key uiLang}
 {#if !loaded}
@@ -453,6 +470,7 @@
               onTag={(tag) => void searchTag(tag)}
               onOpenNote={(p) => void openNote(p)}
               onOpenCited={(target) => void openCited(target)}
+              toolbar={markdownStrip}
             />
           </div>
         {/key}
@@ -487,13 +505,13 @@
           />
         </div>
       {/if}
-      {#if screen.tab !== "metrics"}
+      {#if screen.tab !== "metrics" && !keyboard}
         <button class="capture" aria-label={t("mobile.capture")} title={t("mobile.capture")} onclick={() => void capture()}>
           <PenLine size={22} aria-hidden="true" />
         </button>
       {/if}
     </main>
-    <TabBar {tabs} active={screen.tab} onSelect={selectTab} />
+    {#if !keyboard}<TabBar {tabs} active={screen.tab} onSelect={selectTab} />{/if}
     <AddedToast onChanged={() => tasksVersion++} />
   </div>
 {/if}

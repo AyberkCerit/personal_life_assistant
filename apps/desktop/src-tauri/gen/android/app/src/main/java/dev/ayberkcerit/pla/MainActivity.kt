@@ -1,8 +1,12 @@
 package dev.ayberkcerit.pla
 
 import android.os.Bundle
+import android.view.View
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.enableEdgeToEdge
+import androidx.core.graphics.Insets
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
@@ -18,5 +22,26 @@ class MainActivity : TauriActivity() {
       }
     })
     super.onCreate(savedInstanceState)
+    keepAboveTheKeyboard()
+  }
+
+  /**
+   * MOB-UI-003 (mobile plan Task 2.6, editor trial M0 0.7): edge to edge, the keyboard covers the
+   * web view instead of shrinking it (tauri #7868 / #13479). Pad the root by the keyboard so the
+   * page ends where the keyboard starts. The system bars are left to the page (its safe-area
+   * insets), except the bottom bar while the keyboard is up: the keyboard already covers it.
+   */
+  private fun keepAboveTheKeyboard() {
+    val root = findViewById<View>(android.R.id.content)
+    ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+      val ime = insets.getInsets(WindowInsetsCompat.Type.ime())
+      view.setPadding(0, 0, 0, ime.bottom)
+      if (ime.bottom == 0) return@setOnApplyWindowInsetsListener insets
+      val bars = insets.getInsets(WindowInsetsCompat.Type.systemBars())
+      WindowInsetsCompat.Builder(insets)
+        .setInsets(WindowInsetsCompat.Type.systemBars(), Insets.of(bars.left, bars.top, bars.right, 0))
+        .setInsets(WindowInsetsCompat.Type.ime(), Insets.NONE)
+        .build()
+    }
   }
 }
