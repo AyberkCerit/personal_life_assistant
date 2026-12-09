@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
 # M0 (Task 0.3): llama-bench on the phone for each quantization and thread count, with peak RSS.
-# Usage: research/mobile-spike/bench.sh [cpu|opencl]
+# Usage: research/mobile-spike/bench.sh [cpu|opencl] [model.gguf ...]   (default: every model in models/)
 # Output: results/bench-<model>-<variant>.csv (llama-bench CSV + peak_rss_kb column), results/device.txt
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 VARIANT="${1:-cpu}"
+shift || true
 need_device
 mkdir -p "$RESULTS"
 
@@ -22,11 +23,12 @@ cat "$RESULTS/device.txt"
 "$ADB" shell mkdir -p "$DEV_DIR"
 "$ADB" push "$SPIKE/out/$VARIANT/llama-bench" "$DEV_DIR/" >/dev/null
 CORES="$("$ADB" shell nproc | tr -d '\r')"
-THREADS="2 4"; [ "$CORES" -ge 8 ] && THREADS="2 4 6"
+[ -n "${THREADS:-}" ] || { THREADS="2 4"; [ "$CORES" -ge 8 ] && THREADS="2 4 6"; }  # THREADS="6" reruns one count
 
-for model in "$MODELS_DIR"/*.gguf; do
+MODELS=("$@"); [ ${#MODELS[@]} -gt 0 ] && MODELS=("${MODELS[@]/#/$MODELS_DIR/}") || MODELS=("$MODELS_DIR"/*.gguf)
+for model in "${MODELS[@]}"; do
   name="$(basename "$model")"
-  "$ADB" shell "[ -f $DEV_DIR/$name ]" || "$ADB" push "$(readlink -f "$model")" "$DEV_DIR/$name"
+  push_model "$model" "$DEV_DIR/$name"
   out="$RESULTS/bench-${name%.gguf}-$VARIANT.csv"
   : > "$out"
   for t in $THREADS; do

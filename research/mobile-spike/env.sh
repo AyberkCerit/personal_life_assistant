@@ -35,3 +35,15 @@ sample_rss() { # $1 = process name, $2 = output file
   done
   echo "$peak" > "$2"
 }
+
+# Push a model unless the phone already has a copy of the same size; a USB drop mid-push leaves a
+# truncated file, which a plain existence check would then reuse.
+push_model() { # $1 = local file (symlinks followed), $2 = path on the phone
+  local src size have
+  src="$(readlink -f "$1")"; size="$(stat -c %s "$src")"
+  have="$("$ADB" shell "stat -c %s '$2' 2>/dev/null" | tr -d '\r')"
+  [ "$have" = "$size" ] && return 0
+  "$ADB" push "$src" "$2"
+  have="$("$ADB" shell "stat -c %s '$2' 2>/dev/null" | tr -d '\r')"
+  [ "$have" = "$size" ] || { echo "push of $(basename "$src") incomplete ($have of $size bytes)" >&2; return 1; }
+}
