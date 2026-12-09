@@ -33,7 +33,8 @@ pub fn capture_line(text: &str, source_app: Option<&str>, at: DateTime<FixedOffs
 
 /// Appends `line` to the note at `vault/note_rel` on a line of its own. A missing note is created
 /// first with `new_note` (the daily template, filled in, for today's note), its folders too.
-pub fn append_capture(vault: &Path, note_rel: &str, line: &str, new_note: impl FnOnce() -> String) -> io::Result<()> {
+/// `before_write` sees the note's new text first, so the caller can mark the save as its own.
+pub fn append_capture(vault: &Path, note_rel: &str, line: &str, new_note: impl FnOnce() -> String, before_write: impl FnOnce(&str)) -> io::Result<()> {
     let path = vault.join(note_rel);
     let mut text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -50,6 +51,7 @@ pub fn append_capture(vault: &Path, note_rel: &str, line: &str, new_note: impl F
     }
     text.push_str(line);
     text.push('\n');
+    before_write(&text);
     write_atomic(&path, text.as_bytes())
 }
 
@@ -85,8 +87,8 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let rel = "daily/2026/2026-12-10.md";
         let template = || "# 2026-12-10\n\n## Notlar\n".to_owned();
-        append_capture(tmp.path(), rel, &capture_line("ilk", Some("Chrome"), at("14:32")), template).unwrap();
-        append_capture(tmp.path(), rel, &capture_line("ikinci", None, at("14:33")), || panic!("the note exists now")).unwrap();
+        append_capture(tmp.path(), rel, &capture_line("ilk", Some("Chrome"), at("14:32")), template, |_| {}).unwrap();
+        append_capture(tmp.path(), rel, &capture_line("ikinci", None, at("14:33")), || panic!("the note exists now"), |_| {}).unwrap();
         let text = std::fs::read_to_string(tmp.path().join(rel)).unwrap();
         assert_eq!(text, "# 2026-12-10\n\n## Notlar\n- 14:32 · Chrome: ilk\n- 14:33 · ikinci\n");
     }
@@ -96,7 +98,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(tmp.path().join("inbox")).unwrap();
         std::fs::write(tmp.path().join("inbox/Gelen.md"), "eski satır").unwrap();
-        append_capture(tmp.path(), "inbox/Gelen.md", "- 10:00 · yeni", String::new).unwrap();
+        append_capture(tmp.path(), "inbox/Gelen.md", "- 10:00 · yeni", String::new, |t| assert!(t.ends_with("yeni\n"))).unwrap();
         assert_eq!(std::fs::read_to_string(tmp.path().join("inbox/Gelen.md")).unwrap(), "eski satır\n- 10:00 · yeni\n");
     }
 }

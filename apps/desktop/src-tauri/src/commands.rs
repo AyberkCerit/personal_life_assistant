@@ -542,6 +542,7 @@ pub struct SettingsView {
     paused: bool,
     vault_path: Option<String>,
     persona: pla_core::settings::Persona,
+    capture_target: pla_core::settings::CaptureTarget,
 }
 
 /// One plain setting from the settings screen; anything else is refused and changes nothing.
@@ -557,6 +558,8 @@ pub fn apply_setting(s: &mut AppSettings, key: &str, value: &serde_json::Value) 
         ("user_address", Value::String(a)) => s.persona.address = Persona::clean(a),
         ("formality", Value::String(f)) if f == "informal" => s.persona.formality = Formality::Informal,
         ("formality", Value::String(f)) if f == "formal" => s.persona.formality = Formality::Formal,
+        ("capture_target", Value::String(c)) if c == "today" => s.capture_target = pla_core::settings::CaptureTarget::Today,
+        ("capture_target", Value::String(c)) if c == "inbox" => s.capture_target = pla_core::settings::CaptureTarget::Inbox,
         _ => return Err(own_code("invalid_setting", key, value)),
     }
     Ok(())
@@ -570,6 +573,7 @@ fn settings_view(app: &AppHandle, state: &State<AppState>, settings: &AppSetting
         paused: state.paused.load(Ordering::SeqCst),
         vault_path: settings.vault_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         persona: settings.persona.clone(),
+        capture_target: settings.capture_target,
     }
 }
 
@@ -819,6 +823,9 @@ mod tests {
         assert_eq!(s.theme, Theme::Light);
         apply_setting(&mut s, "theme", &serde_json::json!("system")).unwrap();
         assert_eq!(s.theme, Theme::System);
+        assert_eq!(s.capture_target, pla_core::settings::CaptureTarget::Today, "shares go to today's note by default");
+        apply_setting(&mut s, "capture_target", &serde_json::json!("inbox")).unwrap();
+        assert_eq!(s.capture_target, pla_core::settings::CaptureTarget::Inbox);
         let before = s.clone();
         for (key, value) in [
             ("language", serde_json::json!("de")),
@@ -827,6 +834,7 @@ mod tests {
             ("theme", serde_json::json!(1)),
             ("formality", serde_json::json!("siz")),
             ("assistant_name", serde_json::Value::Null),
+            ("capture_target", serde_json::json!("desktop")),
         ] {
             assert!(apply_setting(&mut s, key, &value).is_err(), "{key} = {value}");
         }

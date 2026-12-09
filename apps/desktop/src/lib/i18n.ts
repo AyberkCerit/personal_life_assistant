@@ -602,6 +602,11 @@ const dict = {
     "mobile.storage.error.no_app_storage": "Telefonun paylaşılan depolaması şu an kullanılamıyor. Belgeler klasörünü seç ya da biraz sonra yeniden dene.",
     "mobile.storage.error.bad_name": "Klasör adı / ya da \\ içeremez ve nokta ile başlayamaz.",
     "mobile.appStorage.banner": "Notların yalnız PLA'nın içinde: PLA kaldırılırsa onlar da silinir.",
+    "mobile.capture.newTitle": "Yeni not",
+    "settings.captureTarget": "Paylaşılanlar nereye",
+    "settings.captureTarget.hint": "Başka bir uygulamadan PLA'ya paylaştığın metin, saati ve geldiği uygulamayla buraya eklenir.",
+    "settings.captureTarget.today": "Bugünün notu",
+    "settings.captureTarget.inbox": "Gelen kutusundaki Paylaşılanlar notu",
   },
   en: {
     "welcome.title": "Welcome to PLA",
@@ -1205,6 +1210,11 @@ const dict = {
     "mobile.storage.error.no_app_storage": "The phone's shared storage is not available right now. Choose the Documents folder or try again in a moment.",
     "mobile.storage.error.bad_name": "A folder name cannot contain / or \\ or start with a dot.",
     "mobile.appStorage.banner": "Your notes are only inside PLA: uninstalling PLA deletes them too.",
+    "mobile.capture.newTitle": "New note",
+    "settings.captureTarget": "Where shared text goes",
+    "settings.captureTarget.hint": "Text you share to PLA from another app is added here, with the time and the app it came from.",
+    "settings.captureTarget.today": "Today's note",
+    "settings.captureTarget.inbox": "The Shared note in the inbox",
   },
 } as const;
 

@@ -19,6 +19,7 @@
   import { TabHistory, fromState, toState, type MobileTab, type Screen } from "./lib/mobileNav";
   import { editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
+  import { captureSteps, newNoteTitle } from "./lib/captures";
   import Settings from "./lib/Settings.svelte";
   import RestoreDialog from "./lib/RestoreDialog.svelte";
   import Editor from "./lib/Editor.svelte";
@@ -222,6 +223,38 @@
     entries = await api.listTree();
   }
 
+  // MOB-CAP-001…003: text shared from another app and the launcher shortcuts wait in the plugin
+  // until asked; asked at start and each time PLA comes to the front (a share brings it there).
+  let taking = false;
+  async function takeCaptures() {
+    if (taking || !vaultPath || wizard) return;
+    taking = true;
+    try {
+      const { shares, show } = captureSteps(await api.takeCaptures());
+      if (shares.length > 0) {
+        // the open note may be today's: saved first, so the share is added after what was typed
+        if (!(await leaveNote(editor?.close, (e) => (error = failure(e))))) return;
+        for (const s of shares) {
+          if (s.do !== "share") continue;
+          try {
+            await api.shareCapture(s.text, s.source, uiLang);
+          } catch (e) {
+            error = failure(e);
+          }
+        }
+        await loadToday();
+      }
+      if (show === "today") await navigate(() => rootOf("today"), true);
+      else if (show === "new" && folders && (await navigate(() => rootOf("notes")))) {
+        await treeActions.createNote(inbox, newNoteTitle(t("mobile.capture.newTitle"), new Date()), null);
+      }
+    } catch {
+      // not on a phone (the desktop build of this page), or the plugin is missing: nothing arrived
+    } finally {
+      taking = false;
+    }
+  }
+
   async function vaultOpened(info: VaultInfo) {
     vaultPath = info.path;
     inbox = info.inbox;
@@ -231,6 +264,7 @@
     void readStorageMode();
     await refresh();
     await loadToday();
+    void takeCaptures();
   }
 
   async function readStorageMode() {
@@ -376,6 +410,7 @@
           void readStorageMode();
           await refresh();
           await loadToday();
+          void takeCaptures();
         }
       } catch (e) {
         error = failure(e);
@@ -397,6 +432,8 @@
       }
     };
     document.addEventListener("visibilitychange", visibility);
+    const captures = () => document.visibilityState === "visible" && void takeCaptures();
+    document.addEventListener("visibilitychange", captures);
     measureKeyboard();
     window.visualViewport?.addEventListener("resize", measureKeyboard);
     window.addEventListener("resize", measureKeyboard);
@@ -410,6 +447,7 @@
       window.removeEventListener("popstate", onPop);
       void listenForBack(false);
       document.removeEventListener("visibilitychange", visibility);
+      document.removeEventListener("visibilitychange", captures);
       window.visualViewport?.removeEventListener("resize", measureKeyboard);
       window.removeEventListener("resize", measureKeyboard);
       void unTree.then((f) => f());

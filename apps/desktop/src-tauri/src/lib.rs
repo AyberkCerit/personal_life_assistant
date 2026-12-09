@@ -1,6 +1,7 @@
 //! PLA desktop app: Tauri shell around pla-core.
 
 pub mod applog;
+pub mod capture_cmds;
 mod commands;
 mod errors;
 pub mod fileops_cmds;
@@ -124,6 +125,8 @@ pub fn run() {
             mobile_storage::mobile_storage_status,
             mobile_storage::mobile_request_all_files,
             mobile_storage::mobile_setup_vault,
+            capture_cmds::mobile_take_captures,
+            capture_cmds::share_capture,
             commands::set_language,
             commands::take_ui_events,
             commands::quit_app,

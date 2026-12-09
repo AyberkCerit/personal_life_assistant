@@ -17,6 +17,8 @@
   let languageSelect: HTMLSelectElement | undefined = $state();
 
   let view = $state<SettingsView | null>(null);
+  // MOB-CAP-001: only a phone receives shares from other apps
+  const phone = document.documentElement.dataset.shell === "mobile";
   let error = $state<string | Failure | null>(null);
   let revision = $state(0); // bumped after a refused change: the controls are drawn again from what is saved
 
@@ -57,6 +59,14 @@
       <option value="light">{t("settings.theme.light")}</option>
     </select>
   </Row>
+  {#if phone}
+    <Row label={t("settings.captureTarget")} hint={t("settings.captureTarget.hint")} forId="set-capture">
+      <select id="set-capture" value={view.capture_target} onchange={(e) => void run(async () => void (view = await api.settingsSet("capture_target", e.currentTarget.value)))}>
+        <option value="today">{t("settings.captureTarget.today")}</option>
+        <option value="inbox">{t("settings.captureTarget.inbox")}</option>
+      </select>
+    </Row>
+  {/if}
   <Row label={t("settings.autostart")} hint={t("settings.autostart.hint")}>
     <Checkbox checked={view.autostart} label={t("settings.autostart")} hideLabel onchange={(on) => void run(() => api.setAutostart(on))} />
   </Row>

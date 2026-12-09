@@ -176,11 +176,13 @@ Uygulandığı gibi (2026-12-10): M0 0.7 denemesi Samsung Klavye ile 7 maddenin 
 **Interfaces:**
 - Produces: `pub fn capture_line(text: &str, source_app: Option<&str>, at: DateTime<FixedOffset>, lang: Lang) -> String` (`- 14:32 · <kaynak>: <metin>`; çok satırlı metin girintili alt satırlar olur); `pub fn append_capture(vault: &Path, note_rel: &str, line: &str) -> std::io::Result<()>` (`fs_atomic::write_atomic` ile, not yoksa çağıran günlük şablondan oluşturur)
 
-- [ ] **Step 1: Failing tests** — `capture_line_has_time_and_source`, `capture_without_source_omits_it`, `multiline_share_is_indented`, `two_shares_into_a_missing_daily_note_keep_both`, `capture_appends_after_a_note_without_trailing_newline`.
-- [ ] **Step 2:** FAIL → uygula → `cargo test -p pla-core capture` PASS.
-- [ ] **Step 3:** Ayarlar: "Paylaşılanlar nereye" (bugünün notu / `inbox/`) — masaüstü ayar dosyasına `capture_target` alanı, varsayılan bugünün notu.
+- [x] **Step 1: Failing tests** — `capture_line_has_time_and_source`, `capture_without_source_omits_it`, `multiline_share_is_indented`, `two_shares_into_a_missing_daily_note_keep_both`, `capture_appends_after_a_note_without_trailing_newline`.
+- [x] **Step 2:** FAIL → uygula → `cargo test -p pla-core capture` PASS.
+- [x] **Step 3:** Ayarlar: "Paylaşılanlar nereye" (bugünün notu / `inbox/`) — masaüstü ayar dosyasına `capture_target` alanı, varsayılan bugünün notu.
 - [ ] **Step 4:** Telefonda: tarayıcıdan metin paylaş → uygulama açılır, Bugün'de satır görünür; uzun basma kısayolları çalışır.
-- [ ] **Step 5:** Commit: `feat(android): append text shared from other apps to today's note`
+- [x] **Step 5:** Commit: `feat(android): append text shared from other apps to today's note`
+
+Uygulandığı gibi (2026-12-10): Paylaşım ve kısayollar `pla://` olayı olarak değil, `pla-android-storage` plugin'inde kuyruk olarak taşınır: plugin `load` ve `onNewIntent`'te intent'i okur (`ACTION_SEND text/*` ya da kısayolların `pla://today` / `pla://new` VIEW intent'i), sayfa `mobile_take_captures` ile alır (açılışta ve her öne gelişte). Böylece uygulama kapalıyken gelen paylaşım sayfa yüklenmeden kaybolmaz ve olay dinleyicisi izni gerekmez. MainActivity değişmedi. Kısayol intent'leri MainActivity'yi açıkça adlandırır, `pla://` için intent-filter yok (başka uygulama gönderemez). Kaynak uygulama adı `Activity.referrer`'dan okunur. `capture_line`'da `lang` parametresi yok (biçim dilden bağımsız). Ayar: `capture_target` (`today` / `inbox`; inbox'ta `Paylaşılanlar.md` / `Shared.md`), yalnız telefonun Genel ayarlarında görünür. Step 4 (telefonda deneme) Ayberk'te.
 
 ### Task 2.8: Çok cihaz algılama [M2a-7, MOB-VLT-006]
 
