@@ -15,6 +15,7 @@ const PLA_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/pla/008_requeue_repeated_items.sql"),
     include_str!("../migrations/pla/009_memory_entry.sql"),
     include_str!("../migrations/pla/010_memory_source.sql"),
+    include_str!("../migrations/pla/011_queue_claim.sql"),
 ];
 const CACHE_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/cache/001_init.sql"),

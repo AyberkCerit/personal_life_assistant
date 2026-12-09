@@ -56,7 +56,8 @@ pub fn move_note(vault: &Vault, conn: &Connection, from: &str, to: &str) -> Resu
     let records = (|| {
         let tx = conn.unchecked_transaction()?;
         tx.execute("UPDATE block SET note_path = ?2 WHERE note_path = ?1", [from, to])?;
-        tx.execute("UPDATE OR REPLACE extraction_queue SET note_path = ?2 WHERE note_path = ?1", [from, to])?;
+        // A claim does not follow the rename: the worker holding the old path lets the new one be claimed afresh.
+        tx.execute("UPDATE OR REPLACE extraction_queue SET note_path = ?2, lease_owner = NULL, lease_until = NULL WHERE note_path = ?1", [from, to])?;
         tx.commit()
     })();
     if let Err(e) = records {
@@ -82,7 +83,7 @@ pub fn move_folder(vault: &Vault, conn: &Connection, from: &str, to: &str) -> Re
         let tx = conn.unchecked_transaction()?;
         let moved = "?2 || substr(note_path, length(?1) + 1) WHERE substr(note_path, 1, length(?1) + 1) = ?1 || '/'";
         tx.execute(&format!("UPDATE block SET note_path = {moved}"), [from, to])?;
-        tx.execute(&format!("UPDATE OR REPLACE extraction_queue SET note_path = {moved}"), [from, to])?;
+        tx.execute(&format!("UPDATE OR REPLACE extraction_queue SET lease_owner = NULL, lease_until = NULL, note_path = {moved}"), [from, to])?;
         tx.commit()
     })();
     if let Err(e) = records {
@@ -232,13 +233,16 @@ mod tests {
         let (_t, vault, conn) = setup();
         std::fs::write(vault.root.join("inbox/Dişçi.md"), "Yarın dişçi.").unwrap();
         block(&conn, "b1", "inbox/Dişçi.md");
-        conn.execute("INSERT INTO extraction_queue (note_path, queued_at) VALUES ('inbox/Dişçi.md', 't')", []).unwrap();
+        // Claimed by a worker that is still busy with the old path: the moved note is free to claim again.
+        conn.execute("INSERT INTO extraction_queue (note_path, queued_at, lease_owner, lease_until) VALUES ('inbox/Dişçi.md', 't', 'desktop', 'u')", [])
+            .unwrap();
         move_note(&vault, &conn, "inbox/Dişçi.md", "notes/sağlık/Dişçi Randevusu.md").unwrap();
         assert!(!vault.root.join("inbox/Dişçi.md").exists());
         assert_eq!(std::fs::read_to_string(vault.root.join("notes/sağlık/Dişçi Randevusu.md")).unwrap(), "Yarın dişçi.");
         assert_eq!(note_of(&conn, "b1"), "notes/sağlık/Dişçi Randevusu.md");
-        let queued: String = conn.query_row("SELECT note_path FROM extraction_queue", [], |r| r.get(0)).unwrap();
-        assert_eq!(queued, "notes/sağlık/Dişçi Randevusu.md");
+        let queued: (String, Option<String>) =
+            conn.query_row("SELECT note_path, lease_owner FROM extraction_queue", [], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+        assert_eq!(queued, ("notes/sağlık/Dişçi Randevusu.md".to_owned(), None));
     }
 
     #[test]

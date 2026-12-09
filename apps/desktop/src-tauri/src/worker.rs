@@ -15,7 +15,7 @@ use chrono::NaiveDate;
 use chrono::{DateTime, FixedOffset, Local};
 use pla_core::llm::LlmError;
 use pla_core::pipeline::items::ItemRef;
-use pla_core::pipeline::{enqueue, enqueue_all, process_queue_with, queued_notes, Extractor, Outcome, PipelineSettings};
+use pla_core::pipeline::{enqueue, enqueue_all, process_queue_with, queued_notes, release_claims, Extractor, Outcome, PipelineSettings, DESKTOP_OWNER};
 use pla_core::qa::engine::{self, Progress, QaError};
 use pla_core::qa::tools::ToolEnv;
 use pla_core::qa::{self, ToolRecord, Turn};
@@ -446,6 +446,10 @@ impl Worker {
 
     fn run(mut self, rx: Receiver<Command>) {
         // Catch-up: notes changed while PLA was closed (FR-VLT-014), unfinished work (FR-EXT-022).
+        // Claims left by a run that died are this worker's own unfinished notes.
+        if let Err(e) = release_claims(&self.conn, DESKTOP_OWNER) {
+            self.status.last_error = Some(ue(e));
+        }
         let now = (self.clock)();
         if let Err(e) = enqueue_all(&self.vault, &self.conn, now) {
             self.status.last_error = Some(ue(e));
