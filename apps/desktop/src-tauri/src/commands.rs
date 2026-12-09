@@ -531,11 +531,10 @@ pub fn apply_setting(s: &mut AppSettings, key: &str, value: &serde_json::Value) 
 }
 
 fn settings_view(app: &AppHandle, state: &State<AppState>, settings: &AppSettings) -> SettingsView {
-    use tauri_plugin_autostart::ManagerExt;
     SettingsView {
         language: settings.language.clone(),
         theme: settings.theme,
-        autostart: app.autolaunch().is_enabled().unwrap_or(false),
+        autostart: crate::tray::autostart_on(app),
         paused: state.paused.load(Ordering::SeqCst),
         vault_path: settings.vault_path.as_ref().map(|p| p.to_string_lossy().into_owned()),
         persona: settings.persona.clone(),

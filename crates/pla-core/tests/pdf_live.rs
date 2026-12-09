@@ -2,6 +2,7 @@
 //!   cd apps/desktop && npm run fetch-pdfium -- --platform linux-x64   (or win-x64)
 //!   cargo test -p pla-core --test pdf_live -- --ignored
 //! (PLA_PDFIUM=<folder> points elsewhere.)
+#![cfg(feature = "pdf")]
 
 use std::path::PathBuf;
 
