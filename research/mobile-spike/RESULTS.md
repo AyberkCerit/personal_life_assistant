@@ -1,6 +1,6 @@
 # M0 results (draft, 2026-12-09)
 
-Spec §18 M0 exit criteria (a)–(f), plan Task 0.8. Editor trial (f) is still open; the go/no-go decision is the owner's.
+Spec §18 M0 exit criteria (a)–(f), plan Task 0.8. Editor trial (f) done on 2026-12-09 with Samsung Keyboard; the go/no-go decision was the owner's (below).
 
 ## Phone
 
@@ -56,7 +56,7 @@ Raw: `results/app-*.csv`, `results/app-*-logcat.txt`.
 | (c) | Model process peak RSS ≤ 2.2 GB | **Fail**: 2.5–2.6 GB in the app, 2.9 GB under adb |
 | (d) | Thermal < SEVERE over 10 minutes | **Pass** (at most MODERATE) |
 | (e) | Child process not killed under FGS and WorkManager | **Pass**, but under WorkManager it did no work |
-| (f) | Editor checklist (Gboard, Samsung Keyboard) | Open (Task 0.7) |
+| (f) | Editor checklist (Gboard, Samsung Keyboard) | **Pass with Samsung Keyboard** (owner: "no problem"); Gboard not tried, not installed on the phone. See `editor-app/README.md` |
 
 ## Findings that change the spec
 
@@ -67,6 +67,6 @@ Raw: `results/app-*.csv`, `results/app-*-logcat.txt`.
 
 ## Decision (owner, 2026-12-09)
 
-Ayberk chose **(a): continue with Q4_0 and 6 threads**. Applied to the spec (v1.1): §2.3 reference phone, §7.3 quantization (İK-15), §8.2 model work only in the foreground service or with the app open, WorkManager for model-free work (İK-19, MOB-BG-004/006/007/008), §13.2 model RSS limit 3.0 GB (İK-20), §18 M0 row. The desktop's move to Q4_0 is a separate decision. Still open: the editor trial (f).
+Ayberk chose **(a): continue with Q4_0 and 6 threads**. Applied to the spec (v1.1): §2.3 reference phone, §7.3 quantization (İK-15), §8.2 model work only in the foreground service or with the app open, WorkManager for model-free work (İK-19, MOB-BG-004/006/007/008), §13.2 model RSS limit 3.0 GB (İK-20), §18 M0 row. The desktop's move to Q4_0 is a separate decision. The editor trial (f) passed with Samsung Keyboard.
 
 Other options were (b) try path C (LiteRT-LM, GPU) and (c) phone without on-device AI.
