@@ -1,0 +1,37 @@
+//! What differs between the desktop and a phone, behind one surface: the scheduler's view of the
+//! device (`SystemProbe`), where its alerts go (`Notifier`) and the vault watcher. Only the desktop
+//! side exists today (`desktop.rs`); the Android side joins it in M2 (mobile plan, Task 1.2).
+
+pub mod desktop;
+
+use pla_core::reminders::DueReminder;
+use pla_core::report::Week;
+
+pub use desktop::{available_ram_mb, mark_user_active, should_release, start_watcher, DesktopProbe};
+
+/// What the scheduler needs to know about the device: is the user away, is it on mains power.
+pub trait SystemProbe: Send {
+    fn idle_seconds(&self) -> u64;
+    fn on_ac_power(&self) -> bool;
+}
+
+pub trait Notifier: Send {
+    fn reminder(&self, reminder: &DueReminder);
+    fn missed(&self, reminders: &[DueReminder]);
+    fn problem(&self, message: &str);
+    fn tasks_changed(&self);
+    /// A backup ran (or failed), so the settings screen can refresh its status.
+    fn backup_changed(&self) {}
+    /// The daily maintenance window is open: the model may summarise past days (FR-MEM-006).
+    fn maintenance(&self) {}
+    /// `week`'s report is due and missing: the worker writes it (FR-SCH-007, -012). `false` when
+    /// it could not be passed on (no session yet, at start): asked again on the next tick.
+    fn weekly_report(&self, _week: Week) -> bool {
+        false
+    }
+}
+
+/// This device's probe.
+pub fn current() -> Box<dyn SystemProbe> {
+    Box::new(DesktopProbe)
+}

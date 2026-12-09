@@ -899,7 +899,7 @@ impl Worker {
             }
             // the chat model answers next; both together are the RAM peak, worth a cold start next
             // time only when memory is short (tests always release, to see it happen)
-            if cfg!(test) || crate::system::should_release(crate::system::available_ram_mb()) {
+            if cfg!(test) || crate::platform::should_release(crate::platform::available_ram_mb()) {
                 embedder.release();
             }
         }
