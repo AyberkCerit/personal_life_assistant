@@ -1,0 +1,494 @@
+<script lang="ts">
+  // The phone shell (mobile spec § 11, İK-14): one column, bottom tabs, the shared lib/ components.
+  // App.svelte stays the desktop shell; main.ts picks one of the two.
+  import { onMount, tick } from "svelte";
+  import "./mobile.css";
+  import FolderOpen from "@lucide/svelte/icons/folder-open";
+  import CircleAlert from "@lucide/svelte/icons/circle-alert";
+  import PenLine from "@lucide/svelte/icons/pen-line";
+  import { open } from "@tauri-apps/plugin-dialog";
+  import { api, inTauri, type MetricRecord, type TreeEntry, type VaultInfo } from "./lib/api";
+  import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
+  import { applyTheme, type ThemePref } from "./theme/mode";
+  import { describeError, type RestoreOffer, type Section } from "./lib/settings";
+  import type { Progress } from "./lib/wizard";
+  import type { MetricKind } from "./lib/metrics";
+  import { fold } from "./lib/media";
+  import type { Folders, TreeActions } from "./lib/tree";
+  import { TabHistory, fromState, toState, type MobileTab, type Screen } from "./lib/mobileNav";
+  import { editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
+  import Wizard from "./lib/Wizard.svelte";
+  import Settings from "./lib/Settings.svelte";
+  import RestoreDialog from "./lib/RestoreDialog.svelte";
+  import Editor from "./lib/Editor.svelte";
+  import Backlinks from "./lib/Backlinks.svelte";
+  import QuickOpen from "./lib/QuickOpen.svelte";
+  import TaskPanel from "./lib/TaskPanel.svelte";
+  import MetricsView from "./lib/metrics/MetricsView.svelte";
+  import QuickMetric from "./lib/metrics/QuickMetric.svelte";
+  import ReminderBanner from "./lib/ReminderBanner.svelte";
+  import AddedToast from "./lib/AddedToast.svelte";
+  import Logo from "./lib/ui/Logo.svelte";
+  import Button from "./lib/ui/Button.svelte";
+  import Banner from "./lib/ui/Banner.svelte";
+  import ErrorBanner from "./lib/ui/ErrorBanner.svelte";
+  import TopBar from "./lib/mobile/TopBar.svelte";
+  import TabBar from "./lib/mobile/TabBar.svelte";
+  import TodayTasks from "./lib/mobile/TodayTasks.svelte";
+  import NotesTab from "./lib/mobile/NotesTab.svelte";
+
+  let loaded = $state(false);
+  let wizard = $state(false);
+  let wizardProgress = $state<Progress>({ step: "language", path: "", opened: null });
+  let uiLang = $state<Lang>(lang);
+  let vaultPath = $state<string | null>(null);
+  let entries = $state<TreeEntry[]>([]);
+  let inbox = $state("inbox");
+  let folders = $state<Folders | null>(null);
+  let error = $state<string | Failure | null>(null);
+  let restoreOffer = $state<RestoreOffer | null>(null);
+  let vaultInAppData = $state(false);
+  let tasksVersion = $state(0);
+  let panelEdits = $state(0);
+  let metricsVersion = $state(0);
+  let metricKind = $state<MetricKind | null>(null);
+  let quickMetric = $state<{ record: MetricRecord | null } | null>(null);
+  let quickOpen = $state(false);
+  let treeDialog = $state(false);
+  let settingsOpen = $state(false);
+  let settingsSection = $state<Section>("general");
+  let settingsRefocus = $state<string | null>(null);
+  let showLinks = $state(false);
+
+  // Navigation: each tab keeps its own history of opened notes (mobileNav.ts).
+  const nav = new TabHistory();
+  let screen = $state<Screen>(nav.current());
+  /** Today's daily note, created from the daily template when missing (FR-EDT-015). */
+  let todayPath = $state<string | null>(null);
+  let editor: ReturnType<typeof Editor> | undefined = $state();
+  let notesTab: ReturnType<typeof NotesTab> | undefined = $state();
+  /** Re-creates the editor for the same note: a selection to show, or the quick capture. */
+  let epoch = $state(0);
+  let reveal = $state<string | null>(null);
+  let atEnd = $state(false);
+  const tabs = $derived(tabsFor(false));
+  const notePath = $derived(editorPath(screen, todayPath));
+  const title = $derived(
+    screen.note !== null
+      ? (screen.note.split("/").pop() ?? screen.note).replace(/\.md$/i, "")
+      : t(`mobile.tab.${screen.tab}` as Key),
+  );
+
+  /** A popstate the shell caused itself (dropping its back entry), not the user's back gesture. */
+  let ownPop = false;
+
+  /** Shows a screen and keeps the web view's history in step: one entry to go back to, or none on
+   * Today's root so that the system back gesture leaves the app there (MOB-UI-006). */
+  function apply(next: Screen) {
+    const had = keepsBackEntry(screen);
+    const wants = keepsBackEntry(next);
+    screen = next;
+    showLinks = false;
+    if (!had && wants) history.pushState(toState(next), "");
+    else if (had && wants) history.replaceState(toState(next), "");
+    else if (had && !wants) {
+      ownPop = true;
+      history.back();
+    }
+  }
+
+  /** Every move saves the open note first; a note that cannot be saved keeps the screen. */
+  async function navigate(step: () => Screen, again = false): Promise<boolean> {
+    const before = screen;
+    const next = step();
+    if (again || editorPath(next, todayPath) !== editorPath(before, todayPath)) {
+      if (!(await leaveNote(editor?.close, (e) => (error = failure(e))))) {
+        nav.restore(before);
+        return false;
+      }
+    }
+    reveal = null;
+    atEnd = false;
+    if (again) epoch++;
+    apply(next);
+    return true;
+  }
+
+  /** A tab's root, whatever was open in it. */
+  function rootOf(tab: MobileTab): Screen {
+    const s = nav.select(tab);
+    return s.note === null ? s : nav.select(tab);
+  }
+
+  function selectTab(tab: MobileTab) {
+    void navigate(() => nav.select(tab));
+  }
+
+  async function openNote(path: string, text: string | null = null) {
+    if (await navigate(() => nav.push(path), text !== null && path === notePath)) reveal = text;
+  }
+
+  function goBack() {
+    // the same step as the system gesture: let the web view go back, popstate does the rest
+    if (keepsBackEntry(screen)) history.back();
+  }
+
+  async function onPop() {
+    if (ownPop) {
+      ownPop = false;
+      return;
+    }
+    const before = screen;
+    const r = nav.back();
+    const next = r === "exit" ? before : r;
+    if (editorPath(next, todayPath) !== editorPath(before, todayPath) && !(await leaveNote(editor?.close, (err) => (error = failure(err))))) {
+      nav.restore(before);
+      history.pushState(toState(before), ""); // stay: the note could not be saved
+      return;
+    }
+    reveal = null;
+    atEnd = false;
+    showLinks = false;
+    screen = next;
+    // the web view is now on the base entry: arm the next back unless this is Today's root
+    if (keepsBackEntry(next)) history.pushState(toState(next), "");
+  }
+
+  /** MOB-CAP-002: today's note at its end, keyboard open. */
+  async function capture() {
+    const moved = await navigate(() => rootOf("today"), true);
+    if (moved) atEnd = true;
+  }
+
+  async function loadToday() {
+    try {
+      const rel = await api.openToday(lang);
+      if (rel === todayPath) return;
+      // a new day while today's note is open: save the old one before the editor moves on
+      if (editorPath(screen, todayPath) === todayPath && !(await leaveNote(editor?.close, (e) => (error = failure(e))))) return;
+      todayPath = rel;
+    } catch (e) {
+      error = failure(e, "tree");
+    }
+  }
+
+  async function refresh() {
+    entries = await api.listTree();
+  }
+
+  async function vaultOpened(info: VaultInfo) {
+    vaultPath = info.path;
+    inbox = info.inbox;
+    folders = info.folders;
+    restoreOffer = info.restore_offer;
+    error = null;
+    await refresh();
+    await loadToday();
+  }
+
+  async function chooseVault() {
+    const picked = inTauri ? await open({ directory: true }) : "C:/Deneme Kasası";
+    if (typeof picked !== "string") return;
+    try {
+      await vaultOpened(await api.openVault(picked));
+    } catch (e) {
+      error = describeError(e);
+    }
+  }
+
+  function switchLanguage(l: Lang) {
+    setLang(l);
+    uiLang = l;
+    error = sayAgain(error);
+  }
+
+  function anyWindowOpen() {
+    return settingsOpen || quickMetric !== null || quickOpen || treeDialog;
+  }
+
+  function openSettings() {
+    if (wizard || anyWindowOpen()) return;
+    settingsOpen = true;
+  }
+
+  async function settingsLanguage(l: Lang) {
+    await editor?.close();
+    await api.settingsSet("language", l);
+    settingsRefocus = "language";
+    switchLanguage(l);
+  }
+
+  async function settingsTheme(theme: ThemePref) {
+    await api.settingsSet("theme", theme);
+    applyTheme(theme);
+  }
+
+  async function settingsSwitchVault(path: string) {
+    await editor?.close();
+    const info = await api.setupVault(path, lang);
+    apply(rootOf("today"));
+    await vaultOpened(info);
+    tasksVersion++;
+  }
+
+  async function followLink(target: string) {
+    try {
+      const opened = await api.openLink(target, notePath);
+      if (opened.created) await refresh();
+      await openNote(opened.path);
+    } catch (e) {
+      const { code, detail } = splitError(String(e));
+      error = code === "not_a_note" ? tf("links.notANote", { target: detail || target }) : failure(e);
+    }
+  }
+
+  async function openCited(target: string) {
+    const hits = await api.quickOpen(target).catch(() => []);
+    const hit = hits.find((h) => fold(h.title) === fold(target) || (h.alias !== null && fold(h.alias) === fold(target))) ?? hits[0];
+    if (hit) await openNote(hit.note_path);
+  }
+
+  async function suggestLinks(query: string) {
+    const hits = (await api.quickOpen(query).catch(() => [])).slice(0, 8);
+    const shared = (h: (typeof hits)[number]) => hits.filter((o) => fold(o.title) === fold(h.title)).length > 1;
+    return hits.map((h) => ({
+      label: h.alias ?? h.title,
+      detail: h.note_path.split("/").slice(0, -1).join("/") || null,
+      insert: h.alias ?? (shared(h) ? h.note_path.replace(/\.md$/i, "") : h.title),
+    }));
+  }
+
+  async function searchTag(tag: string) {
+    if (await navigate(() => rootOf("notes"))) {
+      await tick();
+      notesTab?.showTag(tag);
+    }
+  }
+
+  /** Tree actions move or rename notes: the open note is saved first and followed afterwards. */
+  async function treeChange(work: () => Promise<unknown>) {
+    if (!(await leaveNote(editor?.close, (e) => (error = failure(e))))) return;
+    try {
+      await work();
+      error = null;
+      await refresh();
+    } catch (e) {
+      error = failure(e, "tree");
+    }
+    epoch++; // the note may have a new text after a link update
+  }
+
+  const treeActions: TreeActions = {
+    createNote: async (folder, title, template) => {
+      try {
+        const rel = template === null ? await api.createNote(folder, title) : await api.createNoteIn(folder, title, template);
+        error = null;
+        await refresh();
+        await openNote(rel);
+      } catch (e) {
+        error = failure(e, "tree");
+      }
+    },
+    createFolder: async (parent, name) => {
+      try {
+        await api.createFolder(parent, name);
+        error = null;
+        await refresh();
+      } catch (e) {
+        error = failure(e, "tree");
+      }
+    },
+    renameNote: (path, name, updateLinks) => treeChange(() => api.renameNote(path, name, updateLinks)),
+    renameFolder: (path, name) => treeChange(() => api.renameFolder(path, name)),
+    move: (path, folder) => treeChange(() => api.moveEntry(path, folder)),
+    remove: (path) => treeChange(() => api.deleteEntry(path)),
+    linkCount: (path) => api.linkCount(path),
+    templates: () => api.listTemplates(),
+  };
+
+  onMount(() => {
+    document.documentElement.lang = lang;
+    void (async () => {
+      try {
+        const info = await api.startup();
+        if (info.language) switchLanguage(info.language);
+        wizard = info.show_wizard;
+        applyTheme(info.theme);
+        error = info.error ? failure(info.error) : null;
+        vaultInAppData = info.vault_in_app_data;
+        restoreOffer = info.restore_offer;
+        vaultPath = info.vault_path;
+        inbox = info.inbox ?? "inbox";
+        folders = info.folders;
+        if (vaultPath) {
+          await refresh();
+          await loadToday();
+        }
+      } catch (e) {
+        error = failure(e);
+      } finally {
+        loaded = true;
+      }
+    })();
+    history.replaceState(null, ""); // the base entry: back from here leaves the app
+    window.addEventListener("popstate", onPop);
+    // The phone may end PLA at any time once it is in the background: what was typed is saved
+    // then, and a new day or files changed meanwhile are picked up when it comes back.
+    const visibility = () => {
+      if (document.visibilityState === "hidden") void editor?.flush().catch((e) => (error = failure(e)));
+      else if (vaultPath) {
+        void refresh().catch(() => {});
+        void loadToday();
+      }
+    };
+    document.addEventListener("visibilitychange", visibility);
+    const unTree = api.onTreeChanged(() => void refresh());
+    const unTasks = api.onTasksChanged(() => tasksVersion++);
+    const unAdded = api.onItemsAdded((items) => {
+      if (items.some((i) => i.kind === "metric")) metricsVersion++;
+    });
+    const unProblem = api.onBackgroundProblem((message) => (error = failure(message, "background")));
+    return () => {
+      window.removeEventListener("popstate", onPop);
+      document.removeEventListener("visibilitychange", visibility);
+      void unTree.then((f) => f());
+      void unTasks.then((f) => f());
+      void unAdded.then((f) => f());
+      void unProblem.then((f) => f());
+    };
+  });
+</script>
+
+{#key uiLang}
+{#if !loaded}
+  <!-- startup: nothing to flash before we know whether the wizard is due -->
+{:else if wizard}
+  <Wizard bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => { wizard = false; void vaultOpened(v); }} />
+{:else if vaultPath === null}
+  <main class="welcome">
+    <Logo size={64} />
+    <h1>{t("welcome.title")}</h1>
+    <p class="pitch">{t("welcome.pitch")}</p>
+    {#if error}<ErrorBanner {error} />{/if}
+    <Button variant="primary" icon={FolderOpen} onclick={chooseVault}>{t("welcome.open")}</Button>
+  </main>
+{:else}
+  <div class="phone">
+    <TopBar
+      {title}
+      onBack={keepsBackEntry(screen) ? goBack : null}
+      onFind={screen.tab === "notes" && screen.note === null ? () => (quickOpen = true) : null}
+      onLinks={notePath !== null ? () => (showLinks = !showLinks) : null}
+      onSettings={openSettings}
+    />
+    <div class="banners">
+      <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
+      {#if error}<ErrorBanner {error} />{/if}
+      {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
+    </div>
+    <main class="content">
+      {#if screen.tab === "today" && screen.note === null}
+        <TodayTasks version={tasksVersion} onOpenSource={(p, text) => void openNote(p, text)} onChanged={() => panelEdits++} />
+      {/if}
+      {#if notePath !== null}
+        {#key `${notePath}#${epoch}`}
+          <div class="note">
+            <Editor
+              bind:this={editor}
+              path={notePath}
+              {reveal}
+              {atEnd}
+              onSavedCopy={() => void refresh()}
+              onOpenLink={(target) => void followLink(target)}
+              suggest={suggestLinks}
+              onTag={(tag) => void searchTag(tag)}
+              onOpenNote={(p) => void openNote(p)}
+              onOpenCited={(target) => void openCited(target)}
+            />
+          </div>
+        {/key}
+        {#if showLinks}
+          <div class="sheet" role="region" aria-label={t("mobile.links")}>
+            <Backlinks path={notePath} onOpen={(p, line) => void openNote(p, line)} />
+          </div>
+        {/if}
+      {:else if screen.tab === "notes"}
+        <NotesTab
+          bind:this={notesTab}
+          {entries}
+          {inbox}
+          {folders}
+          vault={vaultPath ?? ""}
+          actions={treeActions}
+          bind:windowOpen={treeDialog}
+          onOpen={(p, line) => void openNote(p, line)}
+        />
+      {:else if screen.tab === "tasks"}
+        <div class="panel">
+          <TaskPanel version={tasksVersion} onOpenSource={(p, text) => void openNote(p, text)} onChanged={() => panelEdits++} />
+        </div>
+      {:else if screen.tab === "metrics"}
+        <div class="panel">
+          <MetricsView
+            bind:selected={metricKind}
+            version={metricsVersion + tasksVersion}
+            onQuick={() => (quickMetric = { record: null })}
+            onEdit={(r) => (quickMetric = { record: r })}
+            onOpenSource={(p, text) => void openNote(p, text)}
+          />
+        </div>
+      {/if}
+      {#if screen.tab !== "metrics"}
+        <button class="capture" aria-label={t("mobile.capture")} title={t("mobile.capture")} onclick={() => void capture()}>
+          <PenLine size={22} aria-hidden="true" />
+        </button>
+      {/if}
+    </main>
+    <TabBar {tabs} active={screen.tab} onSelect={selectTab} />
+    <AddedToast onChanged={() => tasksVersion++} />
+  </div>
+{/if}
+{#if quickOpen && !wizard}
+  <QuickOpen onOpen={(p) => void openNote(p)} onClose={() => (quickOpen = false)} />
+{/if}
+{#if quickMetric && !wizard}
+  <QuickMetric record={quickMetric.record} onClose={() => (quickMetric = null)} onSaved={() => metricsVersion++} />
+{/if}
+{#if settingsOpen && !wizard}
+  <Settings
+    bind:section={settingsSection}
+    bind:refocus={settingsRefocus}
+    onClose={() => (settingsOpen = false)}
+    onLanguage={settingsLanguage}
+    onTheme={settingsTheme}
+    onSwitchVault={settingsSwitchVault}
+    onBeforeRestore={async () => void (await editor?.close())}
+  />
+{/if}
+{#if restoreOffer && vaultPath && !wizard}
+  <RestoreDialog offer={restoreOffer} onDone={() => (restoreOffer = null)} onBeforeRestore={async () => void (await editor?.close())} />
+{/if}
+{/key}
+
+<style>
+  .phone { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--color-surface-reading); }
+  .banners { flex: none; }
+  .content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
+  .note, .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
+  .panel { padding: var(--space-2); }
+  .sheet {
+    flex: none; max-height: 45%; overflow-y: auto; padding: var(--space-2) var(--space-3);
+    background: var(--color-surface-panel); border-top: 1px solid var(--color-border); box-shadow: var(--shadow-raised);
+  }
+  .capture {
+    position: absolute; right: var(--space-4); bottom: var(--space-4); z-index: 5;
+    display: grid; place-items: center; width: calc(var(--size-touch) + var(--space-2)); height: calc(var(--size-touch) + var(--space-2));
+    border: 0; border-radius: var(--radius-full); background: var(--color-accent); color: var(--color-on-accent);
+    box-shadow: var(--shadow-raised); cursor: pointer;
+  }
+  .capture:focus-visible { outline: 2px solid var(--color-text); outline-offset: 2px; }
+  .welcome { margin: auto; max-width: 26rem; padding: var(--space-8) var(--space-4); display: flex; flex-direction: column; align-items: center; gap: var(--space-3); text-align: center; }
+  .welcome h1 { margin: var(--space-2) 0 0; font-size: var(--text-2xl); font-weight: 600; }
+  .welcome p { margin: 0; }
+  .pitch { font-size: var(--text-lg); }
+</style>
