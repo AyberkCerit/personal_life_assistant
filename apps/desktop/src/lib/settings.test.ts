@@ -76,6 +76,8 @@ describe("settings errors (M6 final review)", () => {
 describe("restore (FR-BKP-004/005/008, FR-LOG-007)", () => {
   it("reads a backup's day from its name, and nothing else", () => {
     expect(backupDay("pla-2026-10-05.db")).toBe("2026-10-05");
+    expect(backupDay("pla-0a1b2c3d-2026-12-09.db")).toBe("2026-12-09");
+    expect(backupDay("pla-0A1B2C3D-2026-12-09.db")).toBeNull();
     expect(backupDay("benim.db")).toBeNull();
   });
 

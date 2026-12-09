@@ -112,11 +112,31 @@ pub struct Scheduler {
     asked: Option<(Week, DateTime<FixedOffset>)>,
     /// The day the routines were last rolled to: rolled again when the date changes.
     rolled: Option<NaiveDate>,
+    /// This device: its heartbeat is refreshed and its short id names the backups (Android spec §9.4-7).
+    device: Option<pla_core::device::Device>,
 }
 
 impl Scheduler {
     pub fn new(vault_root: PathBuf, conn: Connection, notifier: Box<dyn Notifier>, probe: Box<dyn SystemProbe>, clock: Clock) -> Self {
-        Self { vault_root, conn, notifier, probe, clock, pending: Arc::default(), every: Duration::from_secs(30), weekly: None, asked: None, rolled: None }
+        Self {
+            vault_root,
+            conn,
+            notifier,
+            probe,
+            clock,
+            pending: Arc::default(),
+            every: Duration::from_secs(30),
+            weekly: None,
+            asked: None,
+            rolled: None,
+            device: None,
+        }
+    }
+
+    /// Names the backups after `device` and refreshes its heartbeat with each daily job.
+    pub fn with_device(mut self, device: pla_core::device::Device) -> Self {
+        self.device = Some(device);
+        self
     }
 
     /// The weekly report (FR-SCH-007): written into `dir` (`<vault>/reports/weekly`) on `schedule`.
@@ -196,7 +216,13 @@ impl Scheduler {
 
     /// The backup, then pruning. `false` when the backup is held (a restore offer waits): nothing ran.
     fn run_maintenance(&mut self, now: DateTime<FixedOffset>) -> bool {
-        match backup(&self.conn, &self.vault_root, now.date_naive()) {
+        if let Some(device) = &self.device {
+            // still in use: another device sharing this vault does not offer to take its data over
+            if let Err(e) = pla_core::device::write_heartbeat(&self.vault_root, device, now) {
+                crate::applog::error(&format!("writing the device heartbeat failed: {e}"));
+            }
+        }
+        match backup(&self.conn, &self.vault_root, now.date_naive(), self.device.as_ref().map(|d| d.short_id())) {
             Ok(_) => {
                 let _ = record_success(&self.conn, DAILY, now);
                 // after the backup, so the night's copy still has what goes (owner decision 2026-10-13)
