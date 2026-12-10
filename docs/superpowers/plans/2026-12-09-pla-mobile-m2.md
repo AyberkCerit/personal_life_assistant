@@ -296,6 +296,8 @@ Gizlilik politikası, Data safety, Health apps ve `MANAGE_EXTERNAL_STORAGE` beya
 
 - [ ] **Step 1: Failing tests** — `check-manifest.test.mjs`: `android:process` içeren manifest reddedilir; `USE_EXACT_ALARM` içeren reddedilir; mevcut manifest geçer. `OneSessionTest`: arayüz açıkken `ReminderReceiver`, `ActionReceiver` ve bir `run_pending_jobs` aynı anda tetiklenir → çift görev öğesi 0, çift bildirim 0, `llama` süreci 0.
 - [ ] **Step 2:** FAIL → uygula → `node --test scripts/check-manifest.test.mjs` PASS; emülatörde `./gradlew connectedDebugAndroidTest` PASS.
-- [ ] **Step 3:** Commit: `test(android): check one session and one model process under concurrent entry points`
+- [x] **Step 3:** Commit: `test(android): check one session and one model process under concurrent entry points`
+
+> Uygulandı kısmen (2026-12-10): manifest denetimi (`check-manifest.mjs`, vitest ile `check-manifest.test.mjs`; `android:allowBackup="false"` kuralı da eklendi) her PR'da Android işinin ilk adımı. Eşzamanlılık testi emülatörde değil, gerçek kapılar üzerinden Rust bütünleşik testi olarak her PR'da koşuyor: `tests/one_session.rs` (`concurrent_entry_points_share_one_session`: gün dönümü, yeniden kurma, iki alarm çalışı, bildirimden Done ve bir arka plan işi aynı anda → rutin görevi 1, her hatırlatıcı bir kez, model çalışmıyor; 30 tekrarda kararlı). `OneSessionTest.kt` enstrümantasyon testi ve gece emülatör işi açık kaldı: emülatör görüntüsü indirme ister (onay gerekir) ve Kotlin alıcılarının uçtan uca kısmı Task 2.13'ün telefon denemesinde görülecek.
 
 **M2b çıkış ölçütü:** MOB-NTF-001…008 ve MOB-PLT-003, -004, -007…010 testleri geçti; "UI + alarm + worker aynı anda" testinde çift öğe/bildirim 0.
