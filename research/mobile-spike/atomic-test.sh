@@ -14,8 +14,9 @@ mkdir -p "$RESULTS"
 REPO="$(cd "$SPIKE/../.." && pwd)"
 BIN_DIR=/data/local/tmp/pla-atomic-bin
 
-exe="$(cd "$REPO" && cargo ndk -t arm64-v8a test -p pla-core --test atomic_kill --no-run --message-format=json 2>/dev/null \
-  | grep -o '"executable":"[^"]*atomic_kill[^"]*"' | tail -1 | cut -d'"' -f4)"
+(cd "$REPO" && cargo ndk -t arm64-v8a test -p pla-core --test atomic_kill --no-run)
+TARGET="$(cd "$REPO" && cargo metadata --format-version 1 --no-deps | python3 -c 'import json, sys; print(json.load(sys.stdin)["target_directory"])')"
+exe="$(ls -t "$TARGET"/aarch64-linux-android/debug/deps/atomic_kill-* 2>/dev/null | grep -v '\.d$' | head -1)"
 [ -n "$exe" ] && [ -f "$exe" ] || { echo "the arm64 test binary was not built (cargo ndk test --no-run)" >&2; exit 1; }
 "$ADB" shell mkdir -p "$BIN_DIR/tmp"
 "$ADB" push "$exe" "$BIN_DIR/atomic_kill" >/dev/null
