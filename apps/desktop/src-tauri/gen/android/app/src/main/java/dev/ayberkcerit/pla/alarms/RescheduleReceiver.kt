@@ -3,6 +3,7 @@ package dev.ayberkcerit.pla.alarms
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import java.time.ZoneId
 
 /**
  * Sets the alarms again whenever they may be lost or wrong (MOB-NTF-003, -004, -008): after a
@@ -11,6 +12,8 @@ import android.content.Intent
  */
 class RescheduleReceiver : BroadcastReceiver() {
   override fun onReceive(context: Context, intent: Intent) {
-    AlarmScheduler.inBackground(this) { AlarmScheduler.rearm(context) }
+    val named = if (intent.action == Intent.ACTION_TIMEZONE_CHANGED) intent.getStringExtra(Intent.EXTRA_TIMEZONE) else null
+    val zone = AlarmPlan.zoneOf(named, ZoneId.systemDefault())
+    AlarmScheduler.inBackground(this) { AlarmScheduler.rearm(context, zone) }
   }
 }

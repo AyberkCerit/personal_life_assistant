@@ -22,8 +22,11 @@ object AlarmScheduler {
   private const val DAY_CHANGE_REQUEST = 2
   const val DAY_CHANGE = "dev.ayberkcerit.pla.DAY_CHANGE"
 
-  /** Asks PLA for the coming reminders (rolling today's routines first) and sets both alarms. */
-  fun rearm(context: Context) {
+  /**
+   * Asks PLA for the coming reminders (rolling today's routines first) and sets both alarms, with
+   * reminder times read as wall-clock times in `zone`.
+   */
+  fun rearm(context: Context, zone: ZoneId = ZoneId.systemDefault()) {
     val answer = JSONObject(Headless.nextAlarms(Headless.dataDir(context), AlarmPlan.HORIZON_MINUTES))
     val alarms = answer.optJSONArray("ok")
     if (alarms == null) {
@@ -37,12 +40,12 @@ object AlarmScheduler {
     val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val mode = AlarmPlan.mode(manager.canScheduleExactAlarms())
     val reminder = pending(context, REMINDER_REQUEST, Intent(context, ReminderReceiver::class.java))
-    when (val at = AlarmPlan.next(planned, ZoneId.systemDefault())) {
+    when (val at = AlarmPlan.next(planned, zone)) {
       null -> manager.cancel(reminder)
       else -> set(manager, mode, at, reminder)
     }
     val dayChange = pending(context, DAY_CHANGE_REQUEST, Intent(context, RescheduleReceiver::class.java).setAction(DAY_CHANGE))
-    manager.setWindow(AlarmManager.RTC_WAKEUP, AlarmPlan.nextDayChange(ZonedDateTime.now()), AlarmPlan.WINDOW_MILLIS, dayChange)
+    manager.setWindow(AlarmManager.RTC_WAKEUP, AlarmPlan.nextDayChange(ZonedDateTime.now(zone)), AlarmPlan.WINDOW_MILLIS, dayChange)
   }
 
   private fun set(manager: AlarmManager, mode: AlarmMode, at: Long, intent: PendingIntent) {
