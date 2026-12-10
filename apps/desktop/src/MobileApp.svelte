@@ -551,9 +551,12 @@
     // The phone may end PLA at any time once it is in the background: what was typed is saved
     // then, and a new day or files changed meanwhile are picked up when it comes back.
     const visibility = () => {
+      // the model runs on the phone only while PLA is in front or its service runs (İK-19)
+      void api.runtimeForeground(document.visibilityState === "visible").catch(() => {});
       if (document.visibilityState === "hidden") void editor?.flush().catch((e) => (error = failure(e)));
       else if (vaultPath && lostVault === null) void resume();
     };
+    void api.runtimeForeground(document.visibilityState === "visible").catch(() => {});
     document.addEventListener("visibilitychange", visibility);
     const captures = () => document.visibilityState === "visible" && void takeCaptures();
     document.addEventListener("visibilitychange", captures);

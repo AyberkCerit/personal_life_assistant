@@ -189,16 +189,21 @@ pub(crate) fn with_pid_dir(cfg: pla_core::llm::ServerConfig) -> pla_core::llm::S
     }
 }
 
-/// The model host for these settings, or none while no model is installed (FR-SET-010).
-/// Without a window (a background component opened the session) there is none: no model on the
-/// phone in M2 (İK-19); M3 decides how the model joins when the window comes.
-fn extractor(settings: &AppSettings) -> Option<Box<dyn Extractor + Send>> {
-    let app = crate::session::ui()?;
+/// The model host for these settings and its model file, or none while no model is installed
+/// (FR-SET-010). The server starts on the first request, not here. On the phone it needs no
+/// window: a session a background component opened gets it too, and the model permit decides when
+/// it may run (mobile M3 plan, Task 3.3). The desktop finds its bundled server through the window.
+fn extractor(settings: &AppSettings) -> Option<(Box<dyn Extractor + Send>, PathBuf)> {
     if settings.notes_only {
         return None; // MOB-VLT-006: another device uses this vault and the user chose notes only here
     }
-    let cfg = with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled_server(app))?);
-    Some(Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)))
+    #[cfg(target_os = "android")]
+    let bundled = crate::model_paths::android_server();
+    #[cfg(not(target_os = "android"))]
+    let bundled = bundled_server(crate::session::ui()?);
+    let cfg = with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled)?);
+    let model = cfg.model.clone();
+    Some((Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)), model))
 }
 
 /// Opens the vault at `root` with PLA's own folder at `app_root`. Needs no window (mobile spec §5.2):
@@ -230,15 +235,20 @@ pub(crate) fn start_session(
     let status =
         Arc::new(Mutex::new(WorkerStatus { queued: 0, model: crate::worker::ModelState::Off, busy: false, last_error: None, added: 0, paused: false }));
     let status_copy = Arc::clone(&status);
+    let (extractor, model_file) = extractor(settings).unzip();
     let worker = Worker::new(
         vault.clone(),
         dbs.pla,
-        extractor(settings),
+        extractor,
         Box::new(move |s| {
             *status_copy.lock().expect("status lock") = s.clone();
             crate::session::emit("worker-status", s);
         }),
     )
+    .with_model_file(model_file)
+    .with_permit(crate::permit::shared())
+    // the phone's runtime plugin starts its foreground service on this (mobile M3 plan, Task 3.5)
+    .with_runtime_listener(Box::new(|| crate::session::emit("runtime-wanted", ())))
     .with_added_listener(Box::new(move |items: &[AddedItem]| crate::session::emit("items-added", items)))
     .with_self_writes(Arc::clone(&own))
     .with_summary_listener(Box::new(move |date: &str, error: Option<&str>| {
@@ -815,6 +825,20 @@ pub fn apply_pause(app: &AppHandle, paused: bool) {
 pub fn set_paused(app: AppHandle, paused: bool) -> Result<(), String> {
     apply_pause(&app, paused);
     Ok(())
+}
+
+/// The phone's page came to the front or went behind (mobile M3 plan, Task 3.3): the model may
+/// run while it is in front. Task 3.5 moves this to the activity's `onStart`/`onStop`.
+#[tauri::command]
+pub fn runtime_foreground(state: State<AppState>, on: bool) {
+    crate::permit::shared().set_foreground(on);
+    if on {
+        if let Ok(guard) = state.session.lock() {
+            if let Some(session) = guard.as_ref() {
+                session.worker.send(Command::Wake);
+            }
+        }
+    }
 }
 
 /// What the tray or a notification asked of the window while it was being made (`tray::to_ui`).

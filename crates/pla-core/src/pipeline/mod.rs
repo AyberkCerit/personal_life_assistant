@@ -78,13 +78,46 @@ pub struct RunReport {
     pub model_error: Option<String>,
 }
 
+/// How a note got queued (mobile spec §8.2, MOB-BG-008): an edit made on this device is
+/// `Interactive` and goes first; outside changes and the catch-up at start are `Auto`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Channel {
+    Interactive,
+    Auto,
+}
+
+impl Channel {
+    fn as_str(self) -> &'static str {
+        match self {
+            Channel::Interactive => "interactive",
+            Channel::Auto => "auto",
+        }
+    }
+}
+
+/// The order queued notes are taken in: this device's edits first, then fewest attempts, oldest.
+const QUEUE_ORDER: &str = "channel = 'interactive' DESC, attempts, queued_at, note_path";
+
+/// Queues `note_path` as an outside change (`Channel::Auto`).
 pub fn enqueue(conn: &Connection, note_path: &str, now: DateTime<FixedOffset>) -> rusqlite::Result<()> {
+    enqueue_on(conn, note_path, Channel::Auto, now)
+}
+
+/// Queues `note_path` on `channel`. A note already queued keeps the more urgent channel: an
+/// outside change never moves this device's edit back behind the catch-up.
+pub fn enqueue_on(conn: &Connection, note_path: &str, channel: Channel, now: DateTime<FixedOffset>) -> rusqlite::Result<()> {
     conn.execute(
-        "INSERT INTO extraction_queue (note_path, queued_at) VALUES (?1, ?2)
-         ON CONFLICT (note_path) DO UPDATE SET generation = generation + 1",
-        params![note_path, now.to_rfc3339()],
+        "INSERT INTO extraction_queue (note_path, queued_at, channel) VALUES (?1, ?2, ?3)
+         ON CONFLICT (note_path) DO UPDATE SET generation = generation + 1,
+             channel = CASE WHEN excluded.channel = 'interactive' THEN 'interactive' ELSE channel END",
+        params![note_path, now.to_rfc3339(), channel.as_str()],
     )?;
     Ok(())
+}
+
+/// Whether an edit made on this device waits for the model (the phone then starts its service).
+pub fn has_interactive(conn: &Connection) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM extraction_queue WHERE channel = 'interactive')", [], |r| r.get(0))
 }
 
 /// A note PLA has never read is extracted only when it changed within this many days: an existing
@@ -112,7 +145,7 @@ pub fn enqueue_all(vault: &Vault, conn: &Connection, now: DateTime<FixedOffset>)
 }
 
 pub fn queued_notes(conn: &Connection) -> rusqlite::Result<Vec<String>> {
-    conn.prepare("SELECT note_path FROM extraction_queue ORDER BY attempts, queued_at, note_path")?.query_map([], |r| r.get(0))?.collect()
+    conn.prepare(&format!("SELECT note_path FROM extraction_queue ORDER BY {QUEUE_ORDER}"))?.query_map([], |r| r.get(0))?.collect()
 }
 
 /// A lease time as stored in `extraction_queue.lease_until`: UTC, fixed width, so text order is time order.
@@ -125,11 +158,13 @@ fn lease_time(t: DateTime<FixedOffset>) -> String {
 /// A note `owner` already holds is not returned again: the caller releases it when done.
 pub fn claim_next(conn: &Connection, owner: &str, stale_after: chrono::TimeDelta, now: DateTime<FixedOffset>) -> rusqlite::Result<Option<String>> {
     conn.query_row(
-        "UPDATE extraction_queue SET lease_owner = ?1, lease_until = ?2
-         WHERE note_path = (SELECT note_path FROM extraction_queue
-                            WHERE lease_owner IS NULL OR lease_until IS NULL OR lease_until < ?3
-                            ORDER BY attempts, queued_at, note_path LIMIT 1)
-         RETURNING note_path",
+        &format!(
+            "UPDATE extraction_queue SET lease_owner = ?1, lease_until = ?2
+             WHERE note_path = (SELECT note_path FROM extraction_queue
+                                WHERE lease_owner IS NULL OR lease_until IS NULL OR lease_until < ?3
+                                ORDER BY {QUEUE_ORDER} LIMIT 1)
+             RETURNING note_path"
+        ),
         params![owner, lease_time(now + stale_after), lease_time(now)],
         |r| r.get(0),
     )
@@ -470,6 +505,31 @@ mod tests {
         process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T2)).unwrap();
         assert_eq!(tasks(&conn).len(), 1, "FR-EXT-021: never deleted");
         assert!(queued_notes(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn interactive_is_claimed_before_older_auto() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        enqueue(&conn, "notes/old.md", at(T1)).unwrap();
+        enqueue_on(&conn, "notes/edit.md", Channel::Interactive, at(T2)).unwrap();
+        assert_eq!(queued_notes(&conn).unwrap(), ["notes/edit.md", "notes/old.md"]);
+        assert!(has_interactive(&conn).unwrap());
+        let lease = chrono::TimeDelta::minutes(DEFAULT_LEASE_MINUTES);
+        assert_eq!(claim_next(&conn, "a", lease, at(T2)).unwrap().as_deref(), Some("notes/edit.md"));
+    }
+
+    #[test]
+    fn auto_enqueue_never_demotes_interactive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        enqueue_on(&conn, "notes/a.md", Channel::Interactive, at(T1)).unwrap();
+        enqueue(&conn, "notes/a.md", at(T2)).unwrap();
+        assert!(has_interactive(&conn).unwrap(), "an outside change to the same note keeps it first");
+        enqueue(&conn, "notes/b.md", at(T1)).unwrap();
+        enqueue_on(&conn, "notes/b.md", Channel::Interactive, at(T2)).unwrap();
+        let channel: String = conn.query_row("SELECT channel FROM extraction_queue WHERE note_path = 'notes/b.md'", [], |r| r.get(0)).unwrap();
+        assert_eq!(channel, "interactive", "an edit here moves a waiting outside change forward");
     }
 
     #[test]

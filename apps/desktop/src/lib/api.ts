@@ -307,6 +307,8 @@ export const api = {
   reminderDone: (id: string) => call<void>("reminder_done", { id }),
   reminderSnooze: (id: string) => call<void>("reminder_snooze", { id }),
   setPaused: (paused: boolean) => call<void>("set_paused", { paused }),
+  /** Phone: the page is in front, so the model may run (mobile M3 plan, Task 3.3). */
+  runtimeForeground: (on: boolean) => call<void>("runtime_foreground", { on }),
   /** Reminders shown but not answered yet (kept by the app, so none is lost before the UI listens). */
   pendingReminders: () => call<PendingReminders>("pending_reminders"),
   modelStatus: () => call<ModelStatus>("model_status"),

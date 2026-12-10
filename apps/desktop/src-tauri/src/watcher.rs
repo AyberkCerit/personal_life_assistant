@@ -121,7 +121,7 @@ pub fn watch(
 pub(crate) fn apply(changes: Changes, worker: &Sender<Command>) -> usize {
     let queued = changes.vanished.len() + changes.notes.len();
     for note in changes.vanished {
-        let _ = worker.send(Command::Enqueue(note));
+        let _ = worker.send(Command::EnqueueExternal(note));
     }
     if changes.rescan {
         let _ = worker.send(Command::Rescan);
