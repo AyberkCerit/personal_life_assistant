@@ -211,10 +211,12 @@ Uygulandığı gibi (2026-12-10): Paylaşım ve kısayollar `pla://` olayı olar
 - Create: `crates/pla-core/tests/atomic_kill.rs` (`#[ignore]`; `PLA_ATOMIC_DIR` ortam değişkeniyle verilen dizinde çalışır)
 - Create: `research/mobile-spike/atomic-test.sh` (test ikilisini `cargo ndk -t arm64-v8a test --no-run` ile derler, `adb push`, iki modda çalıştırır: `/sdcard/Documents/pla-atomic` (FUSE) ve `/data/local/tmp/pla-atomic`; her turda yazma sırasında `kill -9`)
 
-- [ ] **Step 1:** Test: alt süreç 1 MB'lık iki içerik arasında 500 kez `write_atomic` yapar; ana süreç rastgele 1–50 ms'de `SIGKILL` atar; her ölümden sonra dosya ya eski ya yeni içerikle bayt bayt aynı, `.tmp` artığı bir sonraki yazmada temizleniyor.
-- [ ] **Step 2:** Masaüstü Linux'ta `cargo test -p pla-core --test atomic_kill -- --ignored` PASS.
-- [ ] **Step 3:** Telefonda iki modda (Ayberk'e sorulur) PASS; 2 000 notluk sentetik vault'ta değişiklik yokken tarama süresi ölçülür (hedef ≤ 1 s); sonuç `research/mobile-spike/RESULTS.md`'ye bir bölüm.
-- [ ] **Step 4:** Commit: `test(android): verify atomic note writes on shared and app storage`
+- [x] **Step 1:** Test: alt süreç 1 MB'lık iki içerik arasında 500 kez `write_atomic` yapar; ana süreç rastgele 1–50 ms'de `SIGKILL` atar; her ölümden sonra dosya ya eski ya yeni içerikle bayt bayt aynı, `.tmp` artığı bir sonraki yazmada temizleniyor.
+- [x] **Step 2:** Masaüstü Linux'ta `cargo test -p pla-core --test atomic_kill -- --ignored` PASS.
+- [x] **Step 3:** Telefonda iki modda (Ayberk'e sorulur) PASS; 2 000 notluk sentetik vault'ta değişiklik yokken tarama süresi ölçülür (hedef ≤ 1 s); sonuç `research/mobile-spike/RESULTS.md`'ye bir bölüm.
+- [x] **Step 4:** Commit: `test(android): verify atomic note writes on shared and app storage`
+
+> Uygulandı (2026-12-10): `write_atomic` bir klasördeki süreç içi ilk kayıtta önceki süreçlerin `.tmpXXXXXX` kopyalarını siler (süreç başına tek PLA, MOB-PLT-010). Telefonda (SM-S731B) iki klasörde 200/200 öldürmede not tam kaldı; değişmemiş 2 000 not taraması FUSE'ta 52–85 ms, uygulama deposunda 27–28 ms (`research/mobile-spike/RESULTS.md`).
 
 ### Task 2.10: Play için uygulama içi parçalar [M2a-9]
 

@@ -70,3 +70,14 @@ Raw: `results/app-*.csv`, `results/app-*-logcat.txt`.
 Ayberk chose **(a): continue with Q4_0 and 6 threads**. Applied to the spec (v1.1): §2.3 reference phone, §7.3 quantization (İK-15), §8.2 model work only in the foreground service or with the app open, WorkManager for model-free work (İK-19, MOB-BG-004/006/007/008), §13.2 model RSS limit 3.0 GB (İK-20), §18 M0 row. The desktop's move to Q4_0 is a separate decision. The editor trial (f) passed with Samsung Keyboard.
 
 Other options were (b) try path C (LiteRT-LM, GPU) and (c) phone without on-device AI.
+
+## Atomic saves and rescan (M2 Task 2.9, 2026-12-10)
+
+`research/mobile-spike/atomic-test.sh` on the reference phone (SM-S731B, Android 17), debug build of `crates/pla-core/tests/atomic_kill.rs`, synthetic notes only. Raw output: `results/atomic-20261210-1845.txt`.
+
+| Folder | Kills during a 1 MB save | Note whole after every kill | Leftover copies swept by the next writer | Unchanged rescan, 2 000 notes (3 runs) |
+|---|---|---|---|---|
+| `/sdcard/Documents/pla-atomic` (FUSE, where a device vault lives) | 200 / 200 | yes | yes (55 left, all removed) | 59, 85, 52 ms |
+| `/data/local/tmp/pla-atomic` (like app storage) | 200 / 200 | yes | yes (18 left, all removed) | 28, 27, 27 ms |
+
+NFR-MOB-REL-001 and MOB-VLT-004 hold on both storages; MOB-VLT-008's rescan stays far under the 1 s target, also on FUSE. The desktop (Linux, ext4 and tmpfs) gave the same result with a 22 ms rescan.

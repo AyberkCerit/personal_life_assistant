@@ -1,10 +1,50 @@
 //! FR-VLT-011: a crash leaves either the old or the new file, never half of one.
 
+use std::collections::HashSet;
 use std::io::{self, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, OnceLock};
+use std::time::SystemTime;
 
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        sweep_once(dir);
+    }
     write_until(path, bytes, usize::MAX, true)
+}
+
+/// When this process started writing, as far as this module knows: copies older than that were
+/// left by an earlier process that died while saving (MOB-VLT-008, Android may kill PLA at any time).
+fn process_start() -> SystemTime {
+    static START: OnceLock<SystemTime> = OnceLock::new();
+    *START.get_or_init(SystemTime::now)
+}
+
+/// The first save into `dir` in this process removes what saves of earlier processes left there:
+/// `.tmp` + 6 letters or digits (tempfile's names), made before this process began. PLA is one
+/// process per device (MOB-PLT-010), so such a copy belongs to no save in progress. Once per folder,
+/// so a folder of thousands of notes is not listed at every save.
+fn sweep_once(dir: &Path) {
+    static SWEPT: OnceLock<Mutex<HashSet<PathBuf>>> = OnceLock::new();
+    let start = process_start();
+    if !SWEPT.get_or_init(Default::default).lock().expect("sweep lock").insert(dir.to_owned()) {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.filter_map(|e| e.ok()) {
+        if !is_leftover_name(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        let made = entry.metadata().and_then(|m| m.modified());
+        if matches!(made, Ok(t) if t < start) && entry.file_type().is_ok_and(|t| t.is_file()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+}
+
+/// A copy `write_until` makes: `.tmp` and tempfile's 6 random letters or digits, nothing more.
+fn is_leftover_name(name: &str) -> bool {
+    name.strip_prefix(".tmp").is_some_and(|rest| rest.len() == 6 && rest.bytes().all(|b| b.is_ascii_alphanumeric()))
 }
 
 /// The save, stoppable where a crash or a power cut could stop it (NFR-REL-001, tested a thousand
@@ -76,5 +116,35 @@ mod tests {
             let name = e.unwrap().file_name().to_string_lossy().into_owned();
             assert!(name == "note.md" || name.starts_with('.'), "{name}");
         }
+    }
+
+    #[test]
+    fn only_tempfiles_own_names_count_as_leftovers() {
+        assert!(is_leftover_name(".tmpA1b2C3"));
+        for name in [".tmp", ".tmpA1b2C", ".tmpA1b2C3.md", ".tmp-1b2C3", "tmpA1b2C3", ".syncthing.note.md.tmp", ".obsidian"] {
+            assert!(!is_leftover_name(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn a_dead_processs_copy_goes_at_the_first_save_into_its_folder() {
+        // MOB-VLT-008: a copy from before this process began is removed; anything else stays
+        let dir = tempfile::tempdir().unwrap();
+        let old = SystemTime::now() - std::time::Duration::from_secs(3600);
+        let leftover = dir.path().join(".tmpAbC123");
+        std::fs::write(&leftover, "yarım").unwrap();
+        std::fs::File::options().write(true).open(&leftover).unwrap().set_modified(old).unwrap();
+        let other = dir.path().join(".tmpzzz.md");
+        std::fs::write(&other, "başka bir şey").unwrap();
+        std::fs::File::options().write(true).open(&other).unwrap().set_modified(old).unwrap();
+        process_start(); // as if PLA had been running for a while
+                         // file times come from the kernel's coarse clock, up to a tick (≤ 10 ms) behind
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        let fresh = dir.path().join(".tmpNew999");
+        std::fs::write(&fresh, "şu an yazılıyor").unwrap();
+        write_atomic(&dir.path().join("note.md"), "yeni".as_bytes()).unwrap();
+        assert!(!leftover.exists(), "left by a process that died");
+        assert!(other.exists(), "not one of our copies");
+        assert!(fresh.exists(), "made by this process: maybe a save in progress");
     }
 }
