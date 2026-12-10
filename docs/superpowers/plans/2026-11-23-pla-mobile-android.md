@@ -281,7 +281,7 @@ fn an_edit_during_processing_keeps_the_note_queued() { /* A sahiplenir, enqueue 
 
 ## M2–M5 — Kilometre taşları (her biri kendi ayrıntılı planını M'ye gelindiğinde alır)
 
-Her kilometre taşı başlarken `superpowers:writing-plans` ile bu dosyanın yanına ayrı bir plan yazılır (`2026-MM-DD-pla-mobile-m2.md` vb.), çünkü ayrıntılar bir önceki aşamanın ölçümlerine bağlı. M2 planı: `2026-12-09-pla-mobile-m2.md`.
+Her kilometre taşı başlarken `superpowers:writing-plans` ile bu dosyanın yanına ayrı bir plan yazılır (`2026-MM-DD-pla-mobile-m2.md` vb.), çünkü ayrıntılar bir önceki aşamanın ölçümlerine bağlı. M2 planı: `2026-12-09-pla-mobile-m2.md`. M3 planı: `2026-12-10-pla-mobile-m3.md`.
 
 ### M2a — Mobil kabuk ve depolama (~5 hafta) · M2b — Hatırlatıcılar ve başsız kapılar (~4 hafta)
 
