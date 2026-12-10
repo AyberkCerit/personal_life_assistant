@@ -2,6 +2,7 @@
 //! download allow-list, downloads, local files and the models other tools left on this PC.
 
 pub mod catalog;
+pub mod device_class;
 pub mod download;
 pub mod local;
 pub mod policy;

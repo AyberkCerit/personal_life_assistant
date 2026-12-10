@@ -660,7 +660,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "memory_download_pause":
       return undefined as T;
     case "model_status":
-      return { installed, recommended: RECOMMENDED, download, models_dir: "C:/Users/me/AppData/Local/PLA/models" } as T;
+      return { installed, recommended: RECOMMENDED, download, models_dir: "C:/Users/me/AppData/Local/PLA/models", device_class: "a" } as T;
     case "model_download_start":
       clearInterval(timer);
       timer = window.setInterval(() => {
