@@ -22,6 +22,10 @@ object Headless {
    * `[{"task_id", "at": "YYYY-MM-DDTHH:MM" local time, "title"}]`. */
   @JvmStatic external fun nextAlarms(dataDir: String, horizonMinutes: Long): String
 
+  /** The reminder alarm rang: the reminders due now, each marked shown, with the notification's
+   * texts in PLA's language: `{"reminders": [{"task_id", "title", "notify_at"}], "channel", "done", "snooze"}`. */
+  @JvmStatic external fun takeDueReminders(dataDir: String): String
+
   /** `action` is `done` or `snooze` (ten minutes). */
   @JvmStatic external fun reminderAction(dataDir: String, taskId: String, action: String): String
 

@@ -137,7 +137,13 @@ pub struct Scheduler {
     rolled: Option<NaiveDate>,
     /// This device: its heartbeat is refreshed and its short id names the backups (Android spec §9.4-7).
     device: Option<pla_core::device::Device>,
+    /// Android: the phone's `AlarmManager` shows the reminders (MOB-NTF-007), this only tells it
+    /// when they changed; the alarms it heard of last.
+    alarm_manager: Option<Option<Vec<crate::headless::Alarm>>>,
 }
+
+/// How far ahead the phone's alarms look; the day-change alarm asks again every day.
+pub const ALARM_HORIZON_HOURS: i64 = 48;
 
 impl Scheduler {
     pub fn new(vault_root: PathBuf, conn: Connection, notifier: Box<dyn Notifier>, probe: Box<dyn SystemProbe>, clock: Clock) -> Self {
@@ -153,7 +159,15 @@ impl Scheduler {
             asked: None,
             rolled: None,
             device: None,
+            alarm_manager: None,
         }
+    }
+
+    /// Leaves showing reminders to the phone's alarms: each tick only says when they changed
+    /// (`Notifier::alarms_changed`), so a reminder is never shown twice (MOB-NTF-007).
+    pub fn with_alarm_manager(mut self) -> Self {
+        self.alarm_manager = Some(None);
+        self
     }
 
     /// Names the backups after `device` and refreshes its heartbeat with each daily job.
@@ -211,7 +225,16 @@ impl Scheduler {
                 Err(e) => crate::applog::error(&format!("rolling routines failed: {e}")),
             }
         }
-        if let Ok(due) = due_reminders(&self.conn, now) {
+        if let Some(heard) = &mut self.alarm_manager {
+            match crate::headless::upcoming(&self.conn, TimeDelta::hours(ALARM_HORIZON_HOURS), now) {
+                Ok(next) if heard.as_ref() != Some(&next) => {
+                    self.notifier.alarms_changed(&next);
+                    *heard = Some(next);
+                }
+                Ok(_) => {}
+                Err(e) => crate::applog::error(&format!("reading the next alarms failed: {e}")),
+            }
+        } else if let Ok(due) = due_reminders(&self.conn, now) {
             let late = local_minute(now - TimeDelta::minutes(LATE_AFTER_MINUTES));
             // Marked before anyone hears of it: the banner asks for the list as soon as the event comes.
             let shown: Vec<DueReminder> = due.into_iter().filter(|r| mark_notified(&self.conn, &r.task_id, &r.notify_at, now).is_ok()).collect();
@@ -341,6 +364,9 @@ mod tests {
             self.0.lock().unwrap().push(format!("report {}", week.label()));
             true
         }
+        fn alarms_changed(&self, alarms: &[crate::headless::Alarm]) {
+            self.0.lock().unwrap().push(format!("alarms {}", alarms.len()));
+        }
     }
 
     struct Probe(Arc<Mutex<(u64, bool)>>);
@@ -377,6 +403,16 @@ mod tests {
         let c = Arc::clone(&clock);
         let sched = Scheduler::new(vault.clone(), conn, Box::new(seen.clone()), Box::new(Probe(Arc::clone(&probe))), Box::new(move || *c.lock().unwrap()));
         Rig { _tmp: tmp, vault, sched, seen, clock, probe }
+    }
+
+    /// The scheduler as the phone runs it (`with_alarm_manager`).
+    fn phone_rig(start: &str) -> Rig {
+        let mut r = rig(start);
+        let conn = open_databases(&r._tmp.path().join(".data")).unwrap().pla;
+        let c = Arc::clone(&r.clock);
+        r.sched = Scheduler::new(r.vault.clone(), conn, Box::new(r.seen.clone()), Box::new(Probe(Arc::clone(&r.probe))), Box::new(move || *c.lock().unwrap()))
+            .with_alarm_manager();
+        r
     }
 
     impl Rig {
@@ -514,6 +550,30 @@ mod tests {
         assert_eq!(r.seen(), vec!["reminder İlaç"]);
         r.walk("2026-10-06T09:01:40+03:00");
         assert!(r.seen().is_empty(), "not again");
+    }
+
+    #[test]
+    fn android_scheduler_leaves_reminders_to_the_alarms() {
+        // MOB-NTF-007: on the phone AlarmManager shows them; the scheduler marks nothing shown
+        let mut r = phone_rig("2026-10-06T08:59:00+03:00");
+        let id = r.remind("İlaç", "2026-10-06", "09:00");
+        r.walk("2026-10-06T09:02:00+03:00");
+        let seen = r.seen();
+        assert!(!seen.iter().any(|s| s.starts_with("reminder") || s.starts_with("missed")), "{seen:?}");
+        let shown: Option<String> = r.sched.conn.query_row("SELECT notified_at FROM task WHERE task_id = ?1", [&id], |row| row.get(0)).unwrap();
+        assert_eq!(shown, None, "the alarm's receiver marks it when it shows it");
+    }
+
+    #[test]
+    fn the_phone_hears_of_changed_alarms_once() {
+        let mut r = phone_rig("2026-10-06T08:00:00+03:00");
+        r.at("2026-10-06T08:00:00+03:00");
+        assert_eq!(r.seen().iter().filter(|s| s.starts_with("alarms")).collect::<Vec<_>>(), vec!["alarms 0"]);
+        r.at("2026-10-06T08:00:30+03:00");
+        assert!(!r.seen().iter().any(|s| s.starts_with("alarms")), "nothing changed, nothing said");
+        r.remind("İlaç", "2026-10-06", "21:00");
+        r.at("2026-10-06T08:01:00+03:00");
+        assert_eq!(r.seen().iter().filter(|s| s.starts_with("alarms")).collect::<Vec<_>>(), vec!["alarms 1"], "a task saved in the app");
     }
 
     #[test]

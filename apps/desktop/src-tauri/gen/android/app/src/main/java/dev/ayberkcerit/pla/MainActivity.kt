@@ -25,6 +25,12 @@ class MainActivity : TauriActivity() {
     keepAboveTheKeyboard()
   }
 
+  /** Leaving PLA: the reminders saved meanwhile get their alarm now (mobile plan Task 2.13). */
+  override fun onStop() {
+    super.onStop()
+    dev.ayberkcerit.pla.alarms.AlarmScheduler.rearmLater(this)
+  }
+
   /**
    * MOB-UI-003 (mobile plan Task 2.6, editor trial M0 0.7): edge to edge, the keyboard covers the
    * web view instead of shrinking it (tauri #7868 / #13479). Pad the root by the keyboard so the

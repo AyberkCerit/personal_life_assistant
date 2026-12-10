@@ -6,6 +6,12 @@
          Play needs the all-files access declaration for it (spec §6.2, R5). -->
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
+    <!-- Reminders with the app closed (mobile spec §10, İK-07): AlarmManager alarms the receivers
+         below set and show. Exact alarms only with the user's permission (no USE_EXACT_ALARM,
+         PLAY-13); without it they come within a few minutes. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
@@ -41,6 +47,22 @@
             <!-- MOB-CAP-003: the launcher's long-press shortcuts (explicit intents, no pla:// filter). -->
             <meta-data android:name="android.app.shortcuts" android:resource="@xml/shortcuts" />
         </activity>
+
+        <!-- MOB-NTF-001…008. None declares android:process: one process, one session (MOB-PLT-010). -->
+        <receiver android:name=".alarms.ReminderReceiver" android:exported="false" />
+        <receiver android:name=".alarms.ActionReceiver" android:exported="false" />
+        <!-- Exported for the system's broadcasts; every action only sets the alarms again. -->
+        <receiver android:name=".alarms.RescheduleReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+                <action android:name="dev.ayberkcerit.pla.REARM" />
+                <action android:name="dev.ayberkcerit.pla.DAY_CHANGE" />
+            </intent-filter>
+        </receiver>
 
         <provider
           android:name="androidx.core.content.FileProvider"

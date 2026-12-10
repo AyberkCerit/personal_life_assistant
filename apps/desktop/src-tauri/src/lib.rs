@@ -1,5 +1,6 @@
 //! PLA desktop app: Tauri shell around pla-core.
 
+pub mod alarm_cmds;
 pub mod applog;
 pub mod capture_cmds;
 mod commands;
@@ -44,6 +45,9 @@ pub fn run() {
     // Android only: all-files access and the vault's folders (mobile plan Task 2.4).
     #[cfg(target_os = "android")]
     let app = app.plugin(pla_android_storage::init());
+    // Android only: the reminders' permissions and alarms (mobile plan Task 2.13).
+    #[cfg(target_os = "android")]
+    let app = app.plugin(pla_android_alarms::init());
     let app = app
         .setup(|app| {
             // the session's events reach this window, whoever opened it (mobile spec §5.2)
@@ -133,6 +137,9 @@ pub fn run() {
             capture_cmds::share_capture,
             mobile_storage::mobile_storage_lost,
             mobile_storage::rescan_on_resume,
+            alarm_cmds::alarm_status,
+            alarm_cmds::request_notification_permission,
+            alarm_cmds::open_exact_alarm_settings,
             commands::set_language,
             commands::take_ui_events,
             commands::quit_app,

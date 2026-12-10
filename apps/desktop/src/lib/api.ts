@@ -27,6 +27,7 @@ export type { Task } from "./tasks";
 export type { Routine, RoutineDay, RoutineInput } from "./routines";
 import type { Routine, RoutineInput } from "./routines";
 import type { Task, TaskList } from "./tasks";
+import type { AlarmStatus } from "./alarmPermission";
 import type { ThemePref } from "../theme/mode";
 
 export interface TreeEntry { path: string; name: string; is_dir: boolean; depth: number }
@@ -248,6 +249,10 @@ export const api = {
   setNotesOnly: (on: boolean) => call<SettingsView>("settings_set", { key: "notes_only", value: on }),
   /** MOB-VLT-006: other PLA devices using the open vault; empty once the warning was answered. */
   otherDevices: () => call<OtherDevice[]>("other_devices"),
+  /** MOB-NTF-005, -006: the phone's reminder permissions (alarm_cmds.rs); always allowed off Android. */
+  alarmStatus: () => call<AlarmStatus>("alarm_status"),
+  requestNotifications: () => call<AlarmStatus>("request_notification_permission"),
+  openExactAlarmSettings: () => call<AlarmStatus>("open_exact_alarm_settings"),
   setAutostart: (enabled: boolean) => call<void>("set_autostart", { enabled }),
   sendTestNotification: () => call<void>("send_test_notification"),
   notificationStatus: () => call<boolean>("notification_status"),

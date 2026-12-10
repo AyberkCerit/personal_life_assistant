@@ -29,6 +29,8 @@ pub trait Notifier: Send {
     fn weekly_report(&self, _week: Week) -> bool {
         false
     }
+    /// Android (MOB-NTF-007): the reminders to ring for changed; the phone sets its alarm again.
+    fn alarms_changed(&self, _alarms: &[crate::headless::Alarm]) {}
 }
 
 /// This device's probe.

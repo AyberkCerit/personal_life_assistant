@@ -76,6 +76,8 @@ function addMockTask(input: MockInput, origin: Task["origin"]): Task {
 let vault: string | null = null;
 let setupDone = false;
 // The phone preview's storage (mobile_storage.rs): access not yet given.
+// the browser preview plays a phone that allows neither until asked
+let mockAlarms = { notifications: false, exact: false };
 let mockStorage = { all_files: false, documents_dir: "/storage/emulated/0/Documents", app_dir: "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files" };
 let mockLang: "tr" | "en" | null = null;
 let mockTheme: ThemePref = "system";
@@ -484,6 +486,14 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       else if (args.key === "capture_target") mockCaptureTarget = args.value as "today" | "inbox";
       else if (args.key === "notes_only") [mockNotesOnly, mockOtherDeviceAnswered] = [Boolean(args.value), true];
       return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly } as T;
+    case "alarm_status":
+      return mockAlarms as T;
+    case "request_notification_permission":
+      mockAlarms = { ...mockAlarms, notifications: true };
+      return mockAlarms as T;
+    case "open_exact_alarm_settings":
+      mockAlarms = { ...mockAlarms, exact: true };
+      return mockAlarms as T;
     case "other_devices":
       // the browser preview shows the warning once: a desktop that uses the same vault
       return (vault && !mockOtherDeviceAnswered
