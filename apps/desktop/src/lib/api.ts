@@ -77,7 +77,7 @@ export interface WizardDefaults { suggested_vault: string | null }
 /** The assistant's name ("" = PLA), what it calls the user ("" = nothing particular), sen or siz. */
 export interface Persona { name: string; address: string; formality: "informal" | "formal" }
 export type PersonaKey = "assistant_name" | "user_address" | "formality";
-export interface SettingsView { language: "tr" | "en" | null; theme: ThemePref; autostart: boolean; paused: boolean; vault_path: string | null; persona: Persona; capture_target: CaptureTarget; notes_only: boolean }
+export interface SettingsView { language: "tr" | "en" | null; theme: ThemePref; autostart: boolean; paused: boolean; vault_path: string | null; persona: Persona; capture_target: CaptureTarget; notes_only: boolean; model_only_while_charging: boolean }
 export type CaptureTarget = "today" | "inbox";
 /** Another PLA device's heartbeat; a device known only by its sync folder has empty fields. */
 export interface OtherDevice { device_id: string; name: string; platform: string; last_seen: string }
@@ -249,6 +249,8 @@ export const api = {
   settingsSet: (key: "language" | "theme" | "capture_target" | PersonaKey, value: string | null) => call<SettingsView>("settings_set", { key, value }),
   /** MOB-VLT-006: "notes only" on this device; either answer ends the other-device warning. */
   setNotesOnly: (on: boolean) => call<SettingsView>("settings_set", { key: "notes_only", value: on }),
+  /** MOB-BG-005 (phone): the model runs only while charging. */
+  setOnlyWhileCharging: (on: boolean) => call<SettingsView>("settings_set", { key: "model_only_while_charging", value: on }),
   /** MOB-VLT-006: other PLA devices using the open vault; empty once the warning was answered. */
   otherDevices: () => call<OtherDevice[]>("other_devices"),
   /** MOB-NTF-005, -006: the phone's reminder permissions (alarm_cmds.rs); always allowed off Android. */

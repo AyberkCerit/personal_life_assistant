@@ -99,6 +99,11 @@ pub struct AppSettings {
     /// The user answered the other-device warning ("notes only" or "continue anyway"): it is not
     /// shown again; the choice stays in the settings.
     pub other_device_answered: bool,
+    /// MOB-BG-005 (phone): the model runs only while charging; older files load `false`.
+    pub model_only_while_charging: bool,
+    /// MOB-MDL-009 (class B phone): the user chose "try anyway": extraction only while charging,
+    /// no assistant; older files load `false`.
+    pub ai_try_anyway: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,6 +171,7 @@ mod tests {
         let s: AppSettings = serde_json::from_str(r#"{"theme":"dark","setup_complete":true}"#).unwrap();
         assert!(!s.notes_only && !s.other_device_answered);
         assert!(!AppSettings::default().notes_only);
+        assert!(!s.model_only_while_charging && !s.ai_try_anyway, "older files keep the model free to run");
     }
 
     #[test]

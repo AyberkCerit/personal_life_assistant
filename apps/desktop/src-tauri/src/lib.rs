@@ -20,6 +20,7 @@ mod notify;
 pub mod platform;
 pub mod qa_cmds;
 pub mod routine_cmds;
+pub mod runtime_policy;
 pub mod scheduler;
 pub mod session;
 pub mod settings_screen;
