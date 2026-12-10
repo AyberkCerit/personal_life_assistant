@@ -647,6 +647,8 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "dismiss_missed":
       pending.missed = [];
       return undefined as T;
+    case "runtime_foreground":
+      return undefined as T;
     case "set_paused":
       for (const cb of mockListeners.get("paused-changed") ?? []) cb(Boolean(args.paused));
       return undefined as T;

@@ -15,7 +15,9 @@ use chrono::NaiveDate;
 use chrono::{DateTime, FixedOffset, Local};
 use pla_core::llm::LlmError;
 use pla_core::pipeline::items::ItemRef;
-use pla_core::pipeline::{enqueue, enqueue_all, process_queue_with, queued_notes, release_claims, Extractor, Outcome, PipelineSettings, DESKTOP_OWNER};
+use pla_core::pipeline::{
+    enqueue_all, enqueue_on, has_interactive, process_queue_with, queued_notes, release_claims, Channel, Extractor, Outcome, PipelineSettings, DESKTOP_OWNER,
+};
 use pla_core::qa::engine::{self, Progress, QaError};
 use pla_core::qa::tools::ToolEnv;
 use pla_core::qa::{self, ToolRecord, Turn};
@@ -31,8 +33,14 @@ pub(crate) const MODEL_IDLE_AFTER: Duration = Duration::from_secs(60);
 
 #[derive(Debug)]
 pub enum Command {
+    /// An edit made on this device (save, capture, rename): queued first (MOB-BG-008).
     Enqueue(String),
+    /// An outside change that needs no waiting (a note that vanished): queued behind this device's edits.
+    EnqueueExternal(String),
+    /// An outside edit: queued once the note has been quiet for a while (decision 5).
     EnqueueLater(String),
+    /// The phone's model permit opened (PLA came to the front, the service started): go on.
+    Wake,
     /// A folder changed outside PLA: queue every note again (and the ones that vanished).
     Rescan,
     /// FR-SCH-014 / FR-EXT-026: stop processing (notes still queue) until resumed.
@@ -214,15 +222,23 @@ struct Stops {
     /// Read-aheads waiting (M6): extraction yields to them between notes; summaries and reports
     /// do not (a read-ahead is a guess, a question is not), so `reason` and `any` leave it out.
     warming: Arc<AtomicUsize>,
+    /// The phone's model permit (mobile M3 plan, Task 3.3); `None` on the desktop: always open.
+    permit: Option<Arc<crate::permit::ModelPermit>>,
 }
 
 impl Stops {
+    fn permit_closed(&self) -> bool {
+        self.permit.as_ref().is_some_and(|p| !p.allows())
+    }
+
     /// Why the model must not be called now, first reason first; `None` when it may.
     fn reason(&self) -> Option<&'static str> {
         if self.cancel.load(Ordering::SeqCst) {
             Some("PLA is closing")
         } else if self.pause.load(Ordering::SeqCst) {
             Some("background AI is paused")
+        } else if self.permit_closed() {
+            Some("the phone holds model work back")
         } else if self.dropping.load(Ordering::SeqCst) {
             Some("the model is being removed")
         } else if self.asking.load(Ordering::SeqCst) > 0 {
@@ -239,6 +255,7 @@ impl Stops {
             || self.dropping.load(Ordering::SeqCst)
             || self.asking.load(Ordering::SeqCst) > 0
             || (count_pause && self.pause.load(Ordering::SeqCst))
+            || self.permit_closed()
     }
 }
 
@@ -370,6 +387,10 @@ pub struct Worker {
     remember: VecDeque<RememberJob>,
     /// Memory files PLA writes are its own: the watcher must not take them for the user's edits.
     self_writes: Option<Arc<crate::watcher::SelfWrites>>,
+    /// The model file the extractor runs, when known: on the phone a missing one closes the permit.
+    model_file: Option<std::path::PathBuf>,
+    /// Hears that the phone should start its foreground service (`ModelPermit::wants_service`).
+    on_runtime_wanted: Option<Box<dyn Fn() + Send>>,
 }
 
 impl Worker {
@@ -398,6 +419,8 @@ impl Worker {
             recall: None,
             remember: VecDeque::new(),
             self_writes: None,
+            model_file: None,
+            on_runtime_wanted: None,
             status: WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false },
         }
     }
@@ -437,6 +460,22 @@ impl Worker {
         self
     }
 
+    /// The phone's model permit: model work only while it is open (mobile M3 plan, Task 3.3).
+    pub fn with_permit(mut self, permit: Arc<crate::permit::ModelPermit>) -> Self {
+        self.stops.permit = Some(permit);
+        self
+    }
+
+    pub fn with_model_file(mut self, model: Option<std::path::PathBuf>) -> Self {
+        self.model_file = model;
+        self
+    }
+
+    pub fn with_runtime_listener(mut self, listener: Box<dyn Fn() + Send>) -> Self {
+        self.on_runtime_wanted = Some(listener);
+        self
+    }
+
     pub fn spawn(self) -> WorkerHandle {
         let (tx, rx) = mpsc::channel();
         let (stops, interrupt) = (self.stops.clone(), Arc::clone(&self.interrupt));
@@ -459,9 +498,15 @@ impl Worker {
             match rx.recv_timeout(TICK) {
                 Ok(Command::Enqueue(note)) => {
                     self.later.remove(&note);
-                    self.enqueue_now(&note);
+                    self.enqueue_now(&note, Channel::Interactive);
                     self.process();
                 }
+                Ok(Command::EnqueueExternal(note)) => {
+                    self.later.remove(&note);
+                    self.enqueue_now(&note, Channel::Auto);
+                    self.process();
+                }
+                Ok(Command::Wake) => self.process(),
                 Ok(Command::EnqueueLater(note)) => {
                     self.later.insert(note, Instant::now());
                 }
@@ -475,6 +520,12 @@ impl Worker {
                     }
                 }
                 Ok(Command::UseModel(cfg)) => {
+                    self.model_file = Some(cfg.model.clone());
+                    if let Some(permit) = self.phone_permit() {
+                        if permit.block() == Some(crate::runtime_policy::PauseReason::NoModel) {
+                            permit.set_block(None);
+                        }
+                    }
                     let mut extractor = (self.make_extractor)(cfg);
                     extractor.set_interrupt(Arc::clone(&self.interrupt));
                     self.extractor = Some(extractor);
@@ -550,22 +601,45 @@ impl Worker {
         }
         for note in &due {
             self.later.remove(note);
-            self.enqueue_now(note);
+            self.enqueue_now(note, Channel::Auto);
         }
         self.process();
     }
 
-    fn enqueue_now(&mut self, note: &str) {
-        if let Err(e) = enqueue(&self.conn, note, (self.clock)()) {
+    fn enqueue_now(&mut self, note: &str, channel: Channel) {
+        if let Err(e) = enqueue_on(&self.conn, note, channel, (self.clock)()) {
             self.status.last_error = Some(ue(e));
         }
     }
 
+    /// The permit when it is the phone's (the desktop's never closes).
+    fn phone_permit(&self) -> Option<&Arc<crate::permit::ModelPermit>> {
+        self.stops.permit.as_ref().filter(|p| !p.is_always())
+    }
+
+    /// The phone side of a run (mobile M3 plan, Task 3.3): a model file that is gone closes the
+    /// permit (no service starts for it, the queue stays), and an edit made here while PLA is in
+    /// front asks for the foreground service, which carries it on in the background.
+    fn check_phone_permit(&mut self) {
+        let Some(permit) = self.phone_permit().cloned() else { return };
+        if self.extractor.is_some() && self.model_file.as_ref().is_some_and(|m| !m.is_file()) {
+            permit.set_block(Some(crate::runtime_policy::PauseReason::NoModel));
+            self.extractor = None; // the model must be set up again (FR-SET-010)
+        }
+        if self.extractor.is_some() && permit.wants_service(has_interactive(&self.conn).unwrap_or(false)) {
+            if let Some(listener) = &self.on_runtime_wanted {
+                listener();
+            }
+        }
+    }
+
     fn process(&mut self) {
-        if self.status.paused {
+        self.check_phone_permit();
+        if self.status.paused || self.stops.permit_closed() {
+            self.status.model = self.model_state();
             self.status.queued = queued_notes(&self.conn).map_or(0, |q| q.len());
             self.publish();
-            return; // FR-EXT-026: keep queuing, do not process
+            return; // FR-EXT-026: keep queuing, do not process (the phone: until the permit opens)
         }
         if let Some(extractor) = self.extractor.as_mut() {
             // A new run: an earlier stop is spent. Whoever stops this one sets a lasting flag too
@@ -600,8 +674,8 @@ impl Worker {
                 self.status.paused = true; // stopped by a pause, not by a failure
                 self.status.last_error = None;
             }
-            if self.stops.asking.load(Ordering::SeqCst) > 0 || self.stops.warming.load(Ordering::SeqCst) > 0 {
-                self.status.last_error = None; // stopped for a question; it goes on afterwards
+            if self.stops.asking.load(Ordering::SeqCst) > 0 || self.stops.warming.load(Ordering::SeqCst) > 0 || self.stops.permit_closed() {
+                self.status.last_error = None; // stopped for a question or by the phone; it goes on afterwards
             }
             self.status.busy = false;
         }
@@ -1091,6 +1165,131 @@ mod tests {
             Worker::new(vault, conn, extractor, Box::new(move |s| sink.lock().unwrap().push(s.clone()))).with_external_delay(Duration::from_millis(300));
         let handle = worker.spawn();
         (tmp, handle, statuses, data)
+    }
+
+    /// Answers each block with a task named after it; closes `close_after` calls in (the phone's
+    /// service ending mid-note).
+    struct PerBlock {
+        calls: Arc<AtomicUsize>,
+        close_after: Option<(usize, Arc<crate::permit::ModelPermit>)>,
+    }
+    impl Extractor for PerBlock {
+        fn extract_raw(&mut self, _: NaiveDate, text: &str) -> Result<String, LlmError> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if let Some((after, permit)) = &self.close_after {
+                if n == *after {
+                    permit.set_foreground(false);
+                }
+            }
+            let title = text.trim_end_matches('.');
+            Ok(format!(r#"{{"items": [{{"type": "task", "title": "{title}", "when": {{"day_offset": 1}}}}]}}"#))
+        }
+    }
+
+    struct Phone {
+        _tmp: tempfile::TempDir,
+        handle: WorkerHandle,
+        statuses: Arc<Mutex<Vec<WorkerStatus>>>,
+        data: std::path::PathBuf,
+        wanted: Arc<AtomicUsize>,
+    }
+
+    /// A worker as the phone runs it: `note` in the vault, the phone's `permit`, a model file that
+    /// exists unless `model_gone`.
+    fn phone(note: &str, extractor: PerBlock, permit: &Arc<crate::permit::ModelPermit>, model_gone: bool) -> Phone {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        std::fs::write(vault.root.join("notes/plan.md"), note).unwrap();
+        let model = tmp.path().join("model.gguf");
+        if !model_gone {
+            std::fs::write(&model, b"GGUF").unwrap();
+        }
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let (sink, wanted) = (Arc::clone(&statuses), Arc::new(AtomicUsize::new(0)));
+        let heard = Arc::clone(&wanted);
+        let handle = Worker::new(vault, conn, Some(Box::new(extractor)), Box::new(move |s| sink.lock().unwrap().push(s.clone())))
+            .with_permit(Arc::clone(permit))
+            .with_model_file(Some(model))
+            .with_runtime_listener(Box::new(move || {
+                heard.fetch_add(1, Ordering::SeqCst);
+            }))
+            .spawn();
+        Phone { _tmp: tmp, handle, statuses, data, wanted }
+    }
+
+    fn queued_rows(data: &std::path::Path) -> i64 {
+        rusqlite::Connection::open(data.join("pla.db")).unwrap().query_row("SELECT COUNT(*) FROM extraction_queue", [], |r| r.get(0)).unwrap()
+    }
+
+    /// Waits until the worker has handled everything sent before (and lets go of the model).
+    fn settle(handle: &WorkerHandle) {
+        let (tx, rx) = mpsc::channel();
+        handle.send(Command::DropModel(tx));
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
+    #[test]
+    fn worker_does_not_start_the_model_while_the_permit_is_closed() {
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        let calls = Arc::new(AtomicUsize::new(0));
+        let p = phone("Dişçiyi ara.", PerBlock { calls: Arc::clone(&calls), close_after: None }, &permit, false);
+        wait_for(&p.statuses, |s| s.queued == 1 && !s.busy);
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "in the background without the service: no model");
+        assert_eq!(p.statuses.lock().unwrap().last().unwrap().last_error, None, "waiting is no failure");
+        permit.set_foreground(true);
+        p.handle.send(Command::Wake);
+        wait_for(&p.statuses, |s| s.queued == 0 && !s.busy);
+        assert_eq!((calls.load(Ordering::SeqCst), task_count(&p.data)), (1, 1));
+    }
+
+    #[test]
+    fn stop_mid_note_keeps_the_rest_queued_without_duplicates() {
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        permit.set_foreground(true);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let x = PerBlock { calls: Arc::clone(&calls), close_after: Some((1, Arc::clone(&permit))) };
+        let p = phone("Dişçiyi ara.\n\nRaporu yaz.\n\nAnnemi ara.\n", x, &permit, false);
+        wait_for(&p.statuses, |s| s.queued == 1 && !s.busy && calls.load(Ordering::SeqCst) > 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1, "stopped at the next block");
+        assert_eq!((task_count(&p.data), queued_rows(&p.data)), (1, 1), "the first block's item is kept, the note stays queued");
+        assert_eq!(p.statuses.lock().unwrap().last().unwrap().last_error, None);
+        permit.set_service(true);
+        p.handle.send(Command::Wake);
+        wait_for(&p.statuses, |s| s.queued == 0 && !s.busy);
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "the first block is not asked again");
+        assert_eq!(task_count(&p.data), 3, "one item a block, none twice");
+    }
+
+    #[test]
+    fn missing_model_file_closes_the_permit_and_keeps_the_queue() {
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        permit.set_foreground(true);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let p = phone("Dişçiyi ara.", PerBlock { calls: Arc::clone(&calls), close_after: None }, &permit, true);
+        p.handle.send(Command::Enqueue("notes/plan.md".into()));
+        wait_for(&p.statuses, |s| s.queued == 1 && s.model == ModelState::NotInstalled);
+        settle(&p.handle);
+        assert_eq!(calls.load(Ordering::SeqCst), 0);
+        assert_eq!(permit.block(), Some(crate::runtime_policy::PauseReason::NoModel));
+        assert_eq!(p.wanted.load(Ordering::SeqCst), 0, "no service for a model that is not there");
+        assert_eq!(queued_rows(&p.data), 1);
+    }
+
+    #[test]
+    fn an_edit_in_front_asks_for_the_service() {
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        permit.set_foreground(true);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let p = phone("Dişçiyi ara.", PerBlock { calls: Arc::clone(&calls), close_after: None }, &permit, false);
+        wait_for(&p.statuses, |s| s.queued == 0 && !s.busy);
+        assert_eq!(p.wanted.load(Ordering::SeqCst), 0, "the catch-up at start is no edit made here");
+        std::fs::write(p._tmp.path().join("notes/plan.md"), "Dişçiyi ara.\n\nRaporu yaz.").unwrap();
+        p.handle.send(Command::Enqueue("notes/plan.md".into()));
+        wait_for(&p.statuses, |s| s.queued == 0 && !s.busy && task_count(&p.data) == 2);
+        assert_eq!(p.wanted.load(Ordering::SeqCst), 1);
     }
 
     fn task_count(data: &std::path::Path) -> i64 {

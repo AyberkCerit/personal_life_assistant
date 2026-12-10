@@ -17,6 +17,7 @@ pub mod model_cmds;
 pub mod model_download;
 pub mod model_paths;
 mod notify;
+pub mod permit;
 pub mod platform;
 pub mod qa_cmds;
 pub mod routine_cmds;
@@ -120,6 +121,7 @@ pub fn run() {
             commands::restore_backup,
             commands::keep_empty,
             commands::set_paused,
+            commands::runtime_foreground,
             task_cmds::pending_reminders,
             task_cmds::dismiss_missed,
             model_cmds::model_status,
