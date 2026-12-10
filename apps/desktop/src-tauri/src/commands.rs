@@ -567,6 +567,7 @@ pub struct SettingsView {
     persona: pla_core::settings::Persona,
     capture_target: pla_core::settings::CaptureTarget,
     notes_only: bool,
+    model_only_while_charging: bool,
 }
 
 /// One plain setting from the settings screen; anything else is refused and changes nothing.
@@ -589,6 +590,7 @@ pub fn apply_setting(s: &mut AppSettings, key: &str, value: &serde_json::Value) 
             s.notes_only = *on;
             s.other_device_answered = true;
         }
+        ("model_only_while_charging", Value::Bool(on)) => s.model_only_while_charging = *on,
         _ => return Err(own_code("invalid_setting", key, value)),
     }
     Ok(())
@@ -604,6 +606,7 @@ fn settings_view(app: &AppHandle, state: &State<AppState>, settings: &AppSetting
         persona: settings.persona.clone(),
         capture_target: settings.capture_target,
         notes_only: settings.notes_only,
+        model_only_while_charging: settings.model_only_while_charging,
     }
 }
 
@@ -876,6 +879,9 @@ mod tests {
         assert!(!s.notes_only && s.other_device_answered, "continue anyway");
         apply_setting(&mut s, "notes_only", &serde_json::json!(true)).unwrap();
         assert!(s.notes_only);
+        apply_setting(&mut s, "model_only_while_charging", &serde_json::json!(true)).unwrap();
+        assert!(s.model_only_while_charging);
+        assert!(apply_setting(&mut s, "model_only_while_charging", &serde_json::json!("yes")).is_err());
         let before = s.clone();
         for (key, value) in [
             ("language", serde_json::json!("de")),

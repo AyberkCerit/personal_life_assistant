@@ -69,6 +69,14 @@
     <Row label={t("settings.notesOnly")} hint={t("settings.notesOnly.hint")}>
       <Checkbox checked={view.notes_only} label={t("settings.notesOnly")} hideLabel onchange={(on) => void run(async () => void (view = await api.setNotesOnly(on)))} />
     </Row>
+    <Row label={t("settings.onlyCharging")} hint={t("settings.onlyCharging.hint")}>
+      <Checkbox
+        checked={view.model_only_while_charging}
+        label={t("settings.onlyCharging")}
+        hideLabel
+        onchange={(on) => void run(async () => void (view = await api.setOnlyWhileCharging(on)))}
+      />
+    </Row>
   {/if}
   <Row label={t("settings.autostart")} hint={t("settings.autostart.hint")}>
     <Checkbox checked={view.autostart} label={t("settings.autostart")} hideLabel onchange={(on) => void run(() => api.setAutostart(on))} />

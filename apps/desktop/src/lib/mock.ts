@@ -83,6 +83,7 @@ let mockLang: "tr" | "en" | null = null;
 let mockTheme: ThemePref = "system";
 let mockCaptureTarget: "today" | "inbox" = "today";
 let mockNotesOnly = false;
+let mockOnlyCharging = false;
 let mockOtherDeviceAnswered = false;
 let mockAutostart = false;
 const mockPersona: { name: string; address: string; formality: "informal" | "formal" } = { name: "", address: "", formality: "informal" };
@@ -476,7 +477,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "open_today":
       return mockTree(cmd, args) as T;
     case "settings_get":
-      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly } as T;
+      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly, model_only_while_charging: mockOnlyCharging } as T;
     case "settings_set":
       if (args.key === "language") mockLang = args.value as "tr" | "en" | null;
       else if (args.key === "theme") mockTheme = args.value as ThemePref;
@@ -485,7 +486,8 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       else if (args.key === "formality") mockPersona.formality = args.value as "informal" | "formal";
       else if (args.key === "capture_target") mockCaptureTarget = args.value as "today" | "inbox";
       else if (args.key === "notes_only") [mockNotesOnly, mockOtherDeviceAnswered] = [Boolean(args.value), true];
-      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly } as T;
+      else if (args.key === "model_only_while_charging") mockOnlyCharging = Boolean(args.value);
+      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly, model_only_while_charging: mockOnlyCharging } as T;
     case "alarm_status":
       return mockAlarms as T;
     case "request_notification_permission":
