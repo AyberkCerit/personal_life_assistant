@@ -5,6 +5,7 @@ pub mod capture_cmds;
 mod commands;
 mod errors;
 pub mod fileops_cmds;
+pub mod headless;
 pub mod indexer;
 pub mod links_cmds;
 pub mod media_cmds;

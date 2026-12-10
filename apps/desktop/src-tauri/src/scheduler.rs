@@ -30,6 +30,45 @@ const LATE_AFTER_MINUTES: i64 = 5;
 /// A block missing this long, with nothing pointing at it, is deleted (owner decision 2026-10-13).
 const PRUNE_MISSING_AFTER_DAYS: i64 = 60;
 
+/// How the daily maintenance went (`maintain`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Maintenance {
+    /// Backed up and pruned.
+    Done,
+    /// A backup waits to be restored: nothing was copied, nothing failed; tried again later.
+    Held,
+    /// The backup failed; `attempts` today so far (FR-SCH-015 shows the second).
+    Failed { reason: String, attempts: i64 },
+}
+
+/// The daily maintenance: this device's heartbeat, the backup, then pruning. The scheduler runs it
+/// when the user is away; on Android a background worker does (mobile plan Task 2.12).
+pub fn maintain(conn: &Connection, vault_root: &std::path::Path, device: Option<&pla_core::device::Device>, now: DateTime<FixedOffset>) -> Maintenance {
+    if let Some(device) = device {
+        // still in use: another device sharing this vault does not offer to take its data over
+        if let Err(e) = pla_core::device::write_heartbeat(vault_root, device, now) {
+            crate::applog::error(&format!("writing the device heartbeat failed: {e}"));
+        }
+    }
+    match backup(conn, vault_root, now.date_naive(), device.map(|d| d.short_id())) {
+        Ok(_) => {
+            let _ = record_success(conn, DAILY, now);
+            // after the backup, so the night's copy still has what goes (owner decision 2026-10-13)
+            if let Err(e) = pla_core::pipeline::blocks::prune_missing(conn, now, PRUNE_MISSING_AFTER_DAYS) {
+                crate::applog::error(&format!("pruning missing blocks failed: {e}"));
+            }
+            Maintenance::Done
+        }
+        Err(pla_core::jobs::JobError::Held) => Maintenance::Held,
+        Err(e) => {
+            // stored as a code: the settings screen says it in PLA's language (M6 translations)
+            let reason = crate::errors::ue(e);
+            let attempts = record_failure(conn, DAILY, now, &reason).unwrap_or(MAX_ATTEMPTS_PER_DAY);
+            Maintenance::Failed { reason, attempts }
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SchedCommand {
     Done(String),
@@ -200,26 +239,10 @@ impl Scheduler {
 
     /// The backup, then pruning. `false` when the backup is held (a restore offer waits): nothing ran.
     fn run_maintenance(&mut self, now: DateTime<FixedOffset>) -> bool {
-        if let Some(device) = &self.device {
-            // still in use: another device sharing this vault does not offer to take its data over
-            if let Err(e) = pla_core::device::write_heartbeat(&self.vault_root, device, now) {
-                crate::applog::error(&format!("writing the device heartbeat failed: {e}"));
-            }
-        }
-        match backup(&self.conn, &self.vault_root, now.date_naive(), self.device.as_ref().map(|d| d.short_id())) {
-            Ok(_) => {
-                let _ = record_success(&self.conn, DAILY, now);
-                // after the backup, so the night's copy still has what goes (owner decision 2026-10-13)
-                if let Err(e) = pla_core::pipeline::blocks::prune_missing(&self.conn, now, PRUNE_MISSING_AFTER_DAYS) {
-                    crate::applog::error(&format!("pruning missing blocks failed: {e}"));
-                }
-            }
-            // a backup waits to be restored: nothing is copied, nothing failed; tried again later
-            Err(pla_core::jobs::JobError::Held) => return false,
-            Err(e) => {
-                // stored as a code: the settings screen says it in PLA's language (M6 translations)
-                let reason = crate::errors::ue(e);
-                let attempts = record_failure(&self.conn, DAILY, now, &reason).unwrap_or(MAX_ATTEMPTS_PER_DAY);
+        match maintain(&self.conn, &self.vault_root, self.device.as_ref(), now) {
+            Maintenance::Held => return false,
+            Maintenance::Done => {}
+            Maintenance::Failed { reason, attempts } => {
                 if attempts >= MAX_ATTEMPTS_PER_DAY {
                     self.notifier.problem(&reason);
                 }
