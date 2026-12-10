@@ -1,0 +1,354 @@
+//! Headless entry points (mobile spec §5.2-4, MOB-PLT-003, -004): what Android's alarm receivers
+//! and workers call without the web view. Each opens the process's one session if it is not open
+//! (`session::open_if_needed`) and works on it; the window, if it comes, joins the same session.
+//!
+//! The work itself is in plain functions on a `pla.db` connection, compiled and tested on every
+//! platform; only the JNI wrappers at the end are Android's. No gate starts a model (İK-19): in M2
+//! extraction waits in the queue for the app to be in front.
+
+use chrono::{DateTime, FixedOffset, TimeDelta};
+use pla_core::pipeline::write_tx;
+use pla_core::reminders::local_minute;
+use rusqlite::Connection;
+use serde::Serialize;
+
+use crate::errors::ue;
+use crate::scheduler::Maintenance;
+use crate::session::{self, SessionPaths};
+
+/// A reminder the phone should ring for. `at` is the local wall-clock minute (`YYYY-MM-DDTHH:MM`),
+/// as PLA stores it: Android turns it into an instant in the zone it is in when it sets the alarm,
+/// so a time-zone change only needs the alarms set again (MOB-NTF-004).
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Alarm {
+    pub task_id: String,
+    pub at: String,
+    pub title: String,
+}
+
+/// The reminder's buttons (MOB-NTF-002).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ReminderAction {
+    Done,
+    Snooze10,
+}
+
+impl ReminderAction {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "done" => Some(Self::Done),
+            "snooze" => Some(Self::Snooze10),
+            _ => None,
+        }
+    }
+}
+
+/// What a background run did.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct JobsReport {
+    /// The daily maintenance: `done`, `held` (a restore offer waits), `failed` or `not_due`.
+    pub maintenance: &'static str,
+    /// Notes waiting for extraction, which needs the model: left for the app in front (İK-19).
+    pub extraction_waiting: usize,
+}
+
+/// Today's routine tasks first (MOB-NTF-008: the app may not have been opened today), then every
+/// open reminder not shown yet up to `now + horizon`; one already due comes too, so the phone
+/// rings for it at once. Rolling is idempotent: a routine's task id comes from its date.
+pub fn next_alarms(conn: &mut Connection, horizon: TimeDelta, now: DateTime<FixedOffset>) -> rusqlite::Result<Vec<Alarm>> {
+    let tx = write_tx(conn)?;
+    pla_core::routines::roll(&tx, now.date_naive(), now)?;
+    tx.commit()?;
+    conn.prepare(
+        "SELECT task_id, notify_at, title FROM task
+         WHERE status = 'open' AND notify_at IS NOT NULL AND notified_at IS NULL AND notify_at <= ?1
+         ORDER BY notify_at, created_at",
+    )?
+    .query_map([local_minute(now + horizon)], |r| Ok(Alarm { task_id: r.get(0)?, at: r.get(1)?, title: r.get(2)? }))?
+    .collect()
+}
+
+/// Done or Snooze from the notification, with the app closed (MOB-NTF-002).
+pub fn reminder_action(conn: &mut Connection, task_id: &str, action: ReminderAction, now: DateTime<FixedOffset>) -> Result<(), String> {
+    let tx = write_tx(conn).map_err(ue)?;
+    match action {
+        ReminderAction::Done => pla_core::reminders::complete(&tx, task_id, now),
+        ReminderAction::Snooze10 => pla_core::reminders::snooze(&tx, task_id, now),
+    }
+    .map_err(crate::task_cmds::task_code)?;
+    tx.commit().map_err(ue)
+}
+
+/// The model-free jobs of a background run (İK-19): the daily maintenance when it is due. A job a
+/// killed process left half done is taken over through the queue's claim (migration 011).
+pub fn run_pending_jobs(
+    conn: &Connection,
+    vault_root: &std::path::Path,
+    device: Option<&pla_core::device::Device>,
+    now: DateTime<FixedOffset>,
+) -> rusqlite::Result<JobsReport> {
+    let maintenance = if pla_core::jobs::maintenance_due(conn, now.date_naive())? {
+        match crate::scheduler::maintain(conn, vault_root, device, now) {
+            Maintenance::Done => "done",
+            Maintenance::Held => "held",
+            Maintenance::Failed { .. } => "failed",
+        }
+    } else {
+        "not_due"
+    };
+    let extraction_waiting: i64 = conn.query_row("SELECT COUNT(*) FROM extraction_queue", [], |r| r.get(0))?;
+    Ok(JobsReport { maintenance, extraction_waiting: extraction_waiting as usize })
+}
+
+/// Opens the session on the vault in PLA's settings, unless it is open.
+fn open(now: DateTime<FixedOffset>) -> Result<(), String> {
+    if session::shared().lock().expect("session lock").is_some() {
+        return Ok(());
+    }
+    let app_root = crate::commands::app_root()?;
+    let settings = pla_core::settings::load_settings(&app_root).map_err(ue)?.settings;
+    let vault = settings.vault_path.ok_or_else(|| "no_vault".to_owned())?;
+    session::open_if_needed(&SessionPaths { app_root, vault }, now)
+}
+
+/// The settings of this process's PLA, for the gates that follow them.
+fn settings() -> Result<pla_core::settings::AppSettings, String> {
+    Ok(pla_core::settings::load_settings(&crate::commands::app_root()?).map_err(ue)?.settings)
+}
+
+/// `next_alarms` on the process's session. None while the user chose notes only on a vault
+/// another device also uses (MOB-VLT-006).
+pub fn gate_next_alarms(horizon: TimeDelta, now: DateTime<FixedOffset>) -> Result<Vec<Alarm>, String> {
+    if settings()?.notes_only {
+        return Ok(Vec::new());
+    }
+    open(now)?;
+    let guard = session::shared().lock().expect("session lock");
+    let session = guard.as_ref().ok_or("no_vault")?;
+    let alarms = next_alarms(&mut session.db.lock().expect("db lock"), horizon, now).map_err(ue)?;
+    session::emit("tasks-changed", ()); // a routine task may have come
+    Ok(alarms)
+}
+
+/// `reminder_action` on the process's session.
+pub fn gate_reminder_action(task_id: &str, action: ReminderAction, now: DateTime<FixedOffset>) -> Result<(), String> {
+    open(now)?;
+    let guard = session::shared().lock().expect("session lock");
+    let session = guard.as_ref().ok_or("no_vault")?;
+    reminder_action(&mut session.db.lock().expect("db lock"), task_id, action, now)?;
+    session::emit("tasks-changed", ());
+    Ok(())
+}
+
+/// `run_pending_jobs` on the process's session.
+pub fn gate_run_pending_jobs(now: DateTime<FixedOffset>) -> Result<JobsReport, String> {
+    open(now)?;
+    let device = pla_core::device::Device::load_or_create(&crate::commands::app_root()?).ok();
+    let guard = session::shared().lock().expect("session lock");
+    let session = guard.as_ref().ok_or("no_vault")?;
+    let report = run_pending_jobs(&session.db.lock().expect("db lock"), &session.vault.root, device.as_ref(), now).map_err(ue)?;
+    if report.maintenance != "not_due" {
+        session::emit("backup-changed", ());
+    }
+    Ok(report)
+}
+
+/// The JNI side: `dev.ayberkcerit.pla.Headless` (gen/android). Answers are JSON:
+/// `{"ok": ...}` or `{"error": "<code>"}`.
+#[cfg(target_os = "android")]
+mod jni_gates {
+    use super::*;
+    use jni::objects::{JClass, JString};
+    use jni::sys::{jlong, jstring};
+    use jni::JNIEnv;
+
+    /// Without the window `setup` never ran: PLA's folders go to the app's data folder, exactly
+    /// where `setup` puts them (Tauri's `app_data_dir` is `Context.getDataDir()`).
+    fn ensure_app_data(env: &mut JNIEnv, data_dir: &JString) {
+        if std::env::var_os("APPDATA").is_some() {
+            return;
+        }
+        if let Ok(dir) = env.get_string(data_dir) {
+            let dir: String = dir.into();
+            std::env::set_var("APPDATA", &dir);
+            std::env::set_var("LOCALAPPDATA", &dir);
+        }
+    }
+
+    fn answer<T: Serialize>(env: &mut JNIEnv, result: Result<T, String>) -> jstring {
+        let json = match result {
+            Ok(value) => serde_json::json!({ "ok": value }),
+            Err(error) => {
+                crate::applog::error(&format!("headless: {error}"));
+                serde_json::json!({ "error": error })
+            }
+        };
+        env.new_string(json.to_string()).map(|s| s.into_raw()).unwrap_or(std::ptr::null_mut())
+    }
+
+    fn now() -> DateTime<FixedOffset> {
+        chrono::Local::now().fixed_offset()
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_nextAlarms(mut env: JNIEnv, _class: JClass, data_dir: JString, horizon_minutes: jlong) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let result = gate_next_alarms(TimeDelta::minutes(horizon_minutes), now());
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_reminderAction(
+        mut env: JNIEnv,
+        _class: JClass,
+        data_dir: JString,
+        task_id: JString,
+        action: JString,
+    ) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let task_id: Option<String> = env.get_string(&task_id).ok().map(Into::into);
+        let action: Option<String> = env.get_string(&action).ok().map(Into::into);
+        let result = match (task_id, action.as_deref().and_then(ReminderAction::parse)) {
+            (Some(id), Some(action)) => gate_reminder_action(&id, action, now()),
+            _ => Err("bad_arguments".to_owned()),
+        };
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_runPendingJobs(mut env: JNIEnv, _class: JClass, data_dir: JString) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let result = gate_run_pending_jobs(now());
+        answer(&mut env, result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pla_core::db::open_databases;
+    use pla_core::extraction::Weekday;
+    use pla_core::routines::RoutineDay;
+    use pla_core::tasks::{add_task, TaskInput};
+    use rusqlite::params;
+
+    fn at(s: &str) -> DateTime<FixedOffset> {
+        DateTime::parse_from_rfc3339(s).unwrap()
+    }
+
+    fn setup() -> (tempfile::TempDir, Connection) {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = open_databases(tmp.path()).unwrap().pla;
+        (tmp, conn)
+    }
+
+    /// A routine every Wednesday at 09:00, the way the pipeline stores one.
+    fn wednesday_routine(conn: &Connection) {
+        let days = serde_json::to_string(&[RoutineDay { day: Weekday::Wed, time: Some("09:00".into()) }]).unwrap();
+        conn.execute(
+            "INSERT INTO routine (routine_id, title, days_json, origin, created_at, updated_at) VALUES ('r1', 'Spor', ?1, 'extracted', ?2, ?2)",
+            params![days, "2026-12-01T08:00:00+03:00"],
+        )
+        .unwrap();
+    }
+
+    fn reminder(conn: &Connection, title: &str, date: &str, time: &str) -> String {
+        let input = TaskInput { title: title.into(), date: Some(date.into()), time: Some(time.into()), remind: Some(true), ..Default::default() };
+        add_task(conn, &input, at("2026-12-09T08:00:00+03:00")).unwrap()
+    }
+
+    fn routine_tasks(conn: &Connection) -> i64 {
+        conn.query_row("SELECT COUNT(*) FROM task WHERE routine_id = 'r1'", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn next_alarms_rolls_routines_first() {
+        let (_t, mut conn) = setup();
+        wednesday_routine(&conn);
+        assert_eq!(routine_tasks(&conn), 0, "the app was not opened today");
+        // Wednesday 2026-12-09, 00:05: the day-change alarm
+        let alarms = next_alarms(&mut conn, TimeDelta::hours(24), at("2026-12-09T00:05:00+03:00")).unwrap();
+        assert!(routine_tasks(&conn) >= 1);
+        assert_eq!(alarms.len(), 1);
+        assert_eq!((alarms[0].at.as_str(), alarms[0].title.as_str()), ("2026-12-09T09:00", "Spor"));
+    }
+
+    #[test]
+    fn next_alarms_twice_on_the_same_day_creates_routine_tasks_once() {
+        // Review Focus 4: the day-change alarm and a boot on the same day
+        let (_t, mut conn) = setup();
+        wednesday_routine(&conn);
+        let first = next_alarms(&mut conn, TimeDelta::hours(24), at("2026-12-09T00:05:00+03:00")).unwrap();
+        let tasks = routine_tasks(&conn);
+        let second = next_alarms(&mut conn, TimeDelta::hours(24), at("2026-12-09T00:06:00+03:00")).unwrap();
+        assert_eq!(routine_tasks(&conn), tasks);
+        assert_eq!(first, second, "the same alarms, each once");
+    }
+
+    #[test]
+    fn next_alarms_stop_at_the_horizon_and_skip_shown_ones() {
+        let (_t, mut conn) = setup();
+        let soon = reminder(&conn, "İlaç", "2026-12-09", "10:00");
+        let shown = reminder(&conn, "Su", "2026-12-09", "09:00");
+        reminder(&conn, "Fatura", "2026-12-12", "10:00");
+        pla_core::reminders::mark_notified(&conn, &shown, "2026-12-09T09:00", at("2026-12-09T09:00:00+03:00")).unwrap();
+        let alarms = next_alarms(&mut conn, TimeDelta::hours(24), at("2026-12-09T09:30:00+03:00")).unwrap();
+        assert_eq!(alarms.iter().map(|a| a.task_id.clone()).collect::<Vec<_>>(), vec![soon]);
+    }
+
+    #[test]
+    fn reminder_done_marks_the_task_without_ui() {
+        let (_t, mut conn) = setup();
+        let id = reminder(&conn, "İlaç", "2026-12-09", "10:00");
+        reminder_action(&mut conn, &id, ReminderAction::Done, at("2026-12-09T10:01:00+03:00")).unwrap();
+        let status: String = conn.query_row("SELECT status FROM task WHERE task_id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(status, "done");
+        assert!(next_alarms(&mut conn, TimeDelta::hours(24), at("2026-12-09T10:02:00+03:00")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn snooze_moves_notify_at_by_ten_minutes() {
+        let (_t, mut conn) = setup();
+        let id = reminder(&conn, "İlaç", "2026-12-09", "10:00");
+        pla_core::reminders::mark_notified(&conn, &id, "2026-12-09T10:00", at("2026-12-09T10:00:00+03:00")).unwrap();
+        reminder_action(&mut conn, &id, ReminderAction::Snooze10, at("2026-12-09T10:03:00+03:00")).unwrap();
+        let alarms = next_alarms(&mut conn, TimeDelta::hours(1), at("2026-12-09T10:03:00+03:00")).unwrap();
+        assert_eq!(alarms, vec![Alarm { task_id: id, at: "2026-12-09T10:13".into(), title: "İlaç".into() }]);
+    }
+
+    #[test]
+    fn an_unknown_task_is_an_error_not_a_crash() {
+        let (_t, mut conn) = setup();
+        assert!(reminder_action(&mut conn, "gone", ReminderAction::Snooze10, at("2026-12-09T10:03:00+03:00")).is_err());
+        assert_eq!(ReminderAction::parse("later"), None);
+    }
+
+    #[test]
+    fn run_pending_jobs_without_model_leaves_extraction_queued() {
+        let vault = tempfile::tempdir().unwrap();
+        let data = vault.path().join(".data");
+        std::fs::create_dir_all(&data).unwrap();
+        let conn = open_databases(&data).unwrap().pla;
+        pla_core::pipeline::enqueue(&conn, "Inbox/a.md", at("2026-12-09T08:00:00+03:00")).unwrap();
+        let report = run_pending_jobs(&conn, vault.path(), None, at("2026-12-09T03:00:00+03:00")).unwrap();
+        assert_eq!(report.extraction_waiting, 1, "no model in the background: the note waits");
+        assert_eq!(report.maintenance, "done");
+        let again = run_pending_jobs(&conn, vault.path(), None, at("2026-12-09T04:00:00+03:00")).unwrap();
+        assert_eq!(again.maintenance, "not_due", "once a day");
+    }
+
+    #[test]
+    fn a_job_killed_midway_resumes_without_duplicate_items() {
+        // MOB-PLT-004: a worker that died holding a note leaves its claim; the next one takes the
+        // note over once the claim ran out, and nobody takes it twice meanwhile
+        let (_t, conn) = setup();
+        pla_core::pipeline::enqueue(&conn, "Inbox/a.md", at("2026-12-09T08:00:00+03:00")).unwrap();
+        let lease = TimeDelta::minutes(10);
+        let dead = pla_core::pipeline::claim_next(&conn, "worker-1", lease, at("2026-12-09T08:00:00+03:00")).unwrap();
+        assert_eq!(dead.as_deref(), Some("Inbox/a.md"));
+        assert_eq!(pla_core::pipeline::claim_next(&conn, "worker-2", lease, at("2026-12-09T08:05:00+03:00")).unwrap(), None);
+        let next = pla_core::pipeline::claim_next(&conn, "worker-2", lease, at("2026-12-09T08:11:00+03:00")).unwrap();
+        assert_eq!(next.as_deref(), Some("Inbox/a.md"));
+        assert_eq!(pla_core::pipeline::claim_next(&conn, "worker-3", lease, at("2026-12-09T08:12:00+03:00")).unwrap(), None, "one owner at a time");
+    }
+}
