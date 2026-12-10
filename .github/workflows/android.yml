@@ -76,6 +76,12 @@ jobs:
         working-directory: apps/desktop
         run: npx tauri android build --target aarch64 --debug --apk
 
+      # Kotlin unit tests of the app (plain JVM classes, mobile plan Task 2.13); the build above
+      # prepared the Gradle project
+      - name: Kotlin unit tests
+        working-directory: apps/desktop/src-tauri/gen/android
+        run: ./gradlew :app:testUniversalDebugUnitTest --no-daemon
+
       - name: Check alignment and size
         run: |
           set -o pipefail

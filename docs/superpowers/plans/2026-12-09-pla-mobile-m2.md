@@ -279,11 +279,13 @@ Gizlilik politikası, Data safety, Health apps ve `MANAGE_EXTERNAL_STORAGE` beya
 - Modify: `apps/desktop/src-tauri/src/scheduler.rs` (Android'de `Notifier::reminder`/`missed` bildirim göstermez; tek kaynak `AlarmManager`, MOB-NTF-007)
 - Create: `apps/desktop/src/lib/mobile/AlarmPermission.svelte` (exact alarm izni yoksa etkisini anlatır, ayara götürür; izin yoksa inexact `setWindow` ile devam)
 
-- [ ] **Step 1: Failing tests (Rust)** — `android_notifier_shows_nothing` (`cfg(test)` sahte platformla), `missed_reminders_are_listed_once_on_next_start` (FR-TSK-016 aynen). **Kotlin birim testleri** (`app/src/test/`, Robolectric yok, saf sınıflar): `alarms_in_the_same_minute_share_one_group`, `inexact_window_is_used_without_permission`.
-- [ ] **Step 2:** FAIL → uygula → `cargo test`, `./gradlew :app:testDebugUnitTest` PASS.
-- [ ] **Step 3:** `POST_NOTIFICATIONS` ilk açılışta değil, ilk hatırlatıcılı görev kaydedilince açıklamayla istenir (MOB-NTF-005).
+- [x] **Step 1: Failing tests (Rust)** — `android_notifier_shows_nothing` (`cfg(test)` sahte platformla), `missed_reminders_are_listed_once_on_next_start` (FR-TSK-016 aynen). **Kotlin birim testleri** (`app/src/test/`, Robolectric yok, saf sınıflar): `alarms_in_the_same_minute_share_one_group`, `inexact_window_is_used_without_permission`.
+- [x] **Step 2:** FAIL → uygula → `cargo test`, `./gradlew :app:testDebugUnitTest` PASS.
+- [x] **Step 3:** `POST_NOTIFICATIONS` ilk açılışta değil, ilk hatırlatıcılı görev kaydedilince açıklamayla istenir (MOB-NTF-005).
 - [ ] **Step 4:** Telefonda (Ayberk'e sorulur): uygulamayı `am force-stop` ile kapat, 2 dk sonraya hatırlatıcı → bildirim gelir; Done uygulamayı açmadan görevi kapatır; telefonu yeniden başlat → bekleyen alarm yine gelir; saat dilimini değiştir → alarm doğru yerel saatte.
-- [ ] **Step 5:** Commit: `feat(android): deliver reminders with AlarmManager while the app is closed`
+- [x] **Step 5:** Commit: `feat(android): deliver reminders with AlarmManager while the app is closed`
+
+> Uygulandı (2026-12-10, telefon denemesi bekliyor): aynı anda tek hatırlatıcı alarmı kurulur, en yakın hatırlatıcıya; çalınca `ReminderReceiver` `Headless.takeDueReminders` ile o an vadesi gelenleri alır (her biri `notified_at` ile işaretlenir, bir kez gösterilir; aynı dakikadakiler bir grup), sonra bir sonrakini kurar. Bu sayede silinen/taşınan görevin eski alarmı boş çalar, iptal listesi tutulmaz. `DayChangeReceiver` ayrı sınıf değil: `RescheduleReceiver` `DAY_CHANGE` eylemini de karşılar (00:05, pencereli). Android'de masaüstü zamanlayıcısı hatırlatıcı göstermez (`Scheduler::with_alarm_manager`); her 30 s'de yaklaşan alarmlar değiştiyse `pla-android-alarms` plugin'iyle `REARM` yayını gönderir; uygulama arka plana geçerken (`onStop`) de kurulur. Bildirim metinleri Rust'tan PLA'nın dilinde gelir. İzinler: `pla-android-alarms` plugin'i (`alarm_status`, `request_notification_permission`, `open_exact_alarm_settings`); `AlarmPermission.svelte` ilk hatırlatıcı varken bir kez sorar (önce bildirim, sonra tam saatli alarm), "Şimdi değil" de cevap sayılır. Plandaki `android_notifier_shows_nothing` yerine `android_scheduler_leaves_reminders_to_the_alarms` ve `the_phone_hears_of_changed_alarms_once`; `missed_reminders_are_listed_once_on_next_start` masaüstünde zaten var. Kotlin birim testleri (`AlarmPlanTest`) CI'da APK'dan sonra `testUniversalDebugUnitTest` ile koşar.
 
 ### Task 2.14: Eşzamanlılık ve manifest denetimi [M2b, MOB-PLT-007, -008, -010]
 

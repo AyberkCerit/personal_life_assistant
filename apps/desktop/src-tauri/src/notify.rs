@@ -299,6 +299,12 @@ impl Notifier for AppNotifier {
     fn backup_changed(&self) {
         crate::session::emit("backup-changed", ());
     }
+
+    /// Android: the phone's alarm follows the reminders (mobile plan Task 2.13).
+    fn alarms_changed(&self, _alarms: &[crate::headless::Alarm]) {
+        #[cfg(target_os = "android")]
+        crate::alarm_cmds::rearm();
+    }
 }
 
 /// Tells the user the model is ready when they cannot see the window (model-manager spec § 5).

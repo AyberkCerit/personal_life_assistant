@@ -288,6 +288,10 @@ pub(crate) fn start_session(
     if let Some(device) = device {
         scheduler = scheduler.with_device(device);
     }
+    // MOB-NTF-007: on the phone AlarmManager shows the reminders, the scheduler only follows them
+    if cfg!(target_os = "android") {
+        scheduler = scheduler.with_alarm_manager();
+    }
     let pending = scheduler.pending();
     let scheduler = scheduler.spawn(std::time::Duration::from_secs(30));
     // Toast buttons send to `cmd_tx`; forward them to the scheduler thread.

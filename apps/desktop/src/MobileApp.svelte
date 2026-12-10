@@ -22,6 +22,8 @@
   import { captureSteps, newNoteTitle } from "./lib/captures";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
   import OtherDeviceBanner from "./lib/mobile/OtherDeviceBanner.svelte";
+  import AlarmPermission from "./lib/mobile/AlarmPermission.svelte";
+  import { alarmAsk, readAnswered, withAnswered, type AlarmAsk } from "./lib/alarmPermission";
   import Settings from "./lib/Settings.svelte";
   import RestoreDialog from "./lib/RestoreDialog.svelte";
   import Editor from "./lib/Editor.svelte";
@@ -68,6 +70,10 @@
   // MOB-VLT-006: other PLA devices using this vault, until the user answers the warning
   let otherDevices = $state<OtherDevice[]>([]);
   let answeringOtherDevice = $state(false);
+  // MOB-NTF-005, -006: what the reminders still need from the phone, once one exists
+  let alarmCard = $state<AlarmAsk | null>(null);
+  let answeringAlarm = $state(false);
+  const ALARM_ASKS = "pla.alarmAsks";
   let vaultInAppData = $state(false);
   let tasksVersion = $state(0);
   let panelEdits = $state(0);
@@ -282,6 +288,42 @@
       otherDevices = await api.otherDevices();
     } catch (e) {
       error = failure(e);
+    }
+  }
+
+  async function checkAlarms() {
+    try {
+      const status = await api.alarmStatus();
+      if (status.notifications && status.exact) {
+        alarmCard = null;
+        return;
+      }
+      const lists = await Promise.all([api.listTasks("today"), api.listTasks("upcoming")]);
+      const hasReminder = lists.flat().some((task) => task.status === "open" && task.notify_at !== null);
+      alarmCard = alarmAsk(status, hasReminder, readAnswered(localStorage.getItem(ALARM_ASKS)));
+    } catch {
+      alarmCard = null; // the reminders still work as far as the phone lets them; nothing to say
+    }
+  }
+
+  // a task saved here, or one the scheduler changed: the first reminder brings the question
+  $effect(() => {
+    void (tasksVersion + panelEdits);
+    if (vaultPath) void checkAlarms();
+  });
+
+  async function answerAlarm(allow: boolean) {
+    const ask = alarmCard;
+    if (!ask) return;
+    answeringAlarm = true;
+    try {
+      if (allow) await (ask === "notifications" ? api.requestNotifications() : api.openExactAlarmSettings());
+      localStorage.setItem(ALARM_ASKS, withAnswered(readAnswered(localStorage.getItem(ALARM_ASKS)), ask));
+      await checkAlarms();
+    } catch (e) {
+      error = failure(e);
+    } finally {
+      answeringAlarm = false;
     }
   }
 
@@ -571,6 +613,7 @@
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
       {#if error}<ErrorBanner {error} />{/if}
       {#if otherDevices.length > 0}<OtherDeviceBanner devices={otherDevices} busy={answeringOtherDevice} onAnswer={(n) => void answerOtherDevice(n)} />{/if}
+      {#if alarmCard}<AlarmPermission ask={alarmCard} busy={answeringAlarm} onAllow={() => void answerAlarm(true)} onLater={() => void answerAlarm(false)} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
       {#if storageMode === "app"}<Banner kind="warning" icon={CircleAlert}>{t("mobile.appStorage.banner")}</Banner>{/if}
     </div>

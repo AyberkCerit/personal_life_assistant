@@ -8,7 +8,7 @@
 
 use chrono::{DateTime, FixedOffset, TimeDelta};
 use pla_core::pipeline::write_tx;
-use pla_core::reminders::local_minute;
+use pla_core::reminders::{local_minute, DueReminder};
 use rusqlite::Connection;
 use serde::Serialize;
 
@@ -59,6 +59,11 @@ pub fn next_alarms(conn: &mut Connection, horizon: TimeDelta, now: DateTime<Fixe
     let tx = write_tx(conn)?;
     pla_core::routines::roll(&tx, now.date_naive(), now)?;
     tx.commit()?;
+    upcoming(conn, horizon, now)
+}
+
+/// The reminders `next_alarms` returns, without rolling: what the scheduler compares on each tick.
+pub fn upcoming(conn: &Connection, horizon: TimeDelta, now: DateTime<FixedOffset>) -> rusqlite::Result<Vec<Alarm>> {
     conn.prepare(
         "SELECT task_id, notify_at, title FROM task
          WHERE status = 'open' AND notify_at IS NOT NULL AND notified_at IS NULL AND notify_at <= ?1
@@ -66,6 +71,18 @@ pub fn next_alarms(conn: &mut Connection, horizon: TimeDelta, now: DateTime<Fixe
     )?
     .query_map([local_minute(now + horizon)], |r| Ok(Alarm { task_id: r.get(0)?, at: r.get(1)?, title: r.get(2)? }))?
     .collect()
+}
+
+/// The alarm rang: the reminders due now, each marked shown so it is shown once (MOB-NTF-007)
+/// and the in-app list knows it. An alarm for a task done, moved or deleted since finds nothing.
+pub fn take_due(conn: &mut Connection, now: DateTime<FixedOffset>) -> rusqlite::Result<Vec<DueReminder>> {
+    let tx = write_tx(conn)?;
+    let due = pla_core::reminders::due_reminders(&tx, now)?;
+    for r in &due {
+        pla_core::reminders::mark_notified(&tx, &r.task_id, &r.notify_at, now)?;
+    }
+    tx.commit()?;
+    Ok(due)
 }
 
 /// Done or Snooze from the notification, with the app closed (MOB-NTF-002).
@@ -107,6 +124,8 @@ fn open(now: DateTime<FixedOffset>) -> Result<(), String> {
     }
     let app_root = crate::commands::app_root()?;
     let settings = pla_core::settings::load_settings(&app_root).map_err(ue)?.settings;
+    // without the window `setup` did not set the language the notifications speak
+    crate::notify::set_ui_language(settings.language.as_deref());
     let vault = settings.vault_path.ok_or_else(|| "no_vault".to_owned())?;
     session::open_if_needed(&SessionPaths { app_root, vault }, now)
 }
@@ -128,6 +147,32 @@ pub fn gate_next_alarms(horizon: TimeDelta, now: DateTime<FixedOffset>) -> Resul
     let alarms = next_alarms(&mut session.db.lock().expect("db lock"), horizon, now).map_err(ue)?;
     session::emit("tasks-changed", ()); // a routine task may have come
     Ok(alarms)
+}
+
+/// What the phone shows for a rung alarm, in PLA's language (FR-SET-012).
+#[derive(Debug, Serialize)]
+pub struct DueNow {
+    pub reminders: Vec<DueReminder>,
+    /// The notification channel's name and the two buttons.
+    pub channel: &'static str,
+    pub done: &'static str,
+    pub snooze: &'static str,
+}
+
+/// `take_due` on the process's session.
+pub fn gate_take_due(now: DateTime<FixedOffset>) -> Result<DueNow, String> {
+    let reminders = if settings()?.notes_only {
+        Vec::new()
+    } else {
+        open(now)?;
+        let guard = session::shared().lock().expect("session lock");
+        let session = guard.as_ref().ok_or("no_vault")?;
+        let due = take_due(&mut session.db.lock().expect("db lock"), now).map_err(ue)?;
+        session::emit("tasks-changed", ());
+        due
+    };
+    let s = crate::notify::strings();
+    Ok(DueNow { reminders, channel: s.reminder, done: s.done, snooze: s.snooze })
 }
 
 /// `reminder_action` on the process's session.
@@ -194,6 +239,13 @@ mod jni_gates {
     pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_nextAlarms(mut env: JNIEnv, _class: JClass, data_dir: JString, horizon_minutes: jlong) -> jstring {
         ensure_app_data(&mut env, &data_dir);
         let result = gate_next_alarms(TimeDelta::minutes(horizon_minutes), now());
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_takeDueReminders(mut env: JNIEnv, _class: JClass, data_dir: JString) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let result = gate_take_due(now());
         answer(&mut env, result)
     }
 
@@ -294,6 +346,28 @@ mod tests {
         pla_core::reminders::mark_notified(&conn, &shown, "2026-12-09T09:00", at("2026-12-09T09:00:00+03:00")).unwrap();
         let alarms = next_alarms(&mut conn, TimeDelta::hours(24), at("2026-12-09T09:30:00+03:00")).unwrap();
         assert_eq!(alarms.iter().map(|a| a.task_id.clone()).collect::<Vec<_>>(), vec![soon]);
+    }
+
+    #[test]
+    fn a_rung_alarm_shows_each_due_reminder_once() {
+        // Review Focus 4: two reminders in the same minute, and the alarm rings twice
+        let (_t, mut conn) = setup();
+        let a = reminder(&conn, "İlaç", "2026-12-09", "10:00");
+        let b = reminder(&conn, "Su", "2026-12-09", "10:00");
+        reminder(&conn, "Fatura", "2026-12-09", "11:00");
+        let due = take_due(&mut conn, at("2026-12-09T10:00:05+03:00")).unwrap();
+        assert_eq!(due.iter().map(|d| d.task_id.clone()).collect::<Vec<_>>(), vec![a, b]);
+        assert!(take_due(&mut conn, at("2026-12-09T10:00:30+03:00")).unwrap().is_empty());
+        let next = next_alarms(&mut conn, TimeDelta::hours(2), at("2026-12-09T10:01:00+03:00")).unwrap();
+        assert_eq!(next.iter().map(|a| a.title.as_str()).collect::<Vec<_>>(), vec!["Fatura"]);
+    }
+
+    #[test]
+    fn an_alarm_for_a_task_done_meanwhile_shows_nothing() {
+        let (_t, mut conn) = setup();
+        let id = reminder(&conn, "İlaç", "2026-12-09", "10:00");
+        pla_core::reminders::complete(&conn, &id, at("2026-12-09T09:00:00+03:00")).unwrap();
+        assert!(take_due(&mut conn, at("2026-12-09T10:00:00+03:00")).unwrap().is_empty());
     }
 
     #[test]
