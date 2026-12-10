@@ -27,6 +27,8 @@ pub struct ModelStatus {
     recommended: &'static catalog::CatalogEntry,
     download: Option<crate::model_download::DownloadState>,
     models_dir: Option<String>,
+    /// MOB-MDL-001: what this device can run (desktops are always class A).
+    device_class: models::device_class::DeviceClass,
 }
 
 pub(crate) fn describe_model(path: &Path, id: Option<&str>) -> Option<InstalledModel> {
@@ -135,6 +137,7 @@ pub fn model_status(state: State<AppState>) -> Result<ModelStatus, String> {
             crate::model_download::leftover(&dl::part_path(&dir, entry), entry.size)
         }),
         models_dir: models::models_dir().map(|d| d.to_string_lossy().into_owned()),
+        device_class: models::device_class::this_device(),
     })
 }
 

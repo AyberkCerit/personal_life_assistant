@@ -70,7 +70,9 @@ export type DownloadState =
   | { state: "done"; path: string };
 /** FR-MDL-008: a language model another tool (or an earlier PLA) left on this PC. */
 export interface FoundModel { path: string; name: string; source: "pla" | "ollama" | "lm_studio" | "hugging_face" | "gpt4_all" | "jan" | "llama_cpp"; size: number; architecture: string | null; size_label: string | null; recommended: boolean }
-export interface ModelStatus { installed: InstalledModel | null; recommended: CatalogEntry; download: DownloadState | null; models_dir: string | null }
+/** `device_class`: the mobile spec's §2.3 class (MOB-MDL-001); desktops are always "a". */
+export type DeviceClass = "a" | "b" | "c";
+export interface ModelStatus { installed: InstalledModel | null; recommended: CatalogEntry; download: DownloadState | null; models_dir: string | null; device_class: DeviceClass }
 export interface WizardDefaults { suggested_vault: string | null }
 /** The assistant's name ("" = PLA), what it calls the user ("" = nothing particular), sen or siz. */
 export interface Persona { name: string; address: string; formality: "informal" | "formal" }
