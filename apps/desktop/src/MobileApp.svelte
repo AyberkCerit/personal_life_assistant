@@ -16,7 +16,7 @@
   import type { MetricKind } from "./lib/metrics";
   import { fold } from "./lib/media";
   import type { Folders, TreeActions } from "./lib/tree";
-  import { TabHistory, fromState, toState, type MobileTab, type Screen } from "./lib/mobileNav";
+  import { TabHistory, fromState, sourceTarget, toState, type MobileTab, type Screen } from "./lib/mobileNav";
   import { editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
@@ -96,7 +96,8 @@
   let notesTab: ReturnType<typeof NotesTab> | undefined = $state();
   /** Re-creates the editor for the same note: a selection to show, or the quick capture. */
   let epoch = $state(0);
-  let reveal = $state<string | null>(null);
+  /** The block the open note shows selected: a source line or a backlink's line (MOB-UI-005). */
+  const reveal = $derived(screen.reveal);
   let atEnd = $state(false);
   const tabs = $derived(tabsFor(false));
   const notePath = $derived(editorPath(screen, todayPath));
@@ -152,14 +153,14 @@
   /** Every move saves the open note first; a note that cannot be saved keeps the screen. */
   async function navigate(step: () => Screen, again = false): Promise<boolean> {
     const before = screen;
+    const saved = nav.snapshot();
     const next = step();
     if (again || editorPath(next, todayPath) !== editorPath(before, todayPath)) {
       if (!(await leaveNote(editor?.close, (e) => (error = failure(e))))) {
-        nav.restore(before);
+        nav.rollback(saved);
         return false;
       }
     }
-    reveal = null;
     atEnd = false;
     if (again) epoch++;
     apply(next);
@@ -177,7 +178,14 @@
   }
 
   async function openNote(path: string, text: string | null = null) {
-    if (await navigate(() => nav.push(path), text !== null && path === notePath)) reveal = text;
+    await navigate(() => nav.push(path, text), text !== null && path === notePath);
+  }
+
+  /** An AI item's source line: the note in the Notes tab, block selected; back returns here. */
+  async function openSource(path: string, text: string | null) {
+    const target = sourceTarget({ note_path: path, block_text: text });
+    if (!target) return;
+    await navigate(() => nav.openSource(target.note, target.reveal), target.reveal !== null && target.note === notePath);
   }
 
   /** The top bar's back arrow: the same step as the system gesture. */
@@ -190,13 +198,13 @@
   /** One step back; false when it could not be taken (the open note could not be saved). */
   async function stepBack(): Promise<boolean> {
     const before = screen;
+    const saved = nav.snapshot();
     const r = nav.back();
     if (r === "exit") return true;
     if (editorPath(r, todayPath) !== editorPath(before, todayPath) && !(await leaveNote(editor?.close, (err) => (error = failure(err))))) {
-      nav.restore(before);
+      nav.rollback(saved);
       return false;
     }
-    reveal = null;
     atEnd = false;
     showLinks = false;
     screen = r;
@@ -622,7 +630,7 @@
     </div>
     <main class="content">
       {#if screen.tab === "today" && screen.note === null}
-        <TodayTasks version={tasksVersion} onOpenSource={(p, text) => void openNote(p, text)} onChanged={() => panelEdits++} />
+        <TodayTasks version={tasksVersion} onOpenSource={(p, text) => void openSource(p, text)} onChanged={() => panelEdits++} />
       {/if}
       {#if notePath !== null}
         {#key `${notePath}#${epoch}`}
@@ -660,7 +668,7 @@
         />
       {:else if screen.tab === "tasks"}
         <div class="panel">
-          <TaskPanel version={tasksVersion} onOpenSource={(p, text) => void openNote(p, text)} onChanged={() => panelEdits++} />
+          <TaskPanel version={tasksVersion} onOpenSource={(p, text) => void openSource(p, text)} onChanged={() => panelEdits++} />
         </div>
       {:else if screen.tab === "metrics"}
         <div class="panel">
@@ -669,7 +677,7 @@
             version={metricsVersion + tasksVersion}
             onQuick={() => (quickMetric = { record: null })}
             onEdit={(r) => (quickMetric = { record: r })}
-            onOpenSource={(p, text) => void openNote(p, text)}
+            onOpenSource={(p, text) => void openSource(p, text)}
           />
         </div>
       {/if}
