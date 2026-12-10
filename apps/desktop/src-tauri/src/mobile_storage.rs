@@ -122,7 +122,7 @@ pub fn mobile_setup_vault(app: AppHandle, state: State<AppState>, mode: StorageM
         return Err(own_code("no_app_storage", "", ""));
     }
     let path = vault_dir(mode, Path::new(&status.documents_dir), Path::new(&status.app_dir), &name);
-    crate::commands::setup_vault_at(&app, &state, &path, &lang)
+    crate::commands::setup_vault_at(&state, &path, &lang)
 }
 
 /// Whether the vault at `path` lost its storage (MOB-VLT-007): the page asks after a failed file
@@ -143,6 +143,7 @@ pub fn mobile_storage_lost(app: AppHandle, path: String) -> Result<Option<String
 /// the editor hears of it, the queue waits for quiet (FR-EXT-003), PLA's own saves stay quiet.
 /// Nothing is written to the vault. Returns how many notes went to the queue.
 #[tauri::command(async)]
+#[cfg_attr(not(target_os = "android"), allow(unused_variables))] // the storage check is Android's
 pub fn rescan_on_resume(app: AppHandle, state: State<AppState>) -> Result<usize, String> {
     let (vault, worker, reply) = {
         let guard = state.session.lock().expect("session lock");
@@ -157,7 +158,7 @@ pub fn rescan_on_resume(app: AppHandle, state: State<AppState>) -> Result<usize,
     };
     // a first sync of a large vault may still be running ahead of it; the page does not wait on it
     let Ok(changed) = reply.recv_timeout(std::time::Duration::from_secs(60)) else { return Ok(0) };
-    Ok(crate::watcher::apply(resume_changes(&vault, &changed, &state.self_writes), &worker, &app))
+    Ok(crate::watcher::apply(resume_changes(&vault, &changed, &state.self_writes), &worker))
 }
 
 /// The notes the index found changed, read as watcher events.

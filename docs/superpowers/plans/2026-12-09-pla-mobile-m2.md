@@ -248,9 +248,11 @@ Gizlilik politikası, Data safety, Health apps ve `MANAGE_EXTERNAL_STORAGE` beya
 **Interfaces:**
 - Produces: `pub fn shared() -> &'static Mutex<Option<Session>>` (`static SESSION: OnceLock<Mutex<Option<Session>>>`); `pub fn open_if_needed(paths: &SessionPaths, now: DateTime<FixedOffset>) -> Result<(), String>` (oturum varsa dokunmaz; yoksa `recovery::before_open`'ı süreç başına bir kez çağırıp açar); `pub struct SessionPaths { pub data_dir: PathBuf, pub vault: PathBuf }`
 
-- [ ] **Step 1: Failing tests** — `two_openers_share_one_session` (iki thread aynı anda `open_if_needed` → tek `Session`, tek DB yazma bağlantısı), `before_open_runs_once_per_process` (sayaçlı sahte), `open_while_a_session_exists_does_not_restore_pla_db`.
-- [ ] **Step 2:** FAIL → uygula → `cargo test -p pla-desktop session` PASS; tüm masaüstü testleri aynı sayıda PASS.
-- [ ] **Step 3:** Commit: `refactor(desktop): keep one session per process for every entry point`
+- [x] **Step 1: Failing tests** — `two_openers_share_one_session` (iki thread aynı anda `open_if_needed` → tek `Session`, tek DB yazma bağlantısı), `before_open_runs_once_per_process` (sayaçlı sahte), `open_while_a_session_exists_does_not_restore_pla_db`.
+- [x] **Step 2:** FAIL → uygula → `cargo test -p pla-desktop session` PASS; tüm masaüstü testleri aynı sayıda PASS.
+- [x] **Step 3:** Commit: `refactor(desktop): keep one session per process for every entry point`
+
+> Uygulandı (2026-12-10): `SESSION` bir `OnceLock` değil `static Mutex<Option<Session>>` (Mutex::new const); `AppState.session` aynı nesneye `&'static` başvuru, komutlar değişmedi. Oturum artık pencere istemiyor: olaylar `session::emit` ile gider, pencere `attach_ui` ile sonradan bağlanır; pencere yokken model ve gömme modeli kurulmaz (M2'de telefonda model yok, pencere sonradan gelince modelin nasıl katılacağı M3'te). `SessionPaths.data_dir` yerine `app_root` (veri dizini vault'tan türetiliyor). Ek: `session::hold_closed()` geri yükleme ve vault değişiminde oturum boşken başsız bir kapının `pla.db`'yi açmasını engeller (MOB-PLT-009); `begin` de `open_in` üzerinden açar. Kendi kayıtların listesi (`self_writes`) süreç başına tek.
 
 ### Task 2.12: JNI başsız kapıları [M2b-1, MOB-PLT-003, -004]
 

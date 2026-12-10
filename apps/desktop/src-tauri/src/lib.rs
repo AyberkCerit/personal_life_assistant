@@ -19,6 +19,7 @@ pub mod platform;
 pub mod qa_cmds;
 pub mod routine_cmds;
 pub mod scheduler;
+pub mod session;
 pub mod settings_screen;
 pub mod summary_cmds;
 pub mod task_cmds;
@@ -44,6 +45,8 @@ pub fn run() {
     let app = app.plugin(pla_android_storage::init());
     let app = app
         .setup(|app| {
+            // the session's events reach this window, whoever opened it (mobile spec §5.2)
+            session::attach_ui(app.handle());
             // An Android app process has no HOME or APPDATA, so PLA's own folders (settings,
             // databases, models, the server's pid file) go to the app's private data folder.
             // Set before anything reads them; nothing else runs yet. M2a decides the vault folder.
@@ -71,7 +74,7 @@ pub fn run() {
                 // no page loads until the window opens: the session starts here, so reminders,
                 // extraction and the weekly report run from sign-in on
                 use tauri::Manager;
-                if let Err(e) = commands::begin(app.handle(), &app.state::<commands::AppState>()) {
+                if let Err(e) = commands::begin(&app.state::<commands::AppState>()) {
                     eprintln!("PLA: the vault did not open at sign-in: {e}");
                 }
             } else {

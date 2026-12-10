@@ -5,7 +5,6 @@ use std::sync::mpsc::Sender;
 use std::sync::Arc;
 
 use pla_core::vault::Vault;
-use tauri::AppHandle;
 
 use super::SystemProbe;
 use crate::watcher::{watch, SelfWrites, WatchHandle};
@@ -146,14 +145,8 @@ fn read_power_supplies() -> Vec<(String, String)> {
 
 /// Watches the vault for edits made outside PLA; `None` when the OS refused the watch (the app
 /// then runs without live updates, as before).
-pub fn start_watcher(
-    vault: Vault,
-    own: Arc<SelfWrites>,
-    worker: Sender<Command>,
-    indexer: Sender<crate::indexer::IndexCommand>,
-    app: AppHandle,
-) -> Option<WatchHandle> {
-    watch(vault, own, worker, indexer, app).ok()
+pub fn start_watcher(vault: Vault, own: Arc<SelfWrites>, worker: Sender<Command>, indexer: Sender<crate::indexer::IndexCommand>) -> Option<WatchHandle> {
+    watch(vault, own, worker, indexer).ok()
 }
 
 #[cfg(test)]
