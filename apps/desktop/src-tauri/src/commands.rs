@@ -68,9 +68,11 @@ impl Drop for RunningGuard {
     }
 }
 
-#[derive(Default)]
 pub struct AppState {
-    pub session: Mutex<Option<Session>>,
+    /// The process's one session (`session::shared()`), which background components share on
+    /// Android (MOB-PLT-007).
+    pub session: &'static Mutex<Option<Session>>,
+    /// The process's one record of PLA's own saves (`session::self_writes()`).
     pub self_writes: Arc<SelfWrites>,
     /// Background AI paused (FR-SCH-014); kept across vault switches.
     pub paused: AtomicBool,
@@ -83,6 +85,20 @@ pub struct AppState {
     /// Held for every load-modify-save of settings.json, and while a vault opens, so a finished
     /// download, a vault switch and the tray hint never overwrite each other (final review I5).
     pub settings_lock: Mutex<()>,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            session: crate::session::shared(),
+            self_writes: crate::session::self_writes(),
+            paused: AtomicBool::default(),
+            restoring: AtomicBool::default(),
+            downloads: Default::default(),
+            memory_downloads: Default::default(),
+            settings_lock: Mutex::default(),
+        }
+    }
 }
 
 /// Load, change and save settings.json under `lock`.
@@ -174,7 +190,10 @@ pub(crate) fn with_pid_dir(cfg: pla_core::llm::ServerConfig) -> pla_core::llm::S
 }
 
 /// The model host for these settings, or none while no model is installed (FR-SET-010).
-fn extractor(app: &AppHandle, settings: &AppSettings) -> Option<Box<dyn Extractor + Send>> {
+/// Without a window (a background component opened the session) there is none: no model on the
+/// phone in M2 (İK-19); M3 decides how the model joins when the window comes.
+fn extractor(settings: &AppSettings) -> Option<Box<dyn Extractor + Send>> {
+    let app = crate::session::ui()?;
     if settings.notes_only {
         return None; // MOB-VLT-006: another device uses this vault and the user chose notes only here
     }
@@ -182,13 +201,22 @@ fn extractor(app: &AppHandle, settings: &AppSettings) -> Option<Box<dyn Extracto
     Some(Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)))
 }
 
-fn start_session(app: &AppHandle, root: &Path, settings: &AppSettings, own: Arc<SelfWrites>, paused: bool) -> Result<Session, String> {
+/// Opens the vault at `root` with PLA's own folder at `app_root`. Needs no window (mobile spec §5.2):
+/// what the page hears goes through `session::emit`. Call it only with the session slot empty
+/// (`session::open_in`, or after taking the previous one out), as it runs the recovery checks.
+pub(crate) fn start_session(
+    app_root: &Path,
+    root: &Path,
+    settings: &AppSettings,
+    own: Arc<SelfWrites>,
+    paused: bool,
+    now: chrono::DateTime<chrono::FixedOffset>,
+) -> Result<Session, String> {
     let mut vault = open_vault_dir(root).map_err(ue)?;
-    let dir = resolve_data_dir(&app_root()?, &mut vault).map_err(ue)?;
+    let dir = resolve_data_dir(app_root, &mut vault).map_err(ue)?;
     // This computer (Android spec §9.4-7): kept in PLA's app folder, never in the vault. Without it
     // PLA works as before 0.2 (old-style backup names, no heartbeat).
-    let device = pla_core::device::Device::load_or_create(&app_root()?).map_err(|e| crate::applog::error(&format!("no device id: {e}"))).ok();
-    let now = Local::now().fixed_offset();
+    let device = pla_core::device::Device::load_or_create(app_root).map_err(|e| crate::applog::error(&format!("no device id: {e}"))).ok();
     // before the databases open: a damaged pla.db goes aside, a missing one may come from a backup
     let offer = pla_core::recovery::before_open(&dir, &vault.root, device.as_ref().map(|d| d.short_id()), now).map_err(ue)?;
     if let Some(device) = &device {
@@ -201,68 +229,58 @@ fn start_session(app: &AppHandle, root: &Path, settings: &AppSettings, own: Arc<
     let ui_db = connect(&dir.join("pla.db")).map_err(ue)?;
     let status =
         Arc::new(Mutex::new(WorkerStatus { queued: 0, model: crate::worker::ModelState::Off, busy: false, last_error: None, added: 0, paused: false }));
-    let (status_app, status_copy) = (app.clone(), Arc::clone(&status));
-    let added_app = app.clone();
+    let status_copy = Arc::clone(&status);
     let worker = Worker::new(
         vault.clone(),
         dbs.pla,
-        extractor(app, settings),
+        extractor(settings),
         Box::new(move |s| {
             *status_copy.lock().expect("status lock") = s.clone();
-            let _ = status_app.emit("worker-status", s);
+            crate::session::emit("worker-status", s);
         }),
     )
-    .with_added_listener(Box::new(move |items: &[AddedItem]| {
-        let _ = added_app.emit("items-added", items);
-    }))
+    .with_added_listener(Box::new(move |items: &[AddedItem]| crate::session::emit("items-added", items)))
     .with_self_writes(Arc::clone(&own))
-    .with_summary_listener({
-        let summary_app = app.clone();
-        Box::new(move |date: &str, error: Option<&str>| {
-            let _ = summary_app.emit("summary-changed", serde_json::json!({ "date": date, "error": error }));
-        })
-    })
+    .with_summary_listener(Box::new(move |date: &str, error: Option<&str>| {
+        crate::session::emit("summary-changed", serde_json::json!({ "date": date, "error": error }));
+    }))
     .with_report_listener({
-        let (report_app, report_vault) = (app.clone(), vault.root.clone());
-        Box::new(move |week, outcome| match outcome {
-            crate::worker::ReportOutcome::Written(rel) => crate::notify::report_ready(&report_app, &report_vault, week, rel),
-            // FR-SCH-015: the second failure of a day is shown; the first is tried again
-            crate::worker::ReportOutcome::Failed { attempts, reason } if *attempts >= pla_core::jobs::MAX_ATTEMPTS_PER_DAY => {
-                crate::notify::job_failed(&report_app, "report", reason);
+        let report_vault = vault.root.clone();
+        Box::new(move |week, outcome| {
+            let Some(app) = crate::session::ui() else { return }; // the report is in the vault either way
+            match outcome {
+                crate::worker::ReportOutcome::Written(rel) => crate::notify::report_ready(app, &report_vault, week, rel),
+                // FR-SCH-015: the second failure of a day is shown; the first is tried again
+                crate::worker::ReportOutcome::Failed { attempts, reason } if *attempts >= pla_core::jobs::MAX_ATTEMPTS_PER_DAY => {
+                    crate::notify::job_failed(app, "report", reason);
+                }
+                _ => {}
             }
-            _ => {}
         })
     });
     let handle = worker.spawn();
     if paused {
         handle.set_paused(true);
     }
-    let index_app = app.clone();
-    let embeds: crate::memory_cmds::Embeds = Arc::new(Mutex::new(crate::memory_cmds::model_file().and_then(|m| crate::memory_cmds::host(app, m))));
+    let embeds: crate::memory_cmds::Embeds =
+        Arc::new(Mutex::new(crate::memory_cmds::model_file().and_then(|m| crate::memory_cmds::host(crate::session::ui()?, m))));
     let memory_pause = Arc::new(AtomicBool::new(paused));
-    let (progress_app, worker_status) = (app.clone(), Arc::clone(&status));
+    let worker_status = Arc::clone(&status);
     let memory = crate::indexer::MemoryJob {
         embeds: Arc::clone(&embeds),
         pause: Arc::clone(&memory_pause),
         // two models at once would fight for the CPU: embedding waits while the worker is busy
         busy: Box::new(move || worker_status.lock().expect("status lock").busy),
         progress: Box::new(move |pending, total| {
-            let _ = progress_app.emit("memory-progress", serde_json::json!({ "pending": pending, "total": total }));
+            crate::session::emit("memory-progress", serde_json::json!({ "pending": pending, "total": total }));
         }),
     };
-    let indexer = crate::indexer::spawn(
-        vault.root.clone(),
-        dir.join("cache.db"),
-        Box::new(move || {
-            let _ = index_app.emit("index-changed", ());
-        }),
-        Some(memory),
-    );
+    let indexer = crate::indexer::spawn(vault.root.clone(), dir.join("cache.db"), Box::new(move || crate::session::emit("index-changed", ())), Some(memory));
     let cache = dbs.cache;
-    let watch_handle = platform::start_watcher(vault.clone(), own, handle.sender(), indexer.sender(), app.clone());
+    let watch_handle = platform::start_watcher(vault.clone(), own, handle.sender(), indexer.sender());
     let sched_db = connect(&dir.join("pla.db")).map_err(ue)?;
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<SchedCommand>();
-    let notifier = AppNotifier::new(app.clone(), cmd_tx.clone());
+    let notifier = AppNotifier::new(cmd_tx.clone());
     let weekly = Arc::new(Mutex::new(settings.weekly_report.clone()));
     let reports = vault.root.join(&vault.config.folders.reports).join("weekly");
     let mut scheduler = Scheduler::new(vault.root.clone(), sched_db, Box::new(notifier), platform::current(), Box::new(|| Local::now().fixed_offset()))
@@ -332,14 +350,14 @@ fn with_vault<T>(state: &AppState, f: impl FnOnce(&Vault) -> Result<T, FileError
 // async (off the main thread): opening a vault after an unclean exit checks pla.db, and stopping
 // one waits for its worker; the window must keep painting meanwhile (code review 2026-11-14)
 #[tauri::command(async)]
-pub fn startup(app: AppHandle, state: State<AppState>) -> Result<StartupInfo, String> {
-    begin(&app, &state)
+pub fn startup(state: State<AppState>) -> Result<StartupInfo, String> {
+    begin(&state)
 }
 
 /// Opens the vault of the settings once (the session: worker, scheduler, watcher, reminders) and
 /// says what the page needs. The page calls it; a start in the tray (`--hidden`) calls it at
 /// setup, as no page loads there until the window opens (M6 final review C1).
-pub fn begin(app: &AppHandle, state: &AppState) -> Result<StartupInfo, String> {
+pub fn begin(state: &AppState) -> Result<StartupInfo, String> {
     let root = app_root()?;
     let _settings_guard = state.settings_lock.lock().expect("settings lock");
     let loaded = load_settings(&root).map_err(ue)?;
@@ -362,39 +380,35 @@ pub fn begin(app: &AppHandle, state: &AppState) -> Result<StartupInfo, String> {
         vault_in_app_data: false,
         restore_offer: None,
     };
+    if let Some(path) = loaded.settings.vault_path.clone() {
+        // the window joins a session an alarm or a worker opened before it, and one opening
+        // meanwhile waits for this one: never two (MOB-PLT-007)
+        let opened = crate::session::open_in(state.session, || {
+            start_session(&root, &path, &loaded.settings, Arc::clone(&state.self_writes), state.paused.load(Ordering::SeqCst), Local::now().fixed_offset())
+        });
+        if let Err(e) = opened {
+            info.error = Some(crate::errors::naming(&e, &path.display().to_string()));
+        }
+    }
     if let Some(running) = state.session.lock().expect("session lock").as_ref() {
         info.vault_path = Some(running.vault.root.to_string_lossy().into_owned());
         info.inbox = Some(running.vault.config.folders.inbox.clone());
         info.folders = Some(running.vault.config.folders.clone());
         info.vault_in_app_data = pla_core::vault::inside_app_data(&running.vault.root, &pla_core::vault::app_data_roots());
         info.restore_offer = running.restore_offer.lock().expect("offer lock").clone();
-        return Ok(info);
-    }
-    if let Some(path) = loaded.settings.vault_path.clone() {
-        match start_session(app, &path, &loaded.settings, Arc::clone(&state.self_writes), state.paused.load(Ordering::SeqCst)) {
-            Ok(session) => {
-                info.vault_path = Some(session.vault.root.to_string_lossy().into_owned());
-                info.inbox = Some(session.vault.config.folders.inbox.clone());
-                info.folders = Some(session.vault.config.folders.clone());
-                info.vault_in_app_data = pla_core::vault::inside_app_data(&session.vault.root, &pla_core::vault::app_data_roots());
-                info.restore_offer = session.restore_offer.lock().expect("offer lock").clone();
-                *state.session.lock().expect("session lock") = Some(session);
-            }
-            Err(e) => info.error = Some(crate::errors::naming(&e, &path.display().to_string())),
-        }
     }
     Ok(info)
 }
 
 // async for the same reason as `startup`: the previous vault's worker may be starting its model
 #[tauri::command(async)]
-pub fn open_vault(app: AppHandle, state: State<AppState>, path: String) -> Result<VaultInfo, String> {
+pub fn open_vault(state: State<AppState>, path: String) -> Result<VaultInfo, String> {
     let _settings_guard = state.settings_lock.lock().expect("settings lock");
-    open_vault_locked(&app, &state, &crate::wizard::clean_path(&path))
+    open_vault_locked(&state, &crate::wizard::clean_path(&path))
 }
 
 /// Opens `path` as the vault and remembers it; the caller holds the settings lock.
-fn open_vault_locked(app: &AppHandle, state: &State<AppState>, path: &Path) -> Result<VaultInfo, String> {
+fn open_vault_locked(state: &State<AppState>, path: &Path) -> Result<VaultInfo, String> {
     // NFR-SEC-010: the uninstaller may delete PLA's own folders, so a vault never lives there
     if pla_core::vault::inside_app_data(path, &pla_core::vault::app_data_roots()) {
         return Err(own_code("app_data", path.display(), ""));
@@ -402,6 +416,8 @@ fn open_vault_locked(app: &AppHandle, state: &State<AppState>, path: &Path) -> R
     let root = app_root()?;
     let settings = load_settings(&root).map_err(ue)?.settings;
     // Stop the previous vault before opening the next, outside the lock: one writer per pla.db.
+    // Meanwhile no background component opens one of its own (MOB-PLT-007).
+    let _held = crate::session::hold_closed();
     let previous = state.session.lock().expect("session lock").take();
     let mut old_root = None;
     if let Some(old) = previous {
@@ -418,7 +434,7 @@ fn open_vault_locked(app: &AppHandle, state: &State<AppState>, path: &Path) -> R
     // Review Focus 3). If even that fails, say so: the UI must not keep showing a closed vault.
     let restore = |error: String| -> String {
         let Some(old) = &old_root else { return error };
-        match start_session(app, old, &settings, Arc::clone(&state.self_writes), paused) {
+        match start_session(&root, old, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset()) {
             Ok(back) => {
                 *state.session.lock().expect("session lock") = Some(back);
                 error
@@ -426,7 +442,7 @@ fn open_vault_locked(app: &AppHandle, state: &State<AppState>, path: &Path) -> R
             Err(_) => own_code("vault_lost", old.display(), &error),
         }
     };
-    let session = match start_session(app, path, &settings, Arc::clone(&state.self_writes), paused) {
+    let session = match start_session(&root, path, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset()) {
         Ok(session) => session,
         Err(e) => return Err(restore(e)),
     };
@@ -482,15 +498,15 @@ pub fn inspect_vault_folder(path: String) -> FolderReport {
 /// The wizard's vault step: prepare the folder (create, refuse network paths, check writing), open
 /// it, and greet a new vault with a welcome note.
 #[tauri::command(async)]
-pub fn setup_vault(app: AppHandle, state: State<AppState>, path: String, lang: String) -> Result<VaultInfo, String> {
-    setup_vault_at(&app, &state, &crate::wizard::clean_path(&path), &lang)
+pub fn setup_vault(state: State<AppState>, path: String, lang: String) -> Result<VaultInfo, String> {
+    setup_vault_at(&state, &crate::wizard::clean_path(&path), &lang)
 }
 
 /// `setup_vault` for a path already worked out (the phone's wizard builds it: mobile_storage.rs).
-pub(crate) fn setup_vault_at(app: &AppHandle, state: &State<AppState>, path: &Path, lang: &str) -> Result<VaultInfo, String> {
+pub(crate) fn setup_vault_at(state: &State<AppState>, path: &Path, lang: &str) -> Result<VaultInfo, String> {
     let _settings_guard = state.settings_lock.lock().expect("settings lock");
     let fresh = crate::wizard::prepare_folder(path).map_err(String::from)?;
-    let info = open_vault_locked(app, state, path)?;
+    let info = open_vault_locked(state, path)?;
     if fresh {
         if let Some(session) = state.session.lock().expect("session lock").as_ref() {
             write_welcome_note(&session.vault, &state.self_writes, lang)?;
@@ -742,6 +758,7 @@ pub fn restore_backup(app: AppHandle, state: State<AppState>, name: String) -> R
     let _settings_guard = state.settings_lock.lock().expect("settings lock");
     let root = app_root()?;
     let settings = load_settings(&root).map_err(ue)?.settings;
+    let _held = crate::session::hold_closed(); // no alarm reopens pla.db while it is swapped (MOB-PLT-009)
     let session = state.session.lock().expect("session lock").take().ok_or(NO_VAULT)?;
     let (vault_root, data_dir) = (session.vault.root.clone(), session.data_dir.clone());
     state.restoring.store(true, Ordering::SeqCst);
@@ -753,7 +770,7 @@ pub fn restore_backup(app: AppHandle, state: State<AppState>, name: String) -> R
         pla_core::jobs::RestoreError::Db(e) => ue(e),
         pla_core::jobs::RestoreError::Io(e) => ue(e),
     });
-    let again = start_session(&app, &vault_root, &settings, Arc::clone(&state.self_writes), state.paused.load(Ordering::SeqCst));
+    let again = start_session(&root, &vault_root, &settings, Arc::clone(&state.self_writes), state.paused.load(Ordering::SeqCst), Local::now().fixed_offset());
     state.restoring.store(false, Ordering::SeqCst);
     // the page reloads next: tray requests wait for the new page (final review)
     app.state::<crate::tray::UiQueue>().not_listening();

@@ -13,7 +13,6 @@ use notify_debouncer_full::{new_debouncer, DebounceEventResult, Debouncer, Recom
 use pla_core::notes::is_excluded;
 use pla_core::util::content_hash;
 use pla_core::vault::Vault;
-use tauri::{AppHandle, Emitter};
 
 use crate::worker::Command;
 
@@ -87,7 +86,6 @@ pub fn watch(
     own: Arc<SelfWrites>,
     worker: Sender<Command>,
     indexer: Sender<crate::indexer::IndexCommand>,
-    app: AppHandle,
 ) -> notify_debouncer_full::notify::Result<WatchHandle> {
     let root = vault.root.clone();
     let index_root = vault.root.clone();
@@ -96,11 +94,11 @@ pub fn watch(
         // error): which notes changed is unknown, so the index and the queue look at the whole vault.
         let events = match result {
             Ok(events) if !events.iter().any(|e| e.need_rescan()) => events,
-            Ok(_) => return rescan_everything(&indexer, &worker, &app),
+            Ok(_) => return rescan_everything(&indexer, &worker),
             Err(errors) => {
                 let said: Vec<String> = errors.iter().map(|e| e.to_string()).collect();
                 crate::applog::error(&format!("watcher: {}", said.join("; ")));
-                return rescan_everything(&indexer, &worker, &app);
+                return rescan_everything(&indexer, &worker);
             }
         };
         let paths: Vec<PathBuf> = events.iter().flat_map(|e| e.paths.iter().cloned()).collect();
@@ -112,7 +110,7 @@ pub fn watch(
         if rescan {
             let _ = indexer.send(crate::indexer::IndexCommand::Rescan);
         }
-        apply(classify(&vault, &paths, &own), &worker, &app);
+        apply(classify(&vault, &paths, &own), &worker);
     })?;
     debouncer.watch(&root, RecursiveMode::Recursive)?;
     Ok(WatchHandle { _debouncer: debouncer })
@@ -120,7 +118,7 @@ pub fn watch(
 
 /// What the page and the queue do about `changes`: outside edits wait for quiet (FR-EXT-003), the
 /// open editor hears of them at once. Returns how many notes went to the queue.
-pub(crate) fn apply(changes: Changes, worker: &Sender<Command>, app: &AppHandle) -> usize {
+pub(crate) fn apply(changes: Changes, worker: &Sender<Command>) -> usize {
     let queued = changes.vanished.len() + changes.notes.len();
     for note in changes.vanished {
         let _ = worker.send(Command::Enqueue(note));
@@ -129,21 +127,21 @@ pub(crate) fn apply(changes: Changes, worker: &Sender<Command>, app: &AppHandle)
         let _ = worker.send(Command::Rescan);
     }
     for note in changes.notes {
-        let _ = app.emit("note-changed", &note); // the editor reloads or flags a conflict at once
+        crate::session::emit("note-changed", &note); // the editor reloads or flags a conflict at once
         let _ = worker.send(Command::EnqueueLater(note));
     }
     if changes.tree_changed {
-        let _ = app.emit("tree-changed", ());
+        crate::session::emit("tree-changed", ());
     }
     queued
 }
 
 /// Code review 2026-11-14: these events were dropped, and what changed meanwhile waited for the
 /// next start.
-fn rescan_everything(indexer: &Sender<crate::indexer::IndexCommand>, worker: &Sender<Command>, app: &AppHandle) {
+fn rescan_everything(indexer: &Sender<crate::indexer::IndexCommand>, worker: &Sender<Command>) {
     let _ = indexer.send(crate::indexer::IndexCommand::Rescan);
     let _ = worker.send(Command::Rescan);
-    let _ = app.emit("tree-changed", ());
+    crate::session::emit("tree-changed", ());
 }
 
 #[cfg(test)]

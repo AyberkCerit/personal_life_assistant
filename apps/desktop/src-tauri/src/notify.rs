@@ -214,25 +214,23 @@ pub fn report_ready(app: &AppHandle, vault: &std::path::Path, week: pla_core::re
     }
 }
 
+/// Needs no window: a background component may have opened the session (mobile spec §5.2).
 pub struct AppNotifier {
-    app: AppHandle,
     // read by the toast buttons, which exist on Windows only
     #[cfg_attr(not(windows), allow(dead_code))]
     commands: Mutex<Sender<SchedCommand>>,
 }
 
 impl AppNotifier {
-    pub fn new(app: AppHandle, commands: Sender<SchedCommand>) -> Self {
-        Self { app, commands: Mutex::new(commands) }
+    pub fn new(commands: Sender<SchedCommand>) -> Self {
+        Self { commands: Mutex::new(commands) }
     }
 }
 
 impl Notifier for AppNotifier {
     /// FR-SCH-007: the worker (it has the model and the vault) writes the week's report.
     fn weekly_report(&self, week: pla_core::report::Week) -> bool {
-        use tauri::Manager;
-        let state = self.app.state::<crate::commands::AppState>();
-        let guard = state.session.lock().expect("session lock");
+        let guard = crate::session::shared().lock().expect("session lock");
         let Some(session) = guard.as_ref() else { return false };
         session.worker.send(crate::worker::Command::WeeklyReport { week, cache_path: session.cache_path.clone(), lang: ui_lang().to_owned() });
         true
@@ -241,9 +239,7 @@ impl Notifier for AppNotifier {
     /// FR-MEM-006: the worker (it has the model) summarises the days that need it, then reads
     /// the changed notes into the memory's State file (memory plan Task 10).
     fn maintenance(&self) {
-        use tauri::Manager;
-        let state = self.app.state::<crate::commands::AppState>();
-        let guard = state.session.lock().expect("session lock");
+        let guard = crate::session::shared().lock().expect("session lock");
         if let Some(session) = guard.as_ref() {
             session.worker.send(crate::worker::Command::Summarize { only: None, cache_path: session.cache_path.clone() });
             session.worker.send(crate::worker::Command::Infer { cache_path: session.cache_path.clone() });
@@ -251,7 +247,7 @@ impl Notifier for AppNotifier {
     }
 
     fn reminder(&self, reminder: &DueReminder) {
-        let _ = self.app.emit("reminder-due", reminder);
+        crate::session::emit("reminder-due", reminder);
         #[cfg(windows)]
         {
             let s = strings();
@@ -283,22 +279,25 @@ impl Notifier for AppNotifier {
     }
 
     fn missed(&self, reminders: &[DueReminder]) {
-        let _ = self.app.emit("missed-reminders", reminders);
+        crate::session::emit("missed-reminders", reminders);
         let s = strings();
         show_info(&format!("{} ({})", s.missed_title, reminders.len()), s.missed_body);
     }
 
     /// The scheduler's only job that can fail is the daily backup.
     fn problem(&self, message: &str) {
-        job_failed(&self.app, "backup", message);
+        match crate::session::ui() {
+            Some(app) => job_failed(app, "backup", message),
+            None => crate::applog::error(&format!("backup: {message}")),
+        }
     }
 
     fn tasks_changed(&self) {
-        let _ = self.app.emit("tasks-changed", ());
+        crate::session::emit("tasks-changed", ());
     }
 
     fn backup_changed(&self) {
-        let _ = self.app.emit("backup-changed", ());
+        crate::session::emit("backup-changed", ());
     }
 }
 
