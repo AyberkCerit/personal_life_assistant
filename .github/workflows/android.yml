@@ -29,6 +29,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # MOB-PLT-010, İK-07, MOB-VLT-005: no android:process, no USE_EXACT_ALARM, no Auto Backup
+      # (mobile plan Task 2.14); plain Node, so it fails before the long build
+      - name: Check the Android manifests
+        working-directory: apps/desktop
+        run: node scripts/check-manifest.mjs
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
