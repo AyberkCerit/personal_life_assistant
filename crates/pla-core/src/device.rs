@@ -120,6 +120,23 @@ pub fn recently_seen(vault_root: &Path, short_id: &str, now: DateTime<FixedOffse
         .any(|seen| seen >= since)
 }
 
+/// The other PLA devices that use this vault (MOB-VLT-006): every heartbeat but `own_id`'s, and a
+/// device that has a `.pla/sync/<id>/` folder but no heartbeat (its `name`, `platform` and
+/// `last_seen` are empty: the interface calls it an unknown device). In id order.
+pub fn other_devices(vault_root: &Path, own_id: &str) -> Vec<Heartbeat> {
+    let mut others: Vec<Heartbeat> = heartbeats(vault_root).into_iter().filter(|b| b.device_id != own_id).collect();
+    if let Ok(entries) = std::fs::read_dir(vault_root.join(".pla").join("sync")) {
+        for entry in entries.filter_map(|e| e.ok()).filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
+            let id = entry.file_name().to_string_lossy().into_owned();
+            if is_device_id(&id) && id != own_id && !others.iter().any(|b| b.device_id == id) {
+                others.push(Heartbeat { device_id: id, name: String::new(), platform: String::new(), last_seen: String::new() });
+            }
+        }
+    }
+    others.sort_by(|a, b| a.device_id.cmp(&b.device_id));
+    others
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,5 +189,49 @@ mod tests {
         assert!(recently_seen(tmp.path(), device.short_id(), at("2026-12-09T10:00:00+03:00")));
         assert!(!recently_seen(tmp.path(), device.short_id(), at("2026-12-09T10:00:01+03:00")));
         assert!(!recently_seen(tmp.path(), "00000000", at("2026-11-10T10:00:00+03:00")), "another device");
+    }
+
+    #[test]
+    fn own_heartbeat_is_not_another_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let device = Device::load_or_create(&tmp.path().join("data")).unwrap();
+        write_heartbeat(tmp.path(), &device, at("2026-12-09T10:00:00+03:00")).unwrap();
+        assert!(other_devices(tmp.path(), &device.id).is_empty());
+        assert!(other_devices(&tmp.path().join("yok"), &device.id).is_empty(), "a vault without .pla");
+    }
+
+    #[test]
+    fn a_second_heartbeat_is_reported() {
+        // MOB-VLT-006: the desktop and the phone open the same vault
+        let tmp = tempfile::tempdir().unwrap();
+        let phone = Device::load_or_create(&tmp.path().join("phone")).unwrap();
+        let desktop = Device { name: "Masaüstü".into(), platform: "windows".into(), ..Device::load_or_create(&tmp.path().join("desktop")).unwrap() };
+        write_heartbeat(tmp.path(), &phone, at("2026-12-09T10:00:00+03:00")).unwrap();
+        write_heartbeat(tmp.path(), &desktop, at("2026-12-08T22:00:00+03:00")).unwrap();
+        let others = other_devices(tmp.path(), &phone.id);
+        assert_eq!(others.len(), 1);
+        assert_eq!((others[0].device_id.as_str(), others[0].name.as_str(), others[0].platform.as_str()), (desktop.id.as_str(), "Masaüstü", "windows"));
+        assert_eq!(other_devices(tmp.path(), &desktop.id)[0].device_id, phone.id, "and the other way round");
+    }
+
+    #[test]
+    fn a_sync_folder_without_heartbeat_counts_as_a_device() {
+        let tmp = tempfile::tempdir().unwrap();
+        let own = Device::load_or_create(&tmp.path().join("data")).unwrap();
+        let sync = tmp.path().join(".pla/sync");
+        let stranger = "0123456789abcdef0123456789abcdef";
+        std::fs::create_dir_all(sync.join(stranger)).unwrap();
+        std::fs::create_dir_all(sync.join(&own.id)).unwrap(); // our own log is not another device
+        std::fs::create_dir_all(sync.join("not-a-device")).unwrap();
+        std::fs::write(sync.join("fedcba9876543210fedcba9876543210"), "a file, not a folder").unwrap();
+        let others = other_devices(tmp.path(), &own.id);
+        assert_eq!(others.len(), 1);
+        assert_eq!(others[0].device_id, stranger);
+        assert!(others[0].name.is_empty() && others[0].last_seen.is_empty(), "unknown device");
+        // with a heartbeat too, it is listed once, by its heartbeat
+        let beat = Heartbeat { device_id: stranger.into(), name: "Telefon".into(), platform: "android".into(), last_seen: "2026-12-09T10:00:00+03:00".into() };
+        std::fs::create_dir_all(tmp.path().join(".pla/devices")).unwrap();
+        std::fs::write(tmp.path().join(format!(".pla/devices/{stranger}.json")), serde_json::to_string(&beat).unwrap()).unwrap();
+        assert_eq!(other_devices(tmp.path(), &own.id), vec![beat]);
     }
 }

@@ -93,6 +93,12 @@ pub struct AppSettings {
     pub persona: Persona,
     /// Where shared text goes (phone); older files load the default, today's note.
     pub capture_target: CaptureTarget,
+    /// MOB-VLT-006: another PLA device uses this vault and the user chose "notes only" here: no
+    /// extraction (and, from M2b, no reminders) on this device until sync (M5).
+    pub notes_only: bool,
+    /// The user answered the other-device warning ("notes only" or "continue anyway"): it is not
+    /// shown again; the choice stays in the settings.
+    pub other_device_answered: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -152,6 +158,14 @@ mod tests {
         assert_eq!(s.weekly_report, crate::report::WeeklySchedule { enabled: true, weekday: 6, time: "20:00".into() });
         let off: AppSettings = serde_json::from_str(r#"{"weekly_report":{"enabled":false}}"#).unwrap();
         assert!(!off.weekly_report.enabled && off.weekly_report.weekday == 6);
+    }
+
+    #[test]
+    fn notes_only_defaults_to_off() {
+        // MOB-VLT-006: an older file, and a new one, keep extraction and reminders on
+        let s: AppSettings = serde_json::from_str(r#"{"theme":"dark","setup_complete":true}"#).unwrap();
+        assert!(!s.notes_only && !s.other_device_answered);
+        assert!(!AppSettings::default().notes_only);
     }
 
     #[test]

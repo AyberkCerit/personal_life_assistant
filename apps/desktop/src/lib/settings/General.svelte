@@ -66,6 +66,9 @@
         <option value="inbox">{t("settings.captureTarget.inbox")}</option>
       </select>
     </Row>
+    <Row label={t("settings.notesOnly")} hint={t("settings.notesOnly.hint")}>
+      <Checkbox checked={view.notes_only} label={t("settings.notesOnly")} hideLabel onchange={(on) => void run(async () => void (view = await api.setNotesOnly(on)))} />
+    </Row>
   {/if}
   <Row label={t("settings.autostart")} hint={t("settings.autostart.hint")}>
     <Checkbox checked={view.autostart} label={t("settings.autostart")} hideLabel onchange={(on) => void run(() => api.setAutostart(on))} />

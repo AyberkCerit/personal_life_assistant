@@ -80,6 +80,8 @@ let mockStorage = { all_files: false, documents_dir: "/storage/emulated/0/Docume
 let mockLang: "tr" | "en" | null = null;
 let mockTheme: ThemePref = "system";
 let mockCaptureTarget: "today" | "inbox" = "today";
+let mockNotesOnly = false;
+let mockOtherDeviceAnswered = false;
 let mockAutostart = false;
 const mockPersona: { name: string; address: string; formality: "informal" | "formal" } = { name: "", address: "", formality: "informal" };
 let lastBackup: string | null = null;
@@ -472,7 +474,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "open_today":
       return mockTree(cmd, args) as T;
     case "settings_get":
-      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget } as T;
+      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly } as T;
     case "settings_set":
       if (args.key === "language") mockLang = args.value as "tr" | "en" | null;
       else if (args.key === "theme") mockTheme = args.value as ThemePref;
@@ -480,7 +482,13 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       else if (args.key === "user_address") mockPersona.address = String(args.value).trim().slice(0, 40);
       else if (args.key === "formality") mockPersona.formality = args.value as "informal" | "formal";
       else if (args.key === "capture_target") mockCaptureTarget = args.value as "today" | "inbox";
-      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget } as T;
+      else if (args.key === "notes_only") [mockNotesOnly, mockOtherDeviceAnswered] = [Boolean(args.value), true];
+      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly } as T;
+    case "other_devices":
+      // the browser preview shows the warning once: a desktop that uses the same vault
+      return (vault && !mockOtherDeviceAnswered
+        ? [{ device_id: "0123456789abcdef0123456789abcdef", name: "MASAUSTU", platform: "windows", last_seen: "2026-12-09T22:00:00+03:00" }]
+        : []) as T;
     case "set_autostart":
       mockAutostart = Boolean(args.enabled);
       emit("autostart-changed", mockAutostart);

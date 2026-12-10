@@ -198,10 +198,12 @@ Uygulandığı gibi (2026-12-10): Paylaşım ve kısayollar `pla://` olayı olar
 - Consumes: mevcut `device::heartbeats(vault_root)`, `Device::short_id()`
 - Produces: `pub fn other_devices(vault_root: &Path, own_id: &str) -> Vec<Heartbeat>` (`.pla/devices/` altındaki başka kimlikler; `.pla/sync/<id>` klasörü olan ama kalp atışı olmayan cihaz da sayılır, adı "bilinmeyen cihaz")
 
-- [ ] **Step 1: Failing tests** — `own_heartbeat_is_not_another_device`, `a_second_heartbeat_is_reported`, `a_sync_folder_without_heartbeat_counts_as_a_device`, `notes_only_defaults_to_off`.
-- [ ] **Step 2:** FAIL → uygula → `cargo test -p pla-core device` PASS.
-- [ ] **Step 3:** Banner: "Bu vault başka bir PLA cihazında da açılıyor; senkron gelene kadar çift görev ve çift hatırlatıcı olabilir." Seçenek: "Yalnız notlar" (çıkarım ve hatırlatıcılar kapalı) / "Yine de devam". Seçim ayara yazılır, banner bir daha sorulmaz; ayarlardan değiştirilebilir. Masaüstünde bu banner yok (masaüstü davranışı değişmez).
-- [ ] **Step 4:** Commit: `feat(mobile): warn when the vault is used by another PLA device`
+- [x] **Step 1: Failing tests** — `own_heartbeat_is_not_another_device`, `a_second_heartbeat_is_reported`, `a_sync_folder_without_heartbeat_counts_as_a_device`, `notes_only_defaults_to_off`.
+- [x] **Step 2:** FAIL → uygula → `cargo test -p pla-core device` PASS.
+- [x] **Step 3:** Banner: "Bu vault başka bir PLA cihazında da açılıyor; senkron gelene kadar çift görev ve çift hatırlatıcı olabilir." Seçenek: "Yalnız notlar" (çıkarım ve hatırlatıcılar kapalı) / "Yine de devam". Seçim ayara yazılır, banner bir daha sorulmaz; ayarlardan değiştirilebilir. Masaüstünde bu banner yok (masaüstü davranışı değişmez).
+- [x] **Step 4:** Commit: `feat(mobile): warn when the vault is used by another PLA device`
+
+> Uygulandı (2026-12-10): `startup` alanı yerine ayrı `other_devices` komutu (sihirbazdan ya da vault değişince açılan vault için de aynı yol); "bir daha sorulmaz" için ikinci ayar `other_device_answered`. "Yalnız notlar" bugün çıkarımı oturum başında kapatır (yeniden açılışta geçerli); hatırlatıcı tarafını M2b alarm plugin'i (Task 2.13) `notes_only`'den okur.
 
 ### Task 2.9: Atomik yazma ve tarama telefonda [M2a-8, NFR-MOB-REL-001, MOB-VLT-004, -008, -009]
 
