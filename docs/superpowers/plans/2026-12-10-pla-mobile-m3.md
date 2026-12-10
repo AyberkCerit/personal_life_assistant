@@ -28,8 +28,8 @@
 |---|---|---|
 | 3.1 | M3-1 cihaz sınıfı | Hemen (saf Rust) |
 | 3.2 | M3-1 indirme | 3.1 sonrası |
-| 3.3 | M3-2 kanal ve model izni | Hemen (pla-core + worker, masaüstünde test edilir) |
-| 3.4 | M3-2 kural motoru | Hemen (saf Rust), 3.3 ile paralel |
+| 3.4 | M3-2 kural motoru | Hemen (saf Rust; `PauseReason`'ı tanımlar) |
+| 3.3 | M3-2 kanal ve model izni | 3.4 sonrası (`PauseReason`'ı kullanır; pla-core + worker, masaüstünde test edilir) |
 | 3.5 | M3-2 FGS | 3.3 ve 3.4 birleştikten sonra |
 | 3.6 | M3-3 `onTrimMemory` | 3.5 sonrası (aynı plugin) |
 | 3.7 | M3-2 WorkManager bakım | 3.5 sonrası; `androidx.work` indirmesi önce sorulur |
@@ -41,7 +41,7 @@
 
 Play `dataSync` FGS beyanı ve videosu (M3-6'nın belge yarısı) 2.10 ile birlikte Play thread'inde kalır; bu plan yalnız uygulama içi parçaları taşır. `gen/android/` ve `plugins/` altındaki Kotlin dosyalarına dokunan task'lar (3.5, 3.6, 3.7) başlamadan önce `main` güncellenir ve açık PR'lar kontrol edilir.
 
-## Plan kararları (Ayberk'in onayına açık)
+## Plan kararları (Ayberk onayladı, 2026-12-10)
 
 1. **RAM eşikleri** çekirdeğin bildirdiği `MemTotal` üzerinden: 8 GB'lık telefon ~7,2–7,6 GiB bildirir. A: `MemTotal ≥ 6,5 GiB` ve `asimddp`; B: `≥ 4,8 GiB` (6 GB telefonlar ~5,4 GiB bildirir) ya da A'nın RAM'i var ama `asimddp` yok; C: daha azı ya da arm64 değil. Referans telefonun gerçek değeri 3.11'de kaydedilir.
 2. **İş parçacığı azaltma** (headroom ≥ 0,85, MOB-BG-002) çalışan sunucuyu yeniden başlatmaz (Q4_0 yüklemesi ~47 s): azaltılmış sayı bir sonraki model başlatmada uygulanır. Çalışan iş için koruma ≥ 0,95'teki blok sınırında duraklatmadır.
@@ -109,7 +109,7 @@ Play `dataSync` FGS beyanı ve videosu (M3-6'nın belge yarısı) 2.10 ile birli
 - Test: `pipeline/mod.rs`, `permit.rs`, `worker.rs` testleri
 
 **Interfaces:**
-- Consumes: migrasyon 011 `extraction_queue.channel` (`'auto'` varsayılan), `claim_next`
+- Consumes: migrasyon 011 `extraction_queue.channel` (`'auto'` varsayılan), `claim_next`; Task 3.4 `PauseReason`
 - Produces: `pub enum Channel { Interactive, Auto }` (`pipeline`); `pub fn enqueue_on(conn, note_path: &str, channel: Channel, now) -> rusqlite::Result<()>` (çakışmada `interactive` kazanır, `auto` asla `interactive`'i düşürmez); `enqueue` = `enqueue_on(.., Auto, ..)`; `claim_next` sırası `channel = 'interactive' DESC, attempts, queued_at, note_path`; `pub fn has_interactive(conn) -> rusqlite::Result<bool>`. `permit.rs`: `pub struct ModelPermit` (süreç başına tek, `permit::shared()`), `pub fn set_foreground(&self, on: bool)`, `pub fn set_service(&self, on: bool)`, `pub fn set_block(&self, reason: Option<PauseReason>)` (3.4 doldurur), `pub fn allows(&self) -> bool` (= (önde ∨ servis) ∧ engel yok), `pub fn wants_service(&self) -> bool` (önde ∧ servis kapalı ∧ kuyrukta `interactive` var). Masaüstünde izin hep açık (`ModelPermit::always()`), davranış aynı. Worker olayı `"runtime-wanted"` (Android plugin'i FGS'yi başlatır, 3.5).
 
 - [ ] **Step 1: Failing tests** — `interactive_is_claimed_before_older_auto`; `auto_enqueue_never_demotes_interactive`; `permit_is_closed_in_background_without_service`; `worker_does_not_start_the_model_while_the_permit_is_closed` (sahte `Extractor` çağrı sayısı 0, kuyruk aynı); `stop_mid_note_keeps_the_rest_queued_without_duplicates` (3 bloklu not, 1. bloktan sonra izin kapanır → 1 blok işlenmiş, not kuyrukta; izin açılınca kalan 2 blok, toplam öğe sayısı tek oturumdakiyle aynı); `missing_model_file_closes_the_permit_and_keeps_the_queue` (model yolu yok → izin `PauseReason::NoModel`, `wants_service()` false, kuyruk aynı); `desktop_permit_is_always_open` (mevcut worker testleri değişmeden geçer).
