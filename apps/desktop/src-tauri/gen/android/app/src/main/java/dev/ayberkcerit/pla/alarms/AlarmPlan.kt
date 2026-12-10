@@ -32,6 +32,13 @@ object AlarmPlan {
   /** When to ring next: the earliest reminder, or none. One already past rings at once. */
   fun next(alarms: List<PlannedAlarm>, zone: ZoneId): Long? = alarms.minOfOrNull { instantOf(it.at, zone) }
 
+  /**
+   * The zone to plan in. On a time-zone change the broadcast names the new zone; the process's
+   * default may still be the old one when the broadcast arrives (seen on the phone, 2026-12-10).
+   */
+  fun zoneOf(named: String?, fallback: ZoneId): ZoneId =
+    named?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: fallback
+
   fun mode(canExact: Boolean): AlarmMode = if (canExact) AlarmMode.EXACT else AlarmMode.WINDOW
 
   /** Reminders of the same minute share one notification group (MOB-NTF-007). */

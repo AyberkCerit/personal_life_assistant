@@ -48,4 +48,15 @@ class AlarmPlanTest {
     val justAfterMidnight = ZonedDateTime.of(2026, 12, 10, 0, 1, 0, 0, istanbul)
     assertEquals(ZonedDateTime.of(2026, 12, 10, 0, 5, 0, 0, istanbul).toInstant().toEpochMilli(), AlarmPlan.nextDayChange(justAfterMidnight))
   }
+
+  @Test
+  fun a_zone_change_plans_in_the_zone_it_names() {
+    val london = ZoneId.of("Europe/London")
+    assertEquals(london, AlarmPlan.zoneOf("Europe/London", istanbul))
+    assertEquals(istanbul, AlarmPlan.zoneOf(null, istanbul))
+    assertEquals(istanbul, AlarmPlan.zoneOf("Not/AZone", istanbul))
+    // the same wall-clock minute is a later instant in London than in Istanbul
+    val at = "2026-12-10T20:15"
+    assertEquals(3L * 60 * 60 * 1000, AlarmPlan.instantOf(at, london) - AlarmPlan.instantOf(at, istanbul))
+  }
 }
