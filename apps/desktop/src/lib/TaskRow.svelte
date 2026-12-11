@@ -13,6 +13,7 @@
   import { BASE, motion } from "./ui/motion";
   import { escapeCancels, focusOnMount, onEscape } from "./ui/actions";
   import { lang, t } from "./i18n";
+  import { api } from "./api";
   import { APP_VERSION, canReport, reportMail } from "./report";
 
   let {
@@ -118,7 +119,7 @@
         {#if mark === "ai"}
           <Badge kind="ai" label={t("tasks.aiLabel")}>{t("tasks.ai")}</Badge>
           {#if canReport()}
-            <a class="link" href={reportMail({ kind: "task", text: task.title, sourceLine: task.block_text, appVersion: APP_VERSION, lang })} target="_blank" rel="noreferrer" title={t("report.hint")}>{t("report.action")}</a>
+            <button class="link" title={t("report.hint")} onclick={() => void api.openMail(reportMail({ kind: "task", text: task.title, sourceLine: task.block_text, appVersion: APP_VERSION, lang })).catch(() => undefined)}>{t("report.action")}</button>
           {/if}
         {/if}
         {#if task.note_path}
@@ -145,7 +146,7 @@
   .title { background: none; border: 0; padding: 0; text-align: left; cursor: pointer; width: 100%; overflow-wrap: anywhere; color: var(--color-text); }
   .meta { display: flex; gap: var(--space-2); align-items: center; font-size: var(--text-sm); color: var(--color-text-muted); flex-wrap: wrap; margin-top: 0.125rem; }
   .overdue { color: var(--color-danger); font-weight: 600; }
-  .link { background: none; border: 0; padding: 0; color: var(--color-link); cursor: pointer; font-size: var(--text-sm); text-decoration: none; }
+  .link { background: none; border: 0; padding: 0; color: var(--color-link); cursor: pointer; font-size: var(--text-sm); }
   .link:disabled { color: var(--color-text-muted); cursor: default; }
   .del { opacity: 0; transition: opacity var(--duration-fast) var(--ease-standard); }
   .task:hover .del, .task:focus-within .del { opacity: 1; }

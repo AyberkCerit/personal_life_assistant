@@ -1,5 +1,6 @@
 // "Report" on an AI item or answer (mobile M3 Task 3.9, MOB-PRV-004, PLAY-9): an e-mail draft to
-// the developer, opened in the user's own mail app. Nothing is sent by PLA. The draft holds only
+// the developer, handed to the user's own mail app by `api.openMail` (a WebView cannot follow a
+// `mailto:` link: on Android it replaced the page). Nothing is sent by PLA. The draft holds only
 // what is reported: the item, its kind and the one source line it came from, never the rest of
 // the note (plan decision 4).
 

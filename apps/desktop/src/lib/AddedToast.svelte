@@ -55,7 +55,7 @@
       <span class="lead"><Icon icon={Sparkles} size="md" /></span>
       <span class="text"><span class="label">{t(toastLabel(toast.item.kind))}</span><strong>{toast.item.kind === "metric" && KINDS.includes(toast.item.title as MetricKind) ? t(`metrics.kind.${toast.item.title}` as Key) : toast.item.title}</strong></span>
       {#if canReport()}
-        <a class="report" href={reportMail({ kind: toast.item.kind, text: toast.item.title, appVersion: APP_VERSION, lang })} target="_blank" rel="noreferrer" title={t("report.hint")}>{t("report.action")}</a>
+        <button class="report" title={t("report.hint")} onclick={() => void api.openMail(reportMail({ kind: toast.item.kind, text: toast.item.title, appVersion: APP_VERSION, lang })).catch(() => undefined)}>{t("report.action")}</button>
       {/if}
       <Button variant="quiet" icon={Undo2} onclick={() => void undo(toast)}>{t("toast.undo")}</Button>
     </div>
@@ -76,6 +76,6 @@
   .text { display: flex; flex-direction: column; min-width: 0; }
   .label { font-size: var(--text-xs); color: var(--color-text-muted); }
   strong { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .report { color: var(--color-link); font-size: var(--text-sm); text-decoration: none; white-space: nowrap; }
+  .report { background: none; border: 0; padding: 0; cursor: pointer; color: var(--color-link); font-size: var(--text-sm); white-space: nowrap; }
   .more { align-self: flex-end; font-size: var(--text-sm); color: var(--color-text-muted); }
 </style>

@@ -16,8 +16,7 @@ html[data-shell="mobile"] .content .panel [role="tablist"] [role="tab"] { min-he
 
 /* text links in the shared lists (an AI item's source line, MOB-UI-005), sized for a finger */
 html[data-shell="mobile"] button.link,
-html[data-shell="mobile"] a.link,
-html[data-shell="mobile"] .toast a.report {
+html[data-shell="mobile"] .toast button.report {
   min-height: var(--size-touch); display: inline-flex; align-items: center; padding: 0 var(--space-2);
 }
 

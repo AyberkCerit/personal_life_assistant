@@ -299,7 +299,7 @@
               {/each}
             </p>
             {#if turn.status !== "running" && canReport()}
-              <a class="report" href={reportMail({ kind: "answer", text: turn.answer, appVersion: APP_VERSION, lang })} target="_blank" rel="noreferrer" title={t("report.hint")}>{t("report.action")}</a>
+              <button class="report" title={t("report.hint")} onclick={() => void api.openMail(reportMail({ kind: "answer", text: turn.answer, appVersion: APP_VERSION, lang })).catch(() => undefined)}>{t("report.action")}</button>
             {/if}
           {/if}
           {#if turn.status === "running" && turn.working !== undefined}
@@ -377,7 +377,7 @@
     align-self: flex-end; max-width: 85%; margin: 0; padding: var(--space-2) var(--space-3); white-space: pre-wrap;
     background: var(--color-accent-subtle); border-radius: var(--radius-lg); font-size: var(--text-md);
   }
-  .report { align-self: flex-start; font-size: var(--text-sm); color: var(--color-link); text-decoration: none; }
+  .report { align-self: flex-start; background: none; border: 0; padding: 0; cursor: pointer; font-size: var(--text-sm); color: var(--color-link); }
   .answer { margin: 0; white-space: pre-wrap; line-height: 1.6; font-size: var(--text-md); }
   .link { border: 0; padding: 0; background: none; font: inherit; color: var(--color-link); text-decoration: underline; text-decoration-color: var(--color-link-underline); text-underline-offset: 3px; cursor: pointer; }
   .tool {

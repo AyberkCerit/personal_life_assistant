@@ -845,6 +845,39 @@ pub fn runtime_foreground(state: State<AppState>, on: bool) {
     }
 }
 
+/// Mobile M3 Task 3.9: opens the "Report" e-mail draft in the user's mail app. Only `mailto:`
+/// links: nothing else may be opened this way, and nothing is sent. `false`: no mail app took it.
+#[tauri::command]
+pub fn open_mail(#[allow(unused_variables)] app: AppHandle, url: String) -> Result<bool, String> {
+    if !is_mail_draft(&url) {
+        return Err(own_code("bad_arguments", "", ""));
+    }
+    #[cfg(target_os = "android")]
+    {
+        let service = app.try_state::<pla_android_runtime::RuntimeService<tauri::Wry>>().ok_or_else(|| own_code("not_found", "", ""))?;
+        return service.open_mail(&url).map(|m| m.opened).map_err(|e| own_code("io", e, ""));
+    }
+    #[cfg(windows)]
+    {
+        // explorer hands a mailto: link to the default mail app; quoted as one argument
+        use std::os::windows::process::CommandExt;
+        let spawned = std::process::Command::new("explorer.exe").raw_arg(format!("\"{url}\"")).spawn();
+        return Ok(spawned.is_ok());
+    }
+    #[cfg(all(unix, not(target_os = "android")))]
+    {
+        let opener = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
+        return Ok(std::process::Command::new(opener).arg(&url).spawn().is_ok());
+    }
+    #[allow(unreachable_code)]
+    Ok(false)
+}
+
+/// A `mailto:` link that cannot carry anything a shell or explorer would read as a switch.
+fn is_mail_draft(url: &str) -> bool {
+    url.starts_with("mailto:") && !url.chars().any(|c| c.is_whitespace() || c == '"' || c.is_control())
+}
+
 /// What the tray or a notification asked of the window while it was being made (`tray::to_ui`).
 #[tauri::command]
 pub fn take_ui_events(queue: State<crate::tray::UiQueue>) -> Vec<(String, serde_json::Value)> {
@@ -884,6 +917,16 @@ pub fn hide_to_tray(window: tauri::WebviewWindow, state: State<AppState>, queue:
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_plain_mailto_link_is_opened() {
+        assert!(is_mail_draft("mailto:a%40b.c?subject=PLA%3A%20x&body=G%C3%B6rev"));
+        assert!(!is_mail_draft("https://example.com"), "the Report action opens mail, nothing else");
+        assert!(!is_mail_draft("file:///etc/passwd"));
+        assert!(!is_mail_draft("mailto:a@b.c\" /c calc"), "no quotes or spaces that a shell would split");
+        assert!(!is_mail_draft("mailto:a@b.c\nx"));
+    }
+
     use super::*;
 
     #[test]
