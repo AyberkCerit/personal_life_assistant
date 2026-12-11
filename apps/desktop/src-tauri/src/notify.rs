@@ -37,6 +37,12 @@ pub struct Strings {
     pub tray_quit: &'static str,
     pub report_ready: &'static str,
     pub report_week: &'static str,
+    /// The phone's foreground service (mobile M3 plan, Task 3.5): its channel, title, line, button.
+    pub runtime_channel: &'static str,
+    pub runtime_title: &'static str,
+    /// `{n}` is the number of notes waiting.
+    pub runtime_queued: &'static str,
+    pub runtime_stop: &'static str,
 }
 
 const TR: Strings = Strings {
@@ -63,6 +69,10 @@ const TR: Strings = Strings {
     tray_quit: "Çık",
     report_ready: "Haftalık raporun hazır",
     report_week: "Hafta",
+    runtime_channel: "Not işleme",
+    runtime_title: "PLA notları işliyor",
+    runtime_queued: "Sırada {n} not",
+    runtime_stop: "Durdur",
 };
 
 const EN: Strings = Strings {
@@ -89,6 +99,10 @@ const EN: Strings = Strings {
     tray_quit: "Quit",
     report_ready: "Your weekly report is ready",
     report_week: "Week",
+    runtime_channel: "Note processing",
+    runtime_title: "PLA is reading your notes",
+    runtime_queued: "{n} notes waiting",
+    runtime_stop: "Stop",
 };
 
 /// The language chosen in PLA: 0 = follow Windows, 1 = Turkish, 2 = English (FR-SET-003/012).

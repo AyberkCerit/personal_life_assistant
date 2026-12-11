@@ -31,4 +31,15 @@ object Headless {
 
   /** The model-free background jobs (İK-19): the daily maintenance when it is due. */
   @JvmStatic external fun runPendingJobs(dataDir: String): String
+
+  /** `PlaRuntimeService` is in the foreground: model work may go on in the background. Answers the
+   * notification's texts in PLA's language: `{"channel", "title", "stop"}`. */
+  @JvmStatic external fun runtimeStarted(dataDir: String): String
+
+  /** A reading (`RuntimeNotice.stateJson`): `{"progress": {"queued_notes", "busy", "paused",
+   * "finished"}, "text"}`. `finished`: stop the service, what is left waits for the next session. */
+  @JvmStatic external fun runtimeState(dataDir: String, state: String): String
+
+  /** The service is stopping: `user` (Stop), `timeout` (Android's limit) or `done`. */
+  @JvmStatic external fun runtimeStop(dataDir: String, reason: String): String
 }

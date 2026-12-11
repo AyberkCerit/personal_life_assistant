@@ -16,6 +16,8 @@ notify-debouncer-full = "0.8"
 pla-android-storage = { path = "plugins/pla-android-storage" }
 # the same for the reminders' permissions and alarms (mobile plan Task 2.13)
 pla-android-alarms = { path = "plugins/pla-android-alarms" }
+# and for the foreground service that runs the model in the background (mobile M3 plan, Task 3.5)
+pla-android-runtime = { path = "plugins/pla-android-runtime" }
 pla-core = { path = "../../../crates/pla-core", default-features = false }
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }

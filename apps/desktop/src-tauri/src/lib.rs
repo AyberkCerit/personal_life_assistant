@@ -21,6 +21,7 @@ pub mod permit;
 pub mod platform;
 pub mod qa_cmds;
 pub mod routine_cmds;
+pub mod runtime;
 pub mod runtime_policy;
 pub mod scheduler;
 pub mod session;
@@ -50,6 +51,9 @@ pub fn run() {
     // Android only: the reminders' permissions and alarms (mobile plan Task 2.13).
     #[cfg(target_os = "android")]
     let app = app.plugin(pla_android_alarms::init());
+    // Android only: the foreground service that runs the model in the background (M3 Task 3.5).
+    #[cfg(target_os = "android")]
+    let app = app.plugin(pla_android_runtime::init());
     let app = app
         .setup(|app| {
             // the session's events reach this window, whoever opened it (mobile spec §5.2)

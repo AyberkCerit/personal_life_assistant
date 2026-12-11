@@ -1,0 +1,256 @@
+//! The phone's foreground service as the Rust side sees it (mobile spec §8.2, MOB-BG-001, -003,
+//! -006, -007, -008; mobile M3 plan, Task 3.5). `PlaRuntimeService` (Kotlin) starts when the worker
+//! asks for it (`runtime-wanted`), reads the device every few seconds and stops when told to.
+//! Here: what each of those means for the model permit, and when the service is done.
+//!
+//! Any pause the runtime policy decides ends the service: the work stays queued for the next
+//! session (an idle service would only spend the daily foreground-service time). Blocks a session
+//! set are cleared when it ends, so a phone that was hot in the background does not hold model work
+//! back once PLA is in front again; `NoModel` stays until a model is set up, `UserStopped` until PLA
+//! comes to the front.
+
+use std::sync::Mutex;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use crate::permit::ModelPermit;
+use crate::runtime_policy::{Decision, DeviceState, PauseReason, Policy, Prefs};
+use pla_core::models::device_class::DeviceClass;
+
+/// Why the service stopped.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StopReason {
+    /// The notification's Stop: no model work until PLA is in front again.
+    User,
+    /// Android's daily foreground-service time ran out (`onTimeout`, MOB-BG-007).
+    Timeout,
+    /// The queue is done, or the policy paused it: the service stops itself.
+    Done,
+}
+
+impl StopReason {
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "user" => Some(StopReason::User),
+            "timeout" => Some(StopReason::Timeout),
+            "done" => Some(StopReason::Done),
+            _ => None,
+        }
+    }
+}
+
+/// What the service hears after each reading.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RuntimeProgress {
+    pub queued_notes: usize,
+    pub busy: bool,
+    pub paused: Option<PauseReason>,
+    /// Stop the service: nothing left, or paused.
+    pub finished: bool,
+}
+
+/// What the worker has left: notes queued and whether one is being read now.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Work {
+    pub queued: usize,
+    pub busy: bool,
+}
+
+/// One service session at a time: when it started, and the policy's memory of the last headroom.
+#[derive(Debug, Default)]
+pub struct ServiceSession {
+    started: Option<Instant>,
+    policy: Policy,
+}
+
+impl ServiceSession {
+    /// The service is in the foreground: model work may go on in the background.
+    pub fn started(&mut self, permit: &ModelPermit, now: Instant) {
+        self.started = Some(now);
+        self.policy = Policy::default();
+        clear_session_blocks(permit);
+        permit.set_service(true);
+    }
+
+    /// A reading: applies the policy to the permit and says whether the service is done.
+    pub fn reading(&mut self, permit: &ModelPermit, s: &DeviceState, class: DeviceClass, prefs: Prefs, work: Work, now: Instant) -> RuntimeProgress {
+        let Work { queued, busy } = work;
+        let elapsed = self.started.map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
+        let paused = match self.policy.decide(s, class, prefs, elapsed) {
+            Decision::Pause(reason) => Some(reason),
+            Decision::Run { .. } => None,
+        };
+        if permit.block() != Some(PauseReason::NoModel) {
+            permit.set_block(paused);
+        }
+        let paused = permit.block();
+        RuntimeProgress { queued_notes: queued, busy, paused, finished: paused.is_some() || (queued == 0 && !busy) }
+    }
+
+    /// The service is going away: the permit no longer counts on it.
+    pub fn stopped(&mut self, permit: &ModelPermit, why: StopReason) {
+        self.started = None;
+        permit.set_service(false);
+        clear_session_blocks(permit);
+        if why == StopReason::User {
+            permit.set_block(Some(PauseReason::UserStopped));
+        }
+    }
+}
+
+/// Clears what a service session's policy set; `NoModel` and `UserStopped` outlive it.
+fn clear_session_blocks(permit: &ModelPermit) {
+    if !matches!(permit.block(), None | Some(PauseReason::NoModel) | Some(PauseReason::UserStopped)) {
+        permit.set_block(None);
+    }
+}
+
+/// PLA came to the front: a Stop from the notification no longer holds.
+pub fn came_to_front(permit: &ModelPermit) {
+    if permit.block() == Some(PauseReason::UserStopped) {
+        permit.set_block(None);
+    }
+}
+
+/// Asks Android to start `PlaRuntimeService` (the worker calls this, `ModelPermit::wants_service`).
+/// A refusal leaves the queue as it is (MOB-BG-006); the worker asks again on its next run while
+/// PLA is in front. Off Android there is no service.
+pub fn start_service() {
+    #[cfg(target_os = "android")]
+    if let Some(app) = crate::session::ui() {
+        use tauri::Manager;
+        let Some(service) = app.try_state::<pla_android_runtime::RuntimeService<tauri::Wry>>() else { return };
+        match service.start() {
+            Ok(s) if s.started => {}
+            Ok(_) => crate::applog::error("the foreground service was not allowed to start; the notes wait"),
+            Err(e) => crate::applog::error(&format!("starting the foreground service failed: {e}")),
+        }
+    }
+}
+
+/// The process's one service session.
+pub fn shared() -> &'static Mutex<ServiceSession> {
+    static SESSION: Mutex<ServiceSession> = Mutex::new(ServiceSession { started: None, policy: Policy::new() });
+    &SESSION
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const COOL: DeviceState = DeviceState { headroom: Some(0.4), thermal_status: 0, battery_pct: 80, charging: false };
+
+    fn phone_in_background() -> ModelPermit {
+        let p = ModelPermit::phone();
+        p.set_foreground(false);
+        p
+    }
+
+    fn read(s: &mut ServiceSession, p: &ModelPermit, d: DeviceState, queued: usize, at: Instant) -> RuntimeProgress {
+        s.reading(p, &d, DeviceClass::Full, Prefs::default(), Work { queued, busy: false }, at)
+    }
+
+    #[test]
+    fn service_start_opens_the_permit_in_background() {
+        let p = phone_in_background();
+        assert!(!p.allows());
+        let mut s = ServiceSession::default();
+        s.started(&p, Instant::now());
+        assert!(p.allows());
+        assert!(!p.wants_service(true), "already running");
+    }
+
+    #[test]
+    fn timeout_closes_the_permit() {
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        s.started(&p, Instant::now());
+        s.stopped(&p, StopReason::Timeout);
+        assert!(!p.allows(), "the worker stops at the next block (worker tests)");
+        assert_eq!(p.block(), None, "the queue waits for the next session, nothing held back");
+    }
+
+    #[test]
+    fn refused_service_start_keeps_the_queue_for_the_next_time_in_front() {
+        // ForegroundServiceStartNotAllowedException: `started` never runs (MOB-BG-006)
+        let p = ModelPermit::phone();
+        p.set_foreground(true);
+        p.set_foreground(false);
+        assert!(!p.allows());
+        p.set_foreground(true);
+        assert!(p.wants_service(true), "asked again when PLA is in front again");
+    }
+
+    #[test]
+    fn an_empty_queue_finishes_the_session() {
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        let t = Instant::now();
+        s.started(&p, t);
+        assert!(!read(&mut s, &p, COOL, 2, t).finished);
+        let busy = s.reading(&p, &COOL, DeviceClass::Full, Prefs::default(), Work { queued: 0, busy: true }, t);
+        assert!(!busy.finished, "the last note is still being read");
+        assert!(read(&mut s, &p, COOL, 0, t).finished);
+    }
+
+    #[test]
+    fn a_hot_phone_ends_the_session_and_the_block_goes_with_it() {
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        let t = Instant::now();
+        s.started(&p, t);
+        let hot = read(&mut s, &p, DeviceState { headroom: Some(0.97), ..COOL }, 3, t);
+        assert_eq!((hot.paused, hot.finished), (Some(PauseReason::Hot), true));
+        assert!(!p.allows(), "the running block is the last one");
+        s.stopped(&p, StopReason::Done);
+        p.set_foreground(true);
+        assert!(p.allows(), "in front again, the old reading holds nothing back");
+    }
+
+    #[test]
+    fn ten_minutes_end_the_session() {
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        let t = Instant::now();
+        s.started(&p, t);
+        assert!(!read(&mut s, &p, COOL, 5, t + Duration::from_secs(599)).finished);
+        let late = read(&mut s, &p, COOL, 5, t + Duration::from_secs(600));
+        assert_eq!((late.paused, late.finished), (Some(PauseReason::SessionLimit), true));
+    }
+
+    #[test]
+    fn a_user_stop_holds_until_pla_is_in_front() {
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        s.started(&p, Instant::now());
+        s.stopped(&p, StopReason::User);
+        p.set_foreground(true);
+        assert!(!p.allows(), "Stop means stop, even if the page wakes briefly");
+        assert!(!p.wants_service(true));
+        came_to_front(&p);
+        assert!(p.allows());
+    }
+
+    #[test]
+    fn a_missing_model_outlives_the_session() {
+        let p = phone_in_background();
+        p.set_block(Some(PauseReason::NoModel));
+        let mut s = ServiceSession::default();
+        let t = Instant::now();
+        s.started(&p, t);
+        let r = read(&mut s, &p, COOL, 1, t);
+        assert_eq!((r.paused, r.finished), (Some(PauseReason::NoModel), true));
+        s.stopped(&p, StopReason::Done);
+        came_to_front(&p);
+        assert_eq!(p.block(), Some(PauseReason::NoModel));
+    }
+
+    #[test]
+    fn stop_reasons_parse_from_the_service() {
+        assert_eq!(StopReason::parse("user"), Some(StopReason::User));
+        assert_eq!(StopReason::parse("timeout"), Some(StopReason::Timeout));
+        assert_eq!(StopReason::parse("done"), Some(StopReason::Done));
+        assert_eq!(StopReason::parse("?"), None);
+    }
+}

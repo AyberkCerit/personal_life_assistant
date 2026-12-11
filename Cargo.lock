@@ -2941,6 +2941,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "pla-android-runtime"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "pla-android-storage"
 version = "0.1.0"
 dependencies = [
@@ -2981,6 +2990,7 @@ dependencies = [
  "jni",
  "notify-debouncer-full",
  "pla-android-alarms",
+ "pla-android-runtime",
  "pla-android-storage",
  "pla-core",
  "rusqlite",

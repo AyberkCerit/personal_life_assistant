@@ -1,0 +1,16 @@
+[package]
+name = "pla-android-runtime"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+description = "PLA on Android: starting the foreground service that runs the model in the background (mobile M3 plan, Task 3.5)."
+# tauri-build finds the Kotlin project through this key (DEP_PLA_ANDROID_RUNTIME_ANDROID_LIBRARY_PATH).
+links = "pla-android-runtime"
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+tauri = "2"
+
+[build-dependencies]
+tauri-plugin = { version = "2.8", features = ["build"] }

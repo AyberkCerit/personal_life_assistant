@@ -247,8 +247,8 @@ pub(crate) fn start_session(
     )
     .with_model_file(model_file)
     .with_permit(crate::permit::shared())
-    // the phone's runtime plugin starts its foreground service on this (mobile M3 plan, Task 3.5)
-    .with_runtime_listener(Box::new(|| crate::session::emit("runtime-wanted", ())))
+    // an edit made here waits: the phone starts its foreground service (mobile M3 plan, Task 3.5)
+    .with_runtime_listener(Box::new(crate::runtime::start_service))
     .with_added_listener(Box::new(move |items: &[AddedItem]| crate::session::emit("items-added", items)))
     .with_self_writes(Arc::clone(&own))
     .with_summary_listener(Box::new(move |date: &str, error: Option<&str>| {
@@ -831,8 +831,10 @@ pub fn set_paused(app: AppHandle, paused: bool) -> Result<(), String> {
 /// run while it is in front. Task 3.5 moves this to the activity's `onStart`/`onStop`.
 #[tauri::command]
 pub fn runtime_foreground(state: State<AppState>, on: bool) {
-    crate::permit::shared().set_foreground(on);
+    let permit = crate::permit::shared();
+    permit.set_foreground(on);
     if on {
+        crate::runtime::came_to_front(&permit);
         if let Ok(guard) = state.session.lock() {
             if let Some(session) = guard.as_ref() {
                 session.worker.send(Command::Wake);
