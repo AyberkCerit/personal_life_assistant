@@ -13,3 +13,16 @@ html[data-shell="mobile"] .dialog {
 /* the shared lists, sized for a finger; the rest of MOB-UI-004 comes with the editor work (M2a-4) */
 html[data-shell="mobile"] [role="treeitem"] { min-height: var(--size-touch); }
 html[data-shell="mobile"] .content .panel [role="tablist"] [role="tab"] { min-height: var(--size-touch); }
+
+/* text links in the shared lists (an AI item's source line, MOB-UI-005), sized for a finger */
+html[data-shell="mobile"] button.link {
+  min-height: var(--size-touch); display: inline-flex; align-items: center; padding: 0 var(--space-2);
+}
+
+/* the "AI added" toast with its Undo (MOB-UI-005): across the screen, above the tab bar and the capture button */
+html[data-shell="mobile"] .toasts {
+  left: var(--space-3); right: var(--space-3); max-width: none;
+  bottom: calc(var(--safe-bottom) + var(--size-tabbar) + var(--size-touch) + var(--space-2) + 2 * var(--space-4));
+}
+html[data-shell="mobile"] .toast .text { flex: 1; }
+html[data-shell="mobile"] .toast .btn { min-height: var(--size-touch); }

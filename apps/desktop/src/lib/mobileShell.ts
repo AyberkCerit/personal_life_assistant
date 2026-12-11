@@ -8,7 +8,7 @@ export function tabsFor(assistantEnabled: boolean): MobileTab[] {
 }
 
 /** The note the editor shows: a note opened in the tab, or on Today's root today's daily note. */
-export function editorPath(screen: Screen, today: string | null): string | null {
+export function editorPath(screen: Pick<Screen, "tab" | "note">, today: string | null): string | null {
   if (screen.note !== null) return screen.note;
   return screen.tab === "today" ? today : null;
 }
@@ -18,7 +18,7 @@ export function editorPath(screen: Screen, today: string | null): string | null 
  * the web view while it can, and leaves the app when it cannot: so the entry exists everywhere
  * except on Today's root, where back leaves PLA (MOB-UI-006).
  */
-export function keepsBackEntry(screen: Screen): boolean {
+export function keepsBackEntry(screen: Pick<Screen, "tab" | "note">): boolean {
   return !(screen.tab === "today" && screen.note === null);
 }
 
