@@ -6,6 +6,7 @@ use chrono::{DateTime, Datelike, Duration, FixedOffset, IsoWeek, NaiveDate, Naiv
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::path::Path;
 
 use crate::extraction::MetricKind;
 use crate::lang::Lang;
@@ -393,15 +394,36 @@ pub fn write_report(vault: &Vault, week: Week, text: &str) -> Result<Option<Stri
     let dir = path.parent().ok_or_else(|| ReportError::Path(rel.clone()))?;
     std::fs::create_dir_all(dir)?;
     let tmp = dir.join(format!(".{}.{}.tmp", week.label(), std::process::id()));
-    std::fs::write(&tmp, text).inspect_err(|_| {
-        let _ = std::fs::remove_file(&tmp);
+    Ok(write_new(&tmp, &path, text, |from, to| std::fs::hard_link(from, to))?.then_some(rel))
+}
+
+/// Writes `text` to `path` only if nothing is there (`false` then), never leaving a half file.
+/// Written whole at `tmp`, then linked in. Where links are refused (Android forbids them in an
+/// app's own storage, a shared-storage vault has none) the file is created exclusively and removed
+/// again if writing fails.
+fn write_new(tmp: &Path, path: &Path, text: &str, link: impl Fn(&Path, &Path) -> std::io::Result<()>) -> std::io::Result<bool> {
+    use std::io::{ErrorKind, Write};
+    std::fs::write(tmp, text).inspect_err(|_| {
+        let _ = std::fs::remove_file(tmp);
     })?;
-    let linked = std::fs::hard_link(&tmp, &path);
-    let _ = std::fs::remove_file(&tmp);
+    let linked = link(tmp, path);
+    let _ = std::fs::remove_file(tmp);
     match linked {
-        Ok(()) => Ok(Some(rel)),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(None),
-        Err(e) => Err(e.into()),
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == ErrorKind::AlreadyExists => Ok(false),
+        Err(e) if matches!(e.kind(), ErrorKind::PermissionDenied | ErrorKind::Unsupported) => {
+            let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(path) {
+                Ok(f) => f,
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => return Ok(false),
+                Err(e) => return Err(e),
+            };
+            file.write_all(text.as_bytes()).and_then(|()| file.sync_all()).inspect_err(|_| {
+                drop(file);
+                let _ = std::fs::remove_file(path);
+            })?;
+            Ok(true)
+        }
+        Err(e) => Err(e),
     }
 }
 
@@ -413,6 +435,22 @@ pub fn report_exists(vault: &Vault, week: Week) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn refused(_: &Path, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied))
+    }
+
+    #[test]
+    fn a_report_is_written_where_links_are_refused() {
+        // Android: no hard links in the app's own storage, so the weekly report never came
+        let tmp = tempfile::tempdir().unwrap();
+        let (part, path) = (tmp.path().join(".w.tmp"), tmp.path().join("2026-W50.md"));
+        assert!(write_new(&part, &path, "# Hafta", refused).unwrap());
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Hafta");
+        assert!(!part.exists(), "no leftover beside it");
+        assert!(!write_new(&part, &path, "# başka", refused).unwrap(), "never overwritten (FR-SCH-010)");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "# Hafta");
+    }
     use crate::tasks::{add_task_as, TaskInput};
 
     fn d(s: &str) -> NaiveDate {
