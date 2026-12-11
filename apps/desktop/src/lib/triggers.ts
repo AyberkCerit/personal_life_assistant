@@ -35,6 +35,12 @@ export class NoteSession {
     await this.flushSave();
   }
 
+  /** PLA went to the background (phone): the WebView's timers may never fire there, so the
+   * 45 s wait is cut short. An edited note is queued now and its service can finish it (İK-19). */
+  async hidden(): Promise<void> {
+    await this.close();
+  }
+
   async close(): Promise<void> {
     this.stop("idle");
     await this.flushSave();

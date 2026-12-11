@@ -408,10 +408,14 @@ impl LlamaServer {
 
     /// The model's raw JSON answer for one block of text; `LlmError::Cancelled` soon after `cancel`
     /// is set (removing the model must not wait out a slow request, architecture review M5).
+    /// Streamed, though nobody reads the tokens: a stopped request closes its connection at the
+    /// next token and llama-server stops generating (the phone's Stop, mobile M3 Task 3.5), where
+    /// a plain request would run to its end and keep the CPU busy.
     pub fn extract_raw(&self, reference: NaiveDate, text: &str, cancel: &AtomicBool) -> Result<String, LlmError> {
         self.settle();
         let url = format!("{}/v1/chat/completions", self.base_url);
-        post(self.agent.clone(), url, self.api_key.clone(), request_body(reference, text), cancel, None, &self.in_flight)
+        let mut ignore = |_: &str| {};
+        post(self.agent.clone(), url, self.api_key.clone(), request_body(reference, text), cancel, Some(&mut ignore), &self.in_flight)
     }
 
     /// FR-MEM-004: one vector per text (L2-normalised by the server).
