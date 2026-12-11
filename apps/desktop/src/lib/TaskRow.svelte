@@ -12,7 +12,9 @@
   import IconButton from "./ui/IconButton.svelte";
   import { BASE, motion } from "./ui/motion";
   import { escapeCancels, focusOnMount, onEscape } from "./ui/actions";
-  import { t } from "./i18n";
+  import { lang, t } from "./i18n";
+  import { api } from "./api";
+  import { APP_VERSION, canReport, reportMail } from "./report";
 
   let {
     task,
@@ -116,6 +118,9 @@
         {#if isOverdue(task, today)}<span class="overdue">{t("tasks.overdue")}</span>{/if}
         {#if mark === "ai"}
           <Badge kind="ai" label={t("tasks.aiLabel")}>{t("tasks.ai")}</Badge>
+          {#if canReport()}
+            <button class="link" title={t("report.hint")} onclick={() => void api.openMail(reportMail({ kind: "task", text: task.title, sourceLine: task.block_text, appVersion: APP_VERSION, lang })).catch(() => undefined)}>{t("report.action")}</button>
+          {/if}
         {/if}
         {#if task.note_path}
           <button class="link" disabled={task.source_missing} onclick={onOpenSource}>

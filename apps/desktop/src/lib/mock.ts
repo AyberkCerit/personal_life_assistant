@@ -647,6 +647,9 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "dismiss_missed":
       pending.missed = [];
       return undefined as T;
+    case "open_mail":
+      window.open(String(args.url), "_blank");
+      return true as T;
     case "runtime_foreground":
       return undefined as T;
     case "set_paused":
