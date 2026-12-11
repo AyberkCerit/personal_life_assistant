@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The foreground service and its permissions are declared in the app's manifest, next to the
+     service (mobile M3 plan, Task 3.5). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+</manifest>

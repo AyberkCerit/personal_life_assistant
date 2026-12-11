@@ -9,7 +9,7 @@
 use std::time::Duration;
 
 use pla_core::models::device_class::DeviceClass;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Headroom (10 s forecast) at which model work stops.
 pub const HOT_HEADROOM: f32 = 0.95;
@@ -26,7 +26,7 @@ pub const FULL_THREADS: u32 = 6;
 pub const WARM_THREADS: u32 = 4;
 
 /// What the service reads from Android.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
 pub struct DeviceState {
     /// `PowerManager.getThermalHeadroom(10)`; `None` when it returned NaN (asked too often).
     pub headroom: Option<f32>,
@@ -73,6 +73,11 @@ pub struct Policy {
 }
 
 impl Policy {
+    /// A policy that has seen no reading yet (usable in a `static`).
+    pub const fn new() -> Self {
+        Self { last_headroom: None }
+    }
+
     pub fn decide(&mut self, s: &DeviceState, class: DeviceClass, prefs: Prefs, session_elapsed: Duration) -> Decision {
         if let Some(h) = s.headroom.filter(|h| !h.is_nan()) {
             self.last_headroom = Some(h);

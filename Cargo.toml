@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/pla-core", "apps/desktop/src-tauri", "apps/desktop/src-tauri/plugins/pla-android-storage", "apps/desktop/src-tauri/plugins/pla-android-alarms"]
+members = ["crates/pla-core", "apps/desktop/src-tauri", "apps/desktop/src-tauri/plugins/pla-android-storage", "apps/desktop/src-tauri/plugins/pla-android-alarms", "apps/desktop/src-tauri/plugins/pla-android-runtime"]
 
 [workspace.package]
 edition = "2021"

@@ -198,6 +198,67 @@ pub fn gate_run_pending_jobs(now: DateTime<FixedOffset>) -> Result<JobsReport, S
     Ok(report)
 }
 
+/// The texts of the foreground service's notification, in PLA's language (FR-SET-012).
+#[derive(Debug, Serialize)]
+pub struct RuntimeTexts {
+    pub channel: &'static str,
+    pub title: &'static str,
+    pub stop: &'static str,
+}
+
+/// A reading's answer: what to do and the notification's line.
+#[derive(Debug, Serialize)]
+pub struct RuntimeAnswer {
+    pub progress: crate::runtime::RuntimeProgress,
+    pub text: String,
+}
+
+/// `PlaRuntimeService` is in the foreground (mobile M3 plan, Task 3.5): model work may go on in
+/// the background; the worker takes the queue up again.
+pub fn gate_runtime_started(now: DateTime<FixedOffset>) -> Result<RuntimeTexts, String> {
+    open(now)?;
+    let permit = crate::permit::shared();
+    crate::runtime::shared().lock().expect("runtime lock").started(&permit, std::time::Instant::now());
+    if let Some(session) = session::shared().lock().expect("session lock").as_ref() {
+        session.worker.send(crate::worker::Command::Wake);
+    }
+    let s = crate::notify::strings();
+    Ok(RuntimeTexts { channel: s.runtime_channel, title: s.runtime_title, stop: s.runtime_stop })
+}
+
+/// A reading of the phone (every few seconds): the runtime policy on the permit, and whether the
+/// service is done. Without a session there is nothing to do.
+pub fn gate_runtime_state(state: &crate::runtime_policy::DeviceState) -> Result<RuntimeAnswer, String> {
+    let (queued, busy) = match session::shared().lock().expect("session lock").as_ref() {
+        Some(session) => {
+            let status = session.status.lock().expect("status lock");
+            (status.queued, status.busy)
+        }
+        None => (0, false),
+    };
+    let settings = settings()?;
+    let prefs = crate::runtime_policy::Prefs { only_while_charging: settings.model_only_while_charging, try_anyway: settings.ai_try_anyway };
+    let class = pla_core::models::device_class::this_device();
+    let permit = crate::permit::shared();
+    let progress = crate::runtime::shared().lock().expect("runtime lock").reading(
+        &permit,
+        state,
+        class,
+        prefs,
+        crate::runtime::Work { queued, busy },
+        std::time::Instant::now(),
+    );
+    let text = crate::notify::strings().runtime_queued.replace("{n}", &progress.queued_notes.to_string());
+    Ok(RuntimeAnswer { progress, text })
+}
+
+/// The service is stopping: `user` (its Stop button), `timeout` (MOB-BG-007) or `done`.
+pub fn gate_runtime_stop(reason: &str) -> Result<(), String> {
+    let why = crate::runtime::StopReason::parse(reason).ok_or("bad_arguments")?;
+    crate::runtime::shared().lock().expect("runtime lock").stopped(&crate::permit::shared(), why);
+    Ok(())
+}
+
 /// The JNI side: `dev.ayberkcerit.pla.Headless` (gen/android). Answers are JSON:
 /// `{"ok": ...}` or `{"error": "<code>"}`.
 #[cfg(target_os = "android")]
@@ -268,6 +329,32 @@ mod jni_gates {
     }
 
     #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_runtimeStarted(mut env: JNIEnv, _class: JClass, data_dir: JString) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let result = gate_runtime_started(now());
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_runtimeState(mut env: JNIEnv, _class: JClass, data_dir: JString, state: JString) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let state: Option<String> = env.get_string(&state).ok().map(Into::into);
+        let result = match state.as_deref().map(serde_json::from_str::<crate::runtime_policy::DeviceState>) {
+            Some(Ok(state)) => gate_runtime_state(&state),
+            _ => Err("bad_arguments".to_owned()),
+        };
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_runtimeStop(mut env: JNIEnv, _class: JClass, data_dir: JString, reason: JString) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let reason: Option<String> = env.get_string(&reason).ok().map(Into::into);
+        let result = gate_runtime_stop(reason.as_deref().unwrap_or(""));
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
     pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_runPendingJobs(mut env: JNIEnv, _class: JClass, data_dir: JString) -> jstring {
         ensure_app_data(&mut env, &data_dir);
         let result = gate_run_pending_jobs(now());
@@ -311,6 +398,21 @@ mod tests {
 
     fn routine_tasks(conn: &Connection) -> i64 {
         conn.query_row("SELECT COUNT(*) FROM task WHERE routine_id = 'r1'", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn the_services_reading_parses_with_and_without_headroom() {
+        let hot: crate::runtime_policy::DeviceState =
+            serde_json::from_str(r#"{"headroom": 0.97, "thermal_status": 1, "battery_pct": 54, "charging": true}"#).unwrap();
+        assert_eq!((hot.headroom, hot.battery_pct, hot.charging), (Some(0.97), 54, true));
+        let nan: crate::runtime_policy::DeviceState =
+            serde_json::from_str(r#"{"headroom": null, "thermal_status": 0, "battery_pct": 80, "charging": false}"#).unwrap();
+        assert_eq!(nan.headroom, None, "NaN goes over as null");
+    }
+
+    #[test]
+    fn a_stop_with_an_unknown_reason_changes_nothing() {
+        assert_eq!(gate_runtime_stop("later").unwrap_err(), "bad_arguments");
     }
 
     #[test]
