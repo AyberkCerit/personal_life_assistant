@@ -81,4 +81,17 @@ describe("NoteSession", () => {
     expect(saves).toEqual(["notes/a.md"]);
     expect(queued).toEqual([]);
   });
+
+  it("going to the background saves and queues an edited note at once, and editing goes on", async () => {
+    const { clock, saves, queued, session } = setup();
+    session.edited();
+    await session.hidden();
+    expect(saves).toEqual(["notes/a.md"]);
+    expect(queued).toEqual(["notes/a.md"]);
+    clock.advance(EXTRACT_IDLE_MS);
+    expect(queued).toEqual(["notes/a.md"]);
+    session.edited();
+    clock.advance(EXTRACT_IDLE_MS);
+    expect(queued).toEqual(["notes/a.md", "notes/a.md"]);
+  });
 });

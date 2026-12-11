@@ -186,6 +186,12 @@ impl WorkerHandle {
         self.send(Command::Warm { cache_path });
     }
 
+    /// The phone took the model away (its service stopped or the policy paused it): the block in
+    /// flight stops at its next token instead of running to its end. The note stays queued.
+    pub fn interrupt_run(&self) {
+        self.interrupt.store(true, Ordering::SeqCst);
+    }
+
     pub fn sender(&self) -> Sender<Command> {
         self.tx.clone()
     }
@@ -650,7 +656,9 @@ impl Worker {
             (self.notify)(&self.status); // field borrows: the extractor stays borrowed
             let now = (self.clock)();
             let mut guarded = Cancellable { inner: extractor.as_mut(), stops: &self.stops };
-            let (reader, listener, added) = (&self.reader, &self.on_added, &mut self.status.added);
+            let (reader, listener, notify) = (&self.reader, &self.on_added, &self.notify);
+            // what is left is published after every note: the phone's runtime notification counts down
+            let mut live = self.status.clone();
             // Each note's additions are reported as soon as it is done (FR-EXT-015), not at the end of a long run.
             let mut on_note = |_: &str, outcomes: &[Outcome]| {
                 let items: Vec<AddedItem> = outcomes
@@ -660,12 +668,16 @@ impl Worker {
                         _ => None,
                     })
                     .collect();
-                *added += outcomes.iter().filter(|o| matches!(o, Outcome::Added(_))).count();
+                live.added += outcomes.iter().filter(|o| matches!(o, Outcome::Added(_))).count();
+                live.queued = live.queued.saturating_sub(1);
+                notify(&live);
                 if let (Some(listener), false) = (listener, items.is_empty()) {
                     listener(&items);
                 }
             };
-            match process_queue_with(&self.vault, &mut self.conn, &mut guarded, &PipelineSettings::default(), now, &mut on_note) {
+            let result = process_queue_with(&self.vault, &mut self.conn, &mut guarded, &PipelineSettings::default(), now, &mut on_note);
+            self.status.added = live.added;
+            match result {
                 // pla-core hands the model's failure over as text: the code says what, the text is copied
                 Ok(report) => self.status.last_error = report.model_error.map(model_failure),
                 Err(e) => self.status.last_error = Some(ue(e)),
@@ -1243,6 +1255,22 @@ mod tests {
         p.handle.send(Command::Wake);
         wait_for(&p.statuses, |s| s.queued == 0 && !s.busy);
         assert_eq!((calls.load(Ordering::SeqCst), task_count(&p.data)), (1, 1));
+    }
+
+    #[test]
+    fn the_count_of_waiting_notes_goes_down_note_by_note() {
+        // the phone's runtime notification reads this count while a run goes on
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        let p = phone("Dişçiyi ara.", PerBlock { calls: Arc::default(), close_after: None }, &permit, false);
+        wait_for(&p.statuses, |s| s.queued == 1 && !s.busy);
+        std::fs::write(p._tmp.path().join("notes/other.md"), "Raporu yaz.").unwrap();
+        p.handle.send(Command::Enqueue("notes/other.md".into()));
+        wait_for(&p.statuses, |s| s.queued == 2 && !s.busy);
+        permit.set_foreground(true);
+        p.handle.send(Command::Wake);
+        wait_for(&p.statuses, |s| s.queued == 0 && !s.busy);
+        let seen = p.statuses.lock().unwrap().clone();
+        assert!(seen.iter().any(|s| s.busy && s.queued == 1 && s.added == 1), "after the first note: {seen:?}");
     }
 
     #[test]

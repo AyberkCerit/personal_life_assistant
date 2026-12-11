@@ -211,9 +211,11 @@
     }
   }
 
-  /** Saves what was typed without leaving the note (the phone app going to the background). */
+  /** The phone app going to the background: saves what was typed without leaving the note and
+   * queues it if edited, so the runtime service finishes it there (mobile M3 Task 3.5). */
   export async function flush(): Promise<void> {
-    await session?.blurred();
+    if (readOnly) return;
+    await session?.hidden();
   }
 
   /** Leaving the note: save, queue it if edited, and never drop text (a copy is written if needed). */

@@ -248,6 +248,9 @@ pub fn gate_runtime_state(state: &crate::runtime_policy::DeviceState) -> Result<
         crate::runtime::Work { queued, busy },
         std::time::Instant::now(),
     );
+    if progress.paused.is_some() {
+        interrupt_model_work();
+    }
     let text = crate::notify::strings().runtime_queued.replace("{n}", &progress.queued_notes.to_string());
     Ok(RuntimeAnswer { progress, text })
 }
@@ -255,8 +258,19 @@ pub fn gate_runtime_state(state: &crate::runtime_policy::DeviceState) -> Result<
 /// The service is stopping: `user` (its Stop button), `timeout` (MOB-BG-007) or `done`.
 pub fn gate_runtime_stop(reason: &str) -> Result<(), String> {
     let why = crate::runtime::StopReason::parse(reason).ok_or("bad_arguments")?;
-    crate::runtime::shared().lock().expect("runtime lock").stopped(&crate::permit::shared(), why);
+    let permit = crate::permit::shared();
+    crate::runtime::shared().lock().expect("runtime lock").stopped(&permit, why);
+    if !permit.allows() {
+        interrupt_model_work(); // Stop means stop: not after the block being read (MOB-BG-003)
+    }
     Ok(())
+}
+
+/// The model's request in flight ends at its next token; the worker keeps the note queued.
+fn interrupt_model_work() {
+    if let Some(session) = session::shared().lock().expect("session lock").as_ref() {
+        session.worker.interrupt_run();
+    }
 }
 
 /// The JNI side: `dev.ayberkcerit.pla.Headless` (gen/android). Answers are JSON:
