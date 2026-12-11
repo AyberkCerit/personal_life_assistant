@@ -9,7 +9,8 @@
   import Trash from "@lucide/svelte/icons/trash-2";
   import { api, type ImportedPdf } from "./api";
   import { noteName } from "./links";
-  import { failure, say, t, tf, type Key } from "./i18n";
+  import { failure, lang, say, t, tf, type Key } from "./i18n";
+  import { APP_VERSION, canReport, reportMail } from "./report";
   import { answerParts, apply, qaError, shown, started, toolLine, warmDue, type QaEvent, type ShownTurn } from "./qa";
   import Button from "./ui/Button.svelte";
   import IconButton from "./ui/IconButton.svelte";
@@ -297,6 +298,9 @@
                 {#if part.link}<button class="link" onclick={() => onOpenLink(part.link!)}>{part.text}</button>{:else}{part.text}{/if}
               {/each}
             </p>
+            {#if turn.status !== "running" && canReport()}
+              <a class="report" href={reportMail({ kind: "answer", text: turn.answer, appVersion: APP_VERSION, lang })} target="_blank" rel="noreferrer" title={t("report.hint")}>{t("report.action")}</a>
+            {/if}
           {/if}
           {#if turn.status === "running" && turn.working !== undefined}
             <p class="working">{turn.working ? t(`qa.using.${turn.working}` as Key) : t("qa.thinking")}</p>
@@ -373,6 +377,7 @@
     align-self: flex-end; max-width: 85%; margin: 0; padding: var(--space-2) var(--space-3); white-space: pre-wrap;
     background: var(--color-accent-subtle); border-radius: var(--radius-lg); font-size: var(--text-md);
   }
+  .report { align-self: flex-start; font-size: var(--text-sm); color: var(--color-link); text-decoration: none; }
   .answer { margin: 0; white-space: pre-wrap; line-height: 1.6; font-size: var(--text-md); }
   .link { border: 0; padding: 0; background: none; font: inherit; color: var(--color-link); text-decoration: underline; text-decoration-color: var(--color-link-underline); text-underline-offset: 3px; cursor: pointer; }
   .tool {
