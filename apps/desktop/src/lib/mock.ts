@@ -84,6 +84,10 @@ let mockTheme: ThemePref = "system";
 let mockCaptureTarget: "today" | "inbox" = "today";
 let mockNotesOnly = false;
 let mockOnlyCharging = false;
+let mockTryAnyway = false;
+function mockParam(name: string): string | null {
+  return new URLSearchParams(location.search).get(name);
+}
 let mockOtherDeviceAnswered = false;
 let mockAutostart = false;
 const mockPersona: { name: string; address: string; formality: "informal" | "formal" } = { name: "", address: "", formality: "informal" };
@@ -477,7 +481,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "open_today":
       return mockTree(cmd, args) as T;
     case "settings_get":
-      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly, model_only_while_charging: mockOnlyCharging } as T;
+      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly, model_only_while_charging: mockOnlyCharging, ai_try_anyway: mockTryAnyway } as T;
     case "settings_set":
       if (args.key === "language") mockLang = args.value as "tr" | "en" | null;
       else if (args.key === "theme") mockTheme = args.value as ThemePref;
@@ -487,7 +491,8 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       else if (args.key === "capture_target") mockCaptureTarget = args.value as "today" | "inbox";
       else if (args.key === "notes_only") [mockNotesOnly, mockOtherDeviceAnswered] = [Boolean(args.value), true];
       else if (args.key === "model_only_while_charging") mockOnlyCharging = Boolean(args.value);
-      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly, model_only_while_charging: mockOnlyCharging } as T;
+      else if (args.key === "ai_try_anyway") mockTryAnyway = Boolean(args.value);
+      return { language: mockLang, theme: mockTheme, autostart: mockAutostart, paused: false, vault_path: vault, persona: { ...mockPersona }, capture_target: mockCaptureTarget, notes_only: mockNotesOnly, model_only_while_charging: mockOnlyCharging, ai_try_anyway: mockTryAnyway } as T;
     case "alarm_status":
       return mockAlarms as T;
     case "request_notification_permission":
@@ -667,8 +672,12 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "memory_download_pause":
       return undefined as T;
     case "model_status":
-      return { installed, recommended: RECOMMENDED, download, models_dir: "C:/Users/me/AppData/Local/PLA/models", device_class: "a" } as T;
+      // `?device=b|c`, `?net=cell|off`, `?free=<bytes>`: the phone's setup steps in a browser (Task 3.2)
+      return { installed, recommended: RECOMMENDED, download, models_dir: "C:/Users/me/AppData/Local/PLA/models", device_class: mockParam("device") ?? "a", free_bytes: Number(mockParam("free") ?? 64 * 1024 ** 3) } as T;
+    case "network_status":
+      return { connected: mockParam("net") !== "off", metered: mockParam("net") === "cell" } as T;
     case "model_download_start":
+      if (mockParam("net") === "cell" && !args?.confirmedMetered) throw new Error("metered||");
       clearInterval(timer);
       timer = window.setInterval(() => {
         received = Math.min(RECOMMENDED.size, received + RECOMMENDED.size / 10);
@@ -686,7 +695,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       return undefined as T;
     case "model_download_pause":
       clearInterval(timer);
-      download = { state: "paused", received, total: RECOMMENDED.size };
+      download = { state: "paused", received, total: RECOMMENDED.size, metered: false };
       emit("model-download", download);
       return undefined as T;
     case "model_scan":

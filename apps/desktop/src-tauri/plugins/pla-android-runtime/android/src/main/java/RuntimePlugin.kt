@@ -2,7 +2,9 @@ package dev.ayberkcerit.pla.runtime.plugin
 
 import android.app.Activity
 import android.content.ActivityNotFoundException
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.net.Uri
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
@@ -38,6 +40,16 @@ class RuntimePlugin(private val activity: Activity) : Plugin(activity) {
       // parent. MOB-BG-006: the queue keeps the work for the next time PLA is in front.
       result.put("started", false)
     }
+    invoke.resolve(result)
+  }
+
+  /** Mobile M3 Task 3.2 (MOB-MDL-003): no network, or a metered one, asks before the model download. */
+  @Command
+  fun networkStatus(invoke: Invoke) {
+    val connectivity = activity.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+    val result = JSObject()
+    result.put("connected", connectivity.activeNetwork != null)
+    result.put("metered", connectivity.isActiveNetworkMetered)
     invoke.resolve(result)
   }
 

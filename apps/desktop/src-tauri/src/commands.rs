@@ -578,6 +578,8 @@ pub struct SettingsView {
     capture_target: pla_core::settings::CaptureTarget,
     notes_only: bool,
     model_only_while_charging: bool,
+    /// A class B phone runs the model anyway, only while charging (mobile M3 Task 3.2/3.4).
+    ai_try_anyway: bool,
 }
 
 /// One plain setting from the settings screen; anything else is refused and changes nothing.
@@ -601,6 +603,7 @@ pub fn apply_setting(s: &mut AppSettings, key: &str, value: &serde_json::Value) 
             s.other_device_answered = true;
         }
         ("model_only_while_charging", Value::Bool(on)) => s.model_only_while_charging = *on,
+        ("ai_try_anyway", Value::Bool(on)) => s.ai_try_anyway = *on,
         _ => return Err(own_code("invalid_setting", key, value)),
     }
     Ok(())
@@ -617,6 +620,7 @@ fn settings_view(app: &AppHandle, state: &State<AppState>, settings: &AppSetting
         capture_target: settings.capture_target,
         notes_only: settings.notes_only,
         model_only_while_charging: settings.model_only_while_charging,
+        ai_try_anyway: settings.ai_try_anyway,
     }
 }
 

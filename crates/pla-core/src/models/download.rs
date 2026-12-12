@@ -16,6 +16,9 @@ use super::policy::{PolicyError, UrlPolicy};
 
 /// FR-MDL-003: keep this much room on the disk besides the model.
 pub const SPARE_BYTES: u64 = 500 * 1024 * 1024;
+/// MOB-MDL-002: a phone keeps 1 GiB besides the model; Android starts failing writes well before
+/// the disk is full.
+pub const MOBILE_SPARE_BYTES: u64 = 1024 * 1024 * 1024;
 const MAX_REDIRECTS: usize = 5;
 const CHUNK: usize = 256 * 1024;
 
@@ -46,6 +49,9 @@ pub enum DownloadError {
     Io(String),
     #[error("paused")]
     Paused,
+    /// MOB-MDL-003: the network became metered (cellular) without the user's yes; the part is kept.
+    #[error("the network became metered")]
+    Metered,
 }
 
 impl From<PolicyError> for DownloadError {
@@ -75,6 +81,11 @@ pub struct Request<'a> {
     /// Give up (keeping the part) when no data arrives for this long: a dropped Wi-Fi or a stalled
     /// CDN may never close the connection (final review C1). 60 s in the app.
     pub stall_after: Duration,
+    /// Room kept free besides the model: `SPARE_BYTES` on a PC, `MOBILE_SPARE_BYTES` on a phone.
+    pub spare: u64,
+    /// Asked at every progress report: true stops the download as `Metered`, part kept
+    /// (MOB-MDL-003). Always false once the user said yes to a metered download.
+    pub metered: &'a dyn Fn() -> bool,
 }
 
 pub fn part_path(dir: &Path, entry: &CatalogEntry) -> PathBuf {
@@ -92,7 +103,7 @@ pub fn download(req: &Request, progress: &mut dyn FnMut(Progress)) -> Result<Pat
         fs::remove_file(&part)?;
         have = 0;
     }
-    let needed = size - have + SPARE_BYTES;
+    let needed = size - have + req.spare;
     let available = (req.free_space)(req.dir);
     if available < needed {
         return Err(DownloadError::InsufficientSpace { needed, available });
@@ -155,6 +166,10 @@ pub fn download(req: &Request, progress: &mut dyn FnMut(Progress)) -> Result<Pat
                 let bytes_per_sec = ((have - start_bytes) as f64 / secs) as u64;
                 let eta_secs = (bytes_per_sec > 0).then(|| (size - have) / bytes_per_sec);
                 progress(Progress { received: have, total: size, bytes_per_sec, eta_secs });
+                if have < size && (req.metered)() {
+                    file.flush()?;
+                    return Err(DownloadError::Metered);
+                }
             }
         }
         file.flush()?;
@@ -414,9 +429,81 @@ mod tests {
         u64::MAX
     }
 
+    fn never() -> bool {
+        false
+    }
+
+    #[test]
+    fn mobile_download_needs_a_spare_gigabyte() {
+        // MOB-MDL-002
+        let data = body();
+        let (url, seen) = serve(data.clone(), Mode::Normal);
+        let tmp = tempfile::tempdir().unwrap();
+        let e = entry(&url, &data);
+        let free = |_: &Path| 300_000 + 900 * 1024 * 1024;
+        let req = Request {
+            entry: &e,
+            dir: tmp.path(),
+            policy: &LocalOnly,
+            free_space: &free,
+            cancel: &AtomicBool::new(false),
+            progress_every: Duration::ZERO,
+            stall_after: Duration::from_millis(400),
+            spare: MOBILE_SPARE_BYTES,
+            metered: &never,
+        };
+        assert_eq!(
+            download(&req, &mut |_| {}),
+            Err(DownloadError::InsufficientSpace { needed: 300_000 + MOBILE_SPARE_BYTES, available: 300_000 + 900 * 1024 * 1024 })
+        );
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(download(&Request { spare: SPARE_BYTES, ..req }, &mut |_| {}).is_ok(), "a PC keeps 500 MB");
+    }
+
+    #[test]
+    fn becoming_metered_mid_download_pauses_and_asks_again() {
+        // MOB-MDL-003: Wi-Fi is lost, the phone goes on over cellular
+        let data = body();
+        let (url, _) = serve(data.clone(), Mode::Normal);
+        let tmp = tempfile::tempdir().unwrap();
+        let e = entry(&url, &data);
+        let reports = std::cell::Cell::new(0);
+        let metered = || {
+            reports.set(reports.get() + 1);
+            reports.get() > 1
+        };
+        let cancel = AtomicBool::new(false);
+        let req = Request {
+            entry: &e,
+            dir: tmp.path(),
+            policy: &LocalOnly,
+            free_space: &plenty,
+            cancel: &cancel,
+            progress_every: Duration::ZERO,
+            stall_after: Duration::from_millis(400),
+            spare: SPARE_BYTES,
+            metered: &metered,
+        };
+        assert_eq!(download(&req, &mut |_| {}), Err(DownloadError::Metered));
+        let kept = std::fs::metadata(part_path(tmp.path(), &e)).unwrap().len();
+        assert!(kept > 0 && kept < data.len() as u64, "the part stays: {kept}");
+        // the user said yes: the same file goes on and checks out
+        let path = download(&Request { metered: &never, ..req }, &mut |_| {}).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), data);
+    }
+
     fn run(e: &CatalogEntry, dir: &Path, cancel: &AtomicBool, progress: &mut dyn FnMut(Progress)) -> Result<PathBuf, DownloadError> {
-        let req =
-            Request { entry: e, dir, policy: &LocalOnly, free_space: &plenty, cancel, progress_every: Duration::ZERO, stall_after: Duration::from_millis(400) };
+        let req = Request {
+            entry: e,
+            dir,
+            policy: &LocalOnly,
+            free_space: &plenty,
+            cancel,
+            progress_every: Duration::ZERO,
+            stall_after: Duration::from_millis(400),
+            spare: SPARE_BYTES,
+            metered: &never,
+        };
         download(&req, progress)
     }
 
@@ -520,6 +607,8 @@ mod tests {
             cancel: &AtomicBool::new(false),
             progress_every: Duration::ZERO,
             stall_after: Duration::from_millis(400),
+            spare: SPARE_BYTES,
+            metered: &never,
         };
         assert_eq!(download(&req, &mut |_| {}), Err(DownloadError::InsufficientSpace { needed: 300_000 + SPARE_BYTES, available: 10 }));
         assert!(seen.lock().unwrap().is_empty());
@@ -584,6 +673,8 @@ mod tests {
             cancel: &cancel,
             progress_every: Duration::ZERO,
             stall_after: Duration::from_secs(30),
+            spare: SPARE_BYTES,
+            metered: &never,
         };
         let result = std::thread::scope(|scope| {
             scope.spawn(|| {

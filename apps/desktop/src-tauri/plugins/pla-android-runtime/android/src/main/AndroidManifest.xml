@@ -2,4 +2,6 @@
 <!-- The foreground service and its permissions are declared in the app's manifest, next to the
      service (mobile M3 plan, Task 3.5). -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- networkStatus: whether the model download would go over a metered network (Task 3.2) -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 </manifest>

@@ -22,7 +22,7 @@ export function progressLine(p: Progress, lang: string): string {
   return `${formatBytes(p.received, lang)} / ${formatBytes(p.total, lang)} · ${speed} ${unit} · ${formatEta(p.eta_secs, lang)}`;
 }
 
-const KINDS = ["network", "host", "https", "space", "checksum", "io", "http"];
+const KINDS = ["network", "host", "https", "space", "checksum", "io", "http", "metered"];
 
 /** A failed download in the user's words: what failed, with the sizes or HTTP status it names. */
 export function downloadFailureText(failure: Failure, lang: string): string {

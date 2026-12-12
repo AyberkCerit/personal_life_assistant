@@ -32,6 +32,7 @@ impl From<&DownloadError> for Failure {
             DownloadError::InsufficientSpace { needed, available } => ("space", Some(*needed), Some(*available)),
             DownloadError::ChecksumMismatch => ("checksum", None, None),
             DownloadError::Io(_) => ("io", None, None),
+            DownloadError::Metered => ("metered", None, None),
         };
         Self { kind, needed, available, status, detail: e.to_string() }
     }
@@ -40,26 +41,51 @@ impl From<&DownloadError> for Failure {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum DownloadState {
-    Running { progress: Progress },
-    Paused { received: u64, total: u64 },
-    Failed { failure: Failure, received: u64, total: u64 },
-    Done { path: String },
+    Running {
+        progress: Progress,
+    },
+    /// `metered`: paused because the phone left Wi-Fi (MOB-MDL-003); going on needs the user's yes.
+    Paused {
+        received: u64,
+        total: u64,
+        metered: bool,
+    },
+    Failed {
+        failure: Failure,
+        received: u64,
+        total: u64,
+    },
+    Done {
+        path: String,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AlreadyRunning;
 
 /// Downloads `entry` into `dir` as the app does: progress every second, and a connection silent
-/// for a minute gives up with the part kept (FR-MDL-001…007).
+/// for a minute gives up with the part kept (FR-MDL-001…007). A phone keeps 1 GiB free
+/// (MOB-MDL-002) and stops when `metered` says the network became cellular (MOB-MDL-003).
 pub fn download(
     entry: &CatalogEntry,
     dir: &std::path::Path,
     policy: &dyn UrlPolicy,
     cancel: &AtomicBool,
     report: &mut dyn FnMut(Progress),
+    metered: &dyn Fn() -> bool,
 ) -> Result<PathBuf, DownloadError> {
-    let req =
-        dl::Request { entry, dir, policy, free_space: &dl::free_space, cancel, progress_every: Duration::from_secs(1), stall_after: Duration::from_secs(60) };
+    let spare = if cfg!(target_os = "android") { dl::MOBILE_SPARE_BYTES } else { dl::SPARE_BYTES };
+    let req = dl::Request {
+        entry,
+        dir,
+        policy,
+        free_space: &dl::free_space,
+        cancel,
+        progress_every: Duration::from_secs(1),
+        stall_after: Duration::from_secs(60),
+        spare,
+        metered,
+    };
     dl::download(&req, report)
 }
 
@@ -115,7 +141,8 @@ impl ModelDownloads {
                             set(DownloadState::Done { path: path.to_string_lossy().into_owned() });
                             on_done(path);
                         }
-                        Err(DownloadError::Paused) => set(DownloadState::Paused { received: last.0, total: last.1 }),
+                        Err(DownloadError::Paused) => set(DownloadState::Paused { received: last.0, total: last.1, metered: false }),
+                        Err(DownloadError::Metered) => set(DownloadState::Paused { received: last.0, total: last.1, metered: true }),
                         Err(e) => set(DownloadState::Failed { failure: Failure::from(&e), received: last.0, total: last.1 }),
                     }
                 })
@@ -151,7 +178,7 @@ impl ModelDownloads {
 /// show it as paused so the card offers "Resume" (deferred model minor).
 pub fn leftover(part: &std::path::Path, total: u64) -> Option<DownloadState> {
     let received = std::fs::metadata(part).ok().filter(|m| m.is_file())?.len();
-    (received > 0).then_some(DownloadState::Paused { received, total })
+    (received > 0).then_some(DownloadState::Paused { received, total, metered: false })
 }
 
 #[cfg(test)]
@@ -163,7 +190,7 @@ mod tests {
         let part = tmp.path().join("m.gguf.part");
         assert_eq!(leftover(&part, 1000), None, "nothing started");
         std::fs::write(&part, vec![0u8; 300]).unwrap();
-        assert_eq!(leftover(&part, 1000), Some(DownloadState::Paused { received: 300, total: 1000 }));
+        assert_eq!(leftover(&part, 1000), Some(DownloadState::Paused { received: 300, total: 1000, metered: false }));
         std::fs::write(&part, b"").unwrap();
         assert_eq!(leftover(&part, 1000), None, "an empty part is no progress");
     }
@@ -230,8 +257,8 @@ mod tests {
         .unwrap();
         assert!(matches!(rx.recv().unwrap(), DownloadState::Running { .. }));
         d.pause();
-        assert_eq!(rx.recv().unwrap(), DownloadState::Paused { received: 40, total: 100 });
-        assert_eq!(d.current(), Some(DownloadState::Paused { received: 40, total: 100 }));
+        assert_eq!(rx.recv().unwrap(), DownloadState::Paused { received: 40, total: 100, metered: false });
+        assert_eq!(d.current(), Some(DownloadState::Paused { received: 40, total: 100, metered: false }));
         d.start(|_, _| Ok(PathBuf::from("m")), |_| {}, |_| {}).expect("a paused download can start again");
         d.shutdown(Duration::from_secs(2));
     }

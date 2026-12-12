@@ -65,19 +65,20 @@ export interface Progress { received: number; total: number; bytes_per_sec: numb
 export interface Failure { kind: string; needed: number | null; available: number | null; status: number | null; detail: string }
 export type DownloadState =
   | { state: "running"; progress: Progress }
-  | { state: "paused"; received: number; total: number }
+  /** `metered`: paused because the phone left Wi-Fi (MOB-MDL-003); going on needs the user's yes. */
+  | { state: "paused"; received: number; total: number; metered: boolean }
   | { state: "failed"; failure: Failure; received: number; total: number }
   | { state: "done"; path: string };
 /** FR-MDL-008: a language model another tool (or an earlier PLA) left on this PC. */
 export interface FoundModel { path: string; name: string; source: "pla" | "ollama" | "lm_studio" | "hugging_face" | "gpt4_all" | "jan" | "llama_cpp"; size: number; architecture: string | null; size_label: string | null; recommended: boolean }
 /** `device_class`: the mobile spec's §2.3 class (MOB-MDL-001); desktops are always "a". */
 export type DeviceClass = "a" | "b" | "c";
-export interface ModelStatus { installed: InstalledModel | null; recommended: CatalogEntry; download: DownloadState | null; models_dir: string | null; device_class: DeviceClass }
+export interface ModelStatus { installed: InstalledModel | null; recommended: CatalogEntry; download: DownloadState | null; models_dir: string | null; device_class: DeviceClass; free_bytes: number | null }
 export interface WizardDefaults { suggested_vault: string | null }
 /** The assistant's name ("" = PLA), what it calls the user ("" = nothing particular), sen or siz. */
 export interface Persona { name: string; address: string; formality: "informal" | "formal" }
 export type PersonaKey = "assistant_name" | "user_address" | "formality";
-export interface SettingsView { language: "tr" | "en" | null; theme: ThemePref; autostart: boolean; paused: boolean; vault_path: string | null; persona: Persona; capture_target: CaptureTarget; notes_only: boolean; model_only_while_charging: boolean }
+export interface SettingsView { language: "tr" | "en" | null; theme: ThemePref; autostart: boolean; paused: boolean; vault_path: string | null; persona: Persona; capture_target: CaptureTarget; notes_only: boolean; model_only_while_charging: boolean; ai_try_anyway: boolean }
 export type CaptureTarget = "today" | "inbox";
 /** Another PLA device's heartbeat; a device known only by its sync folder has empty fields. */
 export interface OtherDevice { device_id: string; name: string; platform: string; last_seen: string }
@@ -251,6 +252,7 @@ export const api = {
   setNotesOnly: (on: boolean) => call<SettingsView>("settings_set", { key: "notes_only", value: on }),
   /** MOB-BG-005 (phone): the model runs only while charging. */
   setOnlyWhileCharging: (on: boolean) => call<SettingsView>("settings_set", { key: "model_only_while_charging", value: on }),
+  setTryAnyway: (on: boolean) => call<SettingsView>("settings_set", { key: "ai_try_anyway", value: on }),
   /** MOB-VLT-006: other PLA devices using the open vault; empty once the warning was answered. */
   otherDevices: () => call<OtherDevice[]>("other_devices"),
   /** MOB-NTF-005, -006: the phone's reminder permissions (alarm_cmds.rs); always allowed off Android. */
@@ -314,7 +316,10 @@ export const api = {
   /** Reminders shown but not answered yet (kept by the app, so none is lost before the UI listens). */
   pendingReminders: () => call<PendingReminders>("pending_reminders"),
   modelStatus: () => call<ModelStatus>("model_status"),
-  modelDownloadStart: () => call<void>("model_download_start"),
+  /** `confirmedMetered`: the user said yes to a cellular download (MOB-MDL-003). */
+  modelDownloadStart: (confirmedMetered = false) => call<void>("model_download_start", { confirmedMetered }),
+  /** The phone's network (mobile M3 Task 3.2); a PC is always connected and unmetered. */
+  networkStatus: () => call<import("./modelSetup").NetworkStatus>("network_status"),
   modelDownloadPause: () => call<void>("model_download_pause"),
   modelUseLocal: (path: string) => call<InstalledModel>("model_use_local", { path }),
   modelScan: () => call<FoundModel[]>("model_scan"),

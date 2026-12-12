@@ -29,6 +29,8 @@ pub struct ModelStatus {
     models_dir: Option<String>,
     /// MOB-MDL-001: what this device can run (desktops are always class A).
     device_class: models::device_class::DeviceClass,
+    /// Free bytes where the model goes (MOB-MDL-002: the phone shows what is missing).
+    free_bytes: Option<u64>,
 }
 
 pub(crate) fn describe_model(path: &Path, id: Option<&str>) -> Option<InstalledModel> {
@@ -138,6 +140,7 @@ pub fn model_status(state: State<AppState>) -> Result<ModelStatus, String> {
         }),
         models_dir: models::models_dir().map(|d| d.to_string_lossy().into_owned()),
         device_class: models::device_class::this_device(),
+        free_bytes: models::models_dir().map(|d| dl::free_space(&d)),
     })
 }
 
@@ -167,15 +170,27 @@ impl models::policy::UrlPolicy for DevLocal {
     }
 }
 
+/// `confirmed_metered`: the user said yes to downloading over a metered network (MOB-MDL-003);
+/// without it a phone on one is refused (`metered`), and a download that finds itself on one
+/// halfway pauses (`DownloadState::Paused { metered: true }`).
 #[tauri::command]
-pub fn model_download_start(app: AppHandle, state: State<AppState>) -> Result<(), String> {
+pub fn model_download_start(app: AppHandle, state: State<AppState>, confirmed_metered: Option<bool>) -> Result<(), String> {
     let dir = models::models_dir().ok_or_else(|| ue(UserError::new("no_app_data", "")))?;
+    let allowed = confirmed_metered.unwrap_or(false);
+    let network = crate::network::status(&app);
+    if !network.connected {
+        return Err(own_code("offline", "", ""));
+    }
+    if network.metered && !allowed {
+        return Err(own_code("metered", "", ""));
+    }
+    let metered = crate::network::metered_check(&app, allowed);
     let (entry, policy) = download_source();
     let (events, done_app) = (app.clone(), app.clone());
     state
         .downloads
         .start(
-            move |cancel, report| crate::model_download::download(entry, &dir, policy.as_ref(), cancel, report),
+            move |cancel, report| crate::model_download::download(entry, &dir, policy.as_ref(), cancel, report, &metered),
             move |s| {
                 let _ = events.emit("model-download", s);
             },
