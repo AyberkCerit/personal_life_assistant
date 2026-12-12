@@ -9,12 +9,15 @@
   import { formatBytes } from "../modelText";
   import { attempt, describeError } from "../settings";
   import ModelCard from "../ModelCard.svelte";
+  import ModelSetup from "../mobile/ModelSetup.svelte";
   import MemoryCard from "../MemoryCard.svelte";
   import type { MemoryStatus } from "../api";
   import Button from "../ui/Button.svelte";
   import Checkbox from "../ui/Checkbox.svelte";
   import Row from "./Row.svelte";
 
+  // mobile M3 Task 3.2: a phone gets its own setup (device class, mobile data, free space)
+  const phone = document.documentElement.dataset.shell === "mobile";
   let status = $state<ModelStatus | null>(null);
   let paused = $state(false);
   let confirming = $state(false);
@@ -102,10 +105,15 @@
   {/if}
 {:else if status}
   {#if notice}<p role="status">{notice}</p>{/if}
-  <p class="hint">{t("model.banner")}</p>
-  <ModelCard {status} onDone={() => void refresh()} />
+  {#if phone}
+    <ModelSetup {status} onDone={() => void refresh()} />
+  {:else}
+    <p class="hint">{t("model.banner")}</p>
+    <ModelCard {status} onDone={() => void refresh()} />
+  {/if}
 {/if}
-{#if memoryStatus}
+<!-- a phone without its language model has no use for the search model yet (Task 3.2) -->
+{#if memoryStatus && !(phone && !status?.installed)}
   <h3 class="sub">{t("memory.title")}</h3>
   <MemoryCard status={memoryStatus} />
 {/if}

@@ -69,7 +69,8 @@ pub fn start_download(app: &AppHandle) -> Result<(), String> {
     app.state::<AppState>()
         .memory_downloads
         .start(
-            move |cancel, report| crate::model_download::download(entry, &dir, &models::policy::HuggingFace, cancel, report),
+            // follows the language model, whose download the user already allowed (also on cellular)
+            move |cancel, report| crate::model_download::download(entry, &dir, &models::policy::HuggingFace, cancel, report, &|| false),
             move |s| {
                 let _ = events.emit("memory-download", s);
             },

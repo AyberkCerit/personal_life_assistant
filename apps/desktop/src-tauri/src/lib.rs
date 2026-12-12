@@ -16,6 +16,7 @@ pub mod mobile_storage;
 pub mod model_cmds;
 pub mod model_download;
 pub mod model_paths;
+pub mod network;
 mod notify;
 pub mod permit;
 pub mod platform;
@@ -127,6 +128,7 @@ pub fn run() {
             commands::set_paused,
             commands::runtime_foreground,
             commands::open_mail,
+            network::network_status,
             task_cmds::pending_reminders,
             task_cmds::dismiss_missed,
             model_cmds::model_status,
