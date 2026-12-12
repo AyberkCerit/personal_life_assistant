@@ -114,6 +114,13 @@ pub struct RememberJob {
 /// Turns waiting to be remembered beyond this many: the oldest go (the model stayed off for long).
 const REMEMBER_BACKLOG: usize = 20;
 
+/// How long after an answer the background work (the notes a question interrupted, the memory
+/// step) waits on the phone (mobile M3 Task 3.12). A question that stops background work finds the
+/// model's prompt cache gone and reads its whole prompt again (1 600 tokens, ~50 s on the phone
+/// instead of ~15 s); a conversation goes on within this time. The desktop reads a prompt in a few
+/// seconds and goes on at once.
+const CONVERSATION_QUIET: Duration = if cfg!(target_os = "android") { Duration::from_secs(60) } else { Duration::ZERO };
+
 /// One question for the assistant. `on` hears the progress; `cancel` is the Stop button.
 pub struct AskJob {
     pub turn_id: String,
@@ -416,6 +423,12 @@ pub struct Worker {
     recall: Option<pla_core::recall::Recall>,
     /// Answered turns whose memory step has not run yet (it runs while the model is up and idle).
     remember: VecDeque<RememberJob>,
+    /// Background work waits this long after the last answer (`CONVERSATION_QUIET`).
+    conversation_quiet: Duration,
+    /// When the last question ended.
+    last_answer: Option<Instant>,
+    /// The notes a question interrupted wait for the conversation to go quiet.
+    resume_after_quiet: bool,
     /// Memory files PLA writes are its own: the watcher must not take them for the user's edits.
     self_writes: Option<Arc<crate::watcher::SelfWrites>>,
     /// The model file the extractor runs, when known: on the phone a missing one closes the permit.
@@ -449,11 +462,26 @@ impl Worker {
             reader,
             recall: None,
             remember: VecDeque::new(),
+            conversation_quiet: CONVERSATION_QUIET,
+            last_answer: None,
+            resume_after_quiet: false,
             self_writes: None,
             model_file: None,
             on_runtime_wanted: None,
             status: WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false },
         }
+    }
+
+    /// `CONVERSATION_QUIET` for tests.
+    #[cfg(test)]
+    fn with_conversation_quiet(mut self, quiet: Duration) -> Self {
+        self.conversation_quiet = quiet;
+        self
+    }
+
+    /// Whether a conversation may go on: an answer came less than `conversation_quiet` ago.
+    fn in_conversation(&self) -> bool {
+        self.last_answer.is_some_and(|t| t.elapsed() < self.conversation_quiet)
     }
 
     pub fn with_added_listener(mut self, listener: AddedListener) -> Self {
@@ -576,7 +604,11 @@ impl Worker {
                 Ok(Command::Ask(job)) => {
                     self.ask(job);
                     self.stops.asking.fetch_sub(1, Ordering::SeqCst);
-                    self.process(); // what the question interrupted
+                    if self.in_conversation() {
+                        self.resume_after_quiet = true; // the phone: after the conversation
+                    } else {
+                        self.process(); // what the question interrupted
+                    }
                 }
                 Ok(Command::Warm { cache_path }) => {
                     self.warm(&cache_path);
@@ -606,7 +638,13 @@ impl Worker {
                 }
                 Ok(Command::Remember(job)) => self.queue_remember(job),
                 Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
-                Err(RecvTimeoutError::Timeout) => self.tick(),
+                Err(RecvTimeoutError::Timeout) => {
+                    if self.resume_after_quiet && !self.in_conversation() {
+                        self.resume_after_quiet = false;
+                        self.process();
+                    }
+                    self.tick();
+                }
             }
             if !self.later.is_empty() {
                 self.flush_quiet_external_changes();
@@ -1074,6 +1112,7 @@ impl Worker {
             Err(QaError::Db(e)) => (turn(String::new(), Vec::new(), "failed"), Vec::new(), Some(("db", ue(e)))),
         };
         let _ = qa::save_turn(&self.conn, &saved); // FR-QA-014, also a stopped or failed one
+        self.last_answer = Some(Instant::now());
         if saved.status == "done" {
             self.queue_remember(RememberJob { turn_id: turn_id.clone(), message: question.clone(), previous });
         }
@@ -1103,6 +1142,9 @@ impl Worker {
             let running = self.extractor.as_ref().is_some_and(|x| x.is_running());
             if !running || self.stops.reason().is_some() || self.stops.warming.load(Ordering::SeqCst) > 0 {
                 return;
+            }
+            if self.in_conversation() {
+                return; // the conversation may go on: its prompt stays in the model's cache
             }
             self.interrupt.store(false, Ordering::SeqCst);
             if self.stops.reason().is_some() {
@@ -1834,6 +1876,40 @@ mod tests {
     }
 
     #[test]
+    fn on_the_phone_notes_a_question_interrupted_wait_for_a_quiet_moment() {
+        // mobile M3 Task 3.12: the next question finds the model's prompt cache as the answer left it
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        for i in 0..4 {
+            std::fs::write(vault.root.join(format!("notes/n{i}.md")), format!("Not {i}: yarın dişçi.")).unwrap();
+        }
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&statuses);
+        let handle = Worker::new(
+            vault,
+            conn,
+            Some(Box::new(Chatty { extract_delay: Duration::from_millis(300) })),
+            Box::new(move |s| sink.lock().unwrap().push(s.clone())),
+        )
+        .with_conversation_quiet(Duration::from_millis(1500))
+        .spawn();
+        wait_for(&statuses, |s| s.busy);
+        let events = until_end(&ask(&handle, &data, "hatırlat"));
+        assert!(matches!(events.last(), Some(QaEvent::Done { .. })));
+        let answered = Instant::now();
+        let queued = statuses.lock().unwrap().last().unwrap().queued;
+        assert!(queued > 0, "the question came before the queue was done");
+        std::thread::sleep(Duration::from_millis(600));
+        assert_eq!(statuses.lock().unwrap().last().unwrap().queued, queued, "nothing processed right after the answer");
+        let done = wait_for(&statuses, |s| !s.busy && s.queued == 0);
+        assert!(answered.elapsed() >= Duration::from_millis(1500));
+        assert_eq!(done.last_error, None);
+        handle.shutdown();
+    }
+
+    #[test]
     fn catches_up_on_start_and_reports_what_it_added() {
         let (_tmp, tx, statuses, data) = setup(Some(Box::new(Fixed(TASK))));
         let done = wait_for(&statuses, |s| !s.busy && s.added == 1);
@@ -2334,6 +2410,24 @@ mod tests {
         assert_eq!(items[0].title, "Kahveyi sütsüz içer.");
         assert!(r.bodies.lock().unwrap().iter().filter(|b| is_memory_request(b)).count() >= 2, "it ran again");
         assert!(memory_file(&r.tmp).contains("Kahveyi sütsüz içer."));
+    }
+
+    #[test]
+    fn on_the_phone_remembering_waits_for_a_quiet_moment() {
+        // mobile M3 Task 3.12: a question that stops background work reads its whole prompt again
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let model = Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::clone(&bodies) };
+        let handle = Worker::new(vault, conn, Some(Box::new(model)), Box::new(|_| {})).with_conversation_quiet(Duration::from_millis(1500)).spawn();
+        let asked = Instant::now();
+        ask_topic(&handle, &data, "t1", COFFEE, true);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(!bodies.lock().unwrap().iter().any(is_memory_request), "not right after the answer");
+        wait_until("the memory step", || bodies.lock().unwrap().iter().any(is_memory_request));
+        assert!(asked.elapsed() >= Duration::from_millis(1500));
     }
 
     #[test]

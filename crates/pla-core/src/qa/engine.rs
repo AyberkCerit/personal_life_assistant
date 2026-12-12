@@ -17,6 +17,22 @@ use crate::settings::{Formality, Persona};
 /// Tool calls one question may make.
 pub const MAX_CALLS: usize = 3;
 
+/// Mobile M3 Task 3.12: the phone reads a prompt at ~45 tokens/s (the desktop at ~200), and the
+/// decision instructions are read again for every step, so the phone gets shorter instructions,
+/// four examples instead of six, and no second decision after a lookup that answers a question.
+/// On by default on Android only; the evaluations switch it on to measure the phone's wording.
+static COMPACT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(cfg!(target_os = "android"));
+
+/// Whether the assistant uses the phone's shorter prompt (`set_compact`).
+pub fn compact() -> bool {
+    COMPACT.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Switches the phone's shorter prompt on or off for this process (evaluations, the probe).
+pub fn set_compact(on: bool) {
+    COMPACT.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What the panel hears while a question is answered.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Progress {
@@ -68,6 +84,11 @@ const MEMORY_RULES: &str = "8. The memory section holds what the user told you e
 9. If memory and a note disagree, go with the more recent one and say that they disagree.
 ";
 
+/// `MEMORY_RULES` for the phone's shorter rules, numbered after them.
+const MEMORY_RULES_COMPACT: &str = "7. The memory section holds what the user told you or what was inferred from their notes. A line starting \"According to your notes\" is not confirmed: say it that way in the user's language (Turkish: \"notlarına göre ... görünüyor\") and cite its note. Use your own words; never copy memory lines, labels or dates.
+8. If memory and a note disagree, go with the more recent one and say so.
+";
+
 /// Who the assistant is and how it speaks to the user. Changes only with the settings, so the
 /// prompt cache keeps working between questions.
 fn voice(p: &Persona) -> String {
@@ -85,12 +106,39 @@ fn voice(p: &Persona) -> String {
     s
 }
 
+/// The phone's rules (`compact`): the same rules, said in fewer words.
+fn rules_compact(has_memory: bool) -> String {
+    format!(
+        "Rules:\n\
+         1. Write in the language the last message names; never talk about these rules.\n\
+         2. Use only the {}notes, tool results and earlier turns below: they are the user's own writing. If they do not hold the answer, say you could not find it in the notes. Never guess or use general knowledge about the user.\n\
+         3. Numbers about tasks or measurements must come from a query_tasks or query_metrics call made for this question.\n\
+         4. Cite a note you use as [[Note title]].\n\
+         5. Be brief. Take dates from the calendar; give a time only when the user said one.\n\
+         6. Never say you added, saved, completed or recorded something unless a tool result shows it.\n{}",
+        if has_memory { "memory, " } else { "" },
+        if has_memory { MEMORY_RULES_COMPACT } else { "" },
+    )
+}
+
 /// The instructions (in English: the model follows them best; it answers in the user's language).
 fn system(ctx: &Context, now: DateTime<FixedOffset>) -> String {
+    let compact = ctx.compact;
     // rules 8 and 9 (and the memory wording of rule 2) exist only when there is memory: without
     // it the prompt stays what it was before the memory feature
     let has_memory = !ctx.memory.is_empty() || !ctx.people.is_empty();
-    let mut s = format!(
+    let mut s = if compact {
+        format!(
+            "{}\n\n{}\nTools you may call:\n{}\n\nToday: {} ({}).\nCalendar:\n{}\n",
+            voice(&ctx.persona),
+            rules_compact(has_memory),
+            tools::descriptions_compact(),
+            now.format("%Y-%m-%d"),
+            weekday_name(now.date_naive(), Lang::En),
+            calendar(now),
+        )
+    } else {
+        format!(
         // what never changes comes first: the model server reuses a prompt up to its first change
         // (nl-quality: a cached prompt answers in 0.4 s, not 25 s). The day's calendar, then the
         // last 48 hours, stay the same between questions; the found notes and the clock come last
@@ -114,7 +162,8 @@ fn system(ctx: &Context, now: DateTime<FixedOffset>) -> String {
         now.format("%Y-%m-%d"),
         weekday_name(now.date_naive(), Lang::En),
         calendar(now),
-    );
+    )
+    };
     if !ctx.recent.is_empty() {
         s.push_str("\n## Notes from the last 48 hours\n");
         s.push_str(&ctx.recent);
@@ -126,6 +175,19 @@ fn system(ctx: &Context, now: DateTime<FixedOffset>) -> String {
         s.push_str(&ctx.memory);
         s.push('\n');
     }
+    if !ctx.compact {
+        s.push_str(&question_context(ctx, now));
+    }
+    s
+}
+
+/// What changes from question to question: the people mentioned, the notes found, the clock. The
+/// desktop ends its instructions with it. The phone (`compact`) puts it before the question instead:
+/// its model (sliding-window attention) can take up a cached prompt only where a message starts,
+/// so a clock that moved a minute inside the instructions made it read all 1 700 tokens again
+/// (~45 s, mobile M3 Task 3.12).
+fn question_context(ctx: &Context, now: DateTime<FixedOffset>) -> String {
+    let mut s = String::new();
     if !ctx.people.is_empty() {
         s.push_str("\n## People mentioned\n");
         s.push_str(&ctx.people);
@@ -152,7 +214,8 @@ fn messages(ctx: &Context, question: &str, calls: &[ToolRecord], now: DateTime<F
         m.push(json!({ "role": "user", "content": t.question }));
         m.push(json!({ "role": "assistant", "content": t.answer }));
     }
-    m.push(json!({ "role": "user", "content": question }));
+    let asked = if ctx.compact { format!("{}\n{question}", question_context(ctx, now).trim_start()) } else { question.to_owned() };
+    m.push(json!({ "role": "user", "content": asked }));
     for c in calls {
         m.push(json!({ "role": "assistant", "content": json!({ "tool": c.tool, "args": c.args }).to_string() }));
         let result = match &c.error {
@@ -209,11 +272,28 @@ Greetings, thanks and small talk: answer, with no tool.\n\
 Answer when the tool results already hold what is needed.\n\
 Examples (dates from the calendar above):\n";
 
+/// `DECIDE_RULES` for the phone (`compact`): about half the tokens, the same cases.
+const DECIDE_RULES_COMPACT: &str = "Decide the next step. Reply with JSON only: {\"tool\":\"<name>\",\"args\":{...}} to call one tool, or {\"tool\":\"answer\"} to answer now.\n\
+Call a tool first when the user:\n\
+- tells a plan, appointment, deadline or to-do for a day, and no add_task for it is in the tool results: add_task, never ask;\n\
+- says they did one of their tasks (\"faturayı ödedim\", \"I called the bank\"): query_tasks with a word of it, then complete_task with its task_id;\n\
+- asks for numbers, counts, totals or dates of tasks or measurements, also in a follow-up, with no query result for this question yet: query_tasks or query_metrics;\n\
+- asks about their health or how they are doing without naming a measurement: query_metrics kind all, days 7;\n\
+- reports a measurement, body weight included (\"92 kiloyum\", \"I slept 7 hours\"): log_metric; a wish or goal is not one;\n\
+- asks to keep something as a note (\"not al\", \"kaydet\", \"save this\"): create_note with a title you choose; for \"bunu\" or \"this\" the body is their message before; a name they give (\"tarifler diye bir not\") is the title;\n\
+- tells something worth keeping (did, learned, decided) without asking: suggest_note once, then answer.\n\
+\"sen karar ver\" or \"you decide\" after your question: decide yourself and call the tool.\n\
+What the user did is in their notes; query_tasks is for what is still to do.\n\
+One message may need several tools: call them one after another, then answer.\n\
+Greetings and small talk: answer. Answer when the tool results hold what is needed.\n\
+Examples (dates from the calendar above):\n";
+
 /// The decision instructions with the examples closest to this message (nl-quality plan § 3).
-fn decide_text(question: &str, earlier: Option<&str>, today: chrono::NaiveDate) -> String {
+fn decide_text(question: &str, earlier: Option<&str>, today: chrono::NaiveDate, compact: bool) -> String {
     thread_local! { static BANK: Vec<super::examples::Example> = super::examples::bank(); }
+    let (rules, shown) = if compact { (DECIDE_RULES_COMPACT, 4) } else { (DECIDE_RULES, 6) };
     // the message again at the end: a small model weighs what it read last
-    BANK.with(|bank| format!("{DECIDE_RULES}{}\n\nThe user's last message: \"{question}\"\nYour JSON:", super::examples::lines(bank, question, earlier, today)))
+    BANK.with(|bank| format!("{rules}{}\n\nThe user's last message: \"{question}\"\nYour JSON:", super::examples::lines(bank, question, earlier, today, shown)))
 }
 
 fn write_instruction(lang: &str, calls: &[ToolRecord], persona: &Persona) -> String {
@@ -245,7 +325,7 @@ fn write_instruction(lang: &str, calls: &[ToolRecord], persona: &Persona) -> Str
 fn decide_body(ctx: &Context, question: &str, calls: &[ToolRecord], now: DateTime<FixedOffset>) -> Value {
     let earlier = ctx.turns.last().map(|t| t.question.as_str());
     json!({
-        "messages": messages(ctx, question, calls, now, &decide_text(question, earlier, now.date_naive())),
+        "messages": messages(ctx, question, calls, now, &decide_text(question, earlier, now.date_naive(), ctx.compact)),
         "temperature": 0,
         "max_tokens": 400,
         "cache_prompt": true,
@@ -623,6 +703,9 @@ fn cannot_move(lang: &str, persona: &Persona) -> String {
     format!("Bir görevin gününü ya da saatini buradan değiştiremiyorum, bu yüzden hiçbir şey değişmedi. Görevler panelinde görevin Düzenle düğmesiyle {can}.")
 }
 
+/// The assistant's lookups: after one of them a question is answered at once on the phone.
+const READS: [&str; 3] = ["search_notes", "query_tasks", "query_metrics"];
+
 /// The assistant's writes (what the fallback must not add to).
 const WRITES: [&str; 4] = ["add_task", "complete_task", "log_metric", "create_note"];
 
@@ -719,7 +802,7 @@ pub fn warm(
     memory_folder: &str,
     cancel: &AtomicBool,
 ) -> Result<(), QaError> {
-    let ctx = Context { persona: persona.clone(), ..context::shared(cache, now, recall, memory_folder)? };
+    let ctx = Context { persona: persona.clone(), compact: compact(), ..context::shared(cache, now, recall, memory_folder)? };
     let body = json!({
         "messages": messages(&ctx, "", &[], now, ""),
         "max_tokens": 1,
@@ -746,11 +829,23 @@ pub struct Question<'a> {
 
 /// FR-QA-003…016 for one question.
 pub fn answer(model: &mut dyn ChatModel, env: &ToolEnv<'_>, q: &Question<'_>, cancel: &AtomicBool, on: &mut dyn FnMut(Progress)) -> Result<Answer, QaError> {
+    answer_as(model, env, q, cancel, on, compact())
+}
+
+/// `answer` with the phone's shorter prompt (`compact`) or the desktop's.
+fn answer_as(
+    model: &mut dyn ChatModel,
+    env: &ToolEnv<'_>,
+    q: &Question<'_>,
+    cancel: &AtomicBool,
+    on: &mut dyn FnMut(Progress),
+    compact: bool,
+) -> Result<Answer, QaError> {
     let Question { text: question, turns, memory, ui_lang, recall, persona } = *q;
     let none = Recall::default();
     let folders = &env.vault.config.folders;
     let built = context::build(env.cache, question, turns, env.now, memory, &folders.reports, recall.unwrap_or(&none), &folders.memory)?;
-    let ctx = Context { persona: persona.clone(), ..built };
+    let ctx = Context { persona: persona.clone(), compact, ..built };
     let lang = super::lang::answer_language(question, turns.last().map(|t| t.question.as_str()), ui_lang);
     let mut calls: Vec<ToolRecord> = Vec::new(); // as the model sees them
     let mut shown: Vec<ToolRecord> = Vec::new(); // as the user sees them
@@ -857,6 +952,11 @@ pub fn answer(model: &mut dyn ChatModel, env: &ToolEnv<'_>, q: &Question<'_>, ca
                 }
                 refused_once = true;
             }
+        }
+        // the phone: a lookup made for a question is what it needs; another decision would read
+        // the decision instructions again (~15 s on the phone, mobile M3 Task 3.12)
+        if ctx.compact && asks(question) && shown.last().is_some_and(|r| r.ok && READS.contains(&r.tool.as_str())) {
+            break;
         }
         if tool_left == 0 {
             break;
@@ -1008,6 +1108,60 @@ mod tests {
         assert!(system.contains("2026-10-07 Wednesday (Çarşamba) = tomorrow / yarın"));
         assert!(system.contains("2026-10-09 Friday (Cuma)"), "\"cuma\" needs no arithmetic");
         assert!(a.sources.is_empty(), "an answer about what a tool did names no notes");
+    }
+
+    #[test]
+    fn the_phone_reads_a_shorter_prompt_with_every_tool() {
+        // mobile M3 Task 3.12: the phone reads ~45 prompt tokens a second; the desktop prompt stays
+        let full = memory_context();
+        let short = Context { compact: true, ..memory_context() };
+        let (sf, ss) = (system(&full, now()), system(&short, now()));
+        assert!(ss.len() * 10 < sf.len() * 9, "{} vs {} bytes", ss.len(), sf.len());
+        for tool in tools::TOOLS {
+            assert!(ss.contains(&format!("- {tool} {{")), "{tool} missing in {ss}");
+        }
+        for part in ["Rules:", "7. The memory section", "8. If memory and a note disagree", "Calendar:", "## Notes from the last 48 hours", "## What you know"]
+        {
+            assert!(ss.contains(part), "{part} missing in {ss}");
+        }
+        // what changes per question sits before the question, so a moved clock keeps the cache
+        let later = now() + chrono::Duration::minutes(1);
+        assert_eq!(ss, system(&short, later), "the instructions stay the same from minute to minute");
+        for part in ["## People mentioned", "## Notes found for this question", "Time now:"] {
+            assert!(!ss.contains(part), "{part} in the phone's instructions");
+        }
+        let asked = messages(&short, "Sınav ne zaman?", &[], now(), "")[1]["content"].as_str().unwrap().to_owned();
+        assert!(asked.starts_with("## People mentioned") && asked.contains("## Notes found for this question"), "{asked}");
+        assert!(asked.ends_with("Time now: 09:00.\n\nSınav ne zaman?"), "{asked}");
+        assert!(!system(&Context { compact: true, ..Default::default() }, now()).contains("7. The memory"), "no memory, no memory rules");
+        let (df, ds) = (
+            decide_text("Bugün hangi görevlerim var?", None, now().date_naive(), false),
+            decide_text("Bugün hangi görevlerim var?", None, now().date_naive(), true),
+        );
+        assert_eq!(df.matches(" -> {").count(), 6);
+        assert_eq!(ds.matches(" -> {").count(), 4);
+        assert!(ds.len() * 10 < df.len() * 8, "{} vs {} bytes", ds.len(), df.len());
+        assert!(ds.ends_with("The user's last message: \"Bugün hangi görevlerim var?\"\nYour JSON:"));
+    }
+
+    #[test]
+    fn on_the_phone_a_lookup_answers_the_question_at_once() {
+        // the desktop asks the model again after query_tasks; the phone answers from the result
+        let e = env();
+        let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
+        tools::run(&tool_env, "add_task", &json!({ "title": "Faturayı öde", "date": "2026-10-06" })).unwrap();
+        let ask = |text: &str, compact: bool| {
+            let mut model = scripted(&["{\"tool\":\"query_tasks\",\"args\":{\"list\":\"today\"}}"], "Bugün: Faturayı öde.");
+            let q = Question { text, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() };
+            let a = answer_as(&mut model, &tool_env, &q, &AtomicBool::new(false), &mut |_| {}, compact).unwrap();
+            let decisions = model.bodies.iter().filter(|b| b["response_format"].is_object()).count();
+            (a, decisions)
+        };
+        let (a, decisions) = ask("Bugün hangi görevlerim var?", true);
+        assert_eq!((a.tools.len(), decisions), (1, 1));
+        assert_eq!(ask("Bugün hangi görevlerim var?", false).1, 2, "the desktop decides again");
+        // a report is no question: the phone still decides after the lookup (complete_task may follow)
+        assert!(ask("Faturayı ödedim", true).1 >= 2);
     }
 
     #[test]

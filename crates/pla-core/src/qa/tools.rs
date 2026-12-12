@@ -35,6 +35,19 @@ pub fn descriptions() -> &'static str {
      - suggest_note {title, body}: offer to keep what the user just told you as a note; nothing is written unless they press Save."
 }
 
+/// `descriptions` for the phone's shorter prompt (`engine::compact`): the same tools and
+/// arguments, fewer words.
+pub fn descriptions_compact() -> &'static str {
+    "- search_notes {query}: find notes by words.\n\
+     - query_tasks {list: today|upcoming|completed|all, text?}: tasks with task_id, date, time, status.\n\
+     - query_metrics {kind: sleep|water|steps|weight|workout|all, days: 1-365}: daily values, total, average; kind all gives each one's latest and average.\n\
+     - add_task {title, date?: YYYY-MM-DD, time?: HH:MM, remind?}: add one task; with a time it reminds unless remind is false.\n\
+     - complete_task {task_id}: mark one open task done (task_id from query_tasks).\n\
+     - log_metric {kind, date: YYYY-MM-DD, value, unit?: h|min|ml|l|glass|kg|lb|count, exercise?}: record one measurement.\n\
+     - create_note {title, body (at most 600 characters)}: write a new note; choose the title yourself.\n\
+     - suggest_note {title, body}: offer to keep it as a note; written only when they press Save."
+}
+
 fn obj(tool: &str, props: Value, required: &[&str]) -> Value {
     let mut req = vec!["tool".to_owned()];
     let mut schema = json!({ "type": "object", "properties": { "tool": { "const": tool } }, "additionalProperties": false });
