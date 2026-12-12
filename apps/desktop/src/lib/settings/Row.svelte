@@ -24,4 +24,12 @@
     border: 1px solid var(--color-border-strong); border-radius: var(--radius-md); padding: var(--space-1) var(--space-2);
   }
   .control :global(select:focus-visible) { outline: 2px solid var(--color-accent); outline-offset: 1px; }
+
+  /* The phone shell: the text keeps a readable width, and a control that does not fit beside it
+     (a select, a text field, a pair of buttons) moves under it instead of squeezing the words. */
+  :global(html[data-shell="mobile"]) .row { flex-wrap: wrap; gap: var(--space-2) var(--space-3); }
+  :global(html[data-shell="mobile"]) .text { flex: 1 1 13rem; }
+  :global(html[data-shell="mobile"]) .hint { overflow-wrap: anywhere; }
+  :global(html[data-shell="mobile"]) .control { flex: 0 1 auto; max-width: 100%; flex-wrap: wrap; }
+  :global(html[data-shell="mobile"]) .control :global(select) { min-height: var(--size-touch); }
 </style>
