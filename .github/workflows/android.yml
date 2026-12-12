@@ -4,11 +4,14 @@ name: Android
 # pla-core must compile for Android without desktop-only features, the APK must assemble, its native
 # libraries must be 16 KB aligned (Google Play, Android 15+), and the download must stay under
 # NFR-MOB-PERF-007's 100 MB. llama-server is not built here: an empty placeholder takes its place.
+# Run by hand (Actions > Android > Run workflow), the release job builds the real llama-server from
+# llama.cpp's source and an unsigned release bundle with it (mobile M3 Task 3.10).
 
 on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -24,6 +27,7 @@ env:
 
 jobs:
   apk:
+    if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -97,3 +101,77 @@ jobs:
           echo "APK: ${mb} MB (debug, unstripped; limit ${MAX_APK_MB} MB)" | tee -a "$GITHUB_STEP_SUMMARY"
           unzip -l "$apk" | grep '\.so$' | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$mb" -le "$MAX_APK_MB" ]
+
+  # Mobile M3 Task 3.10 (İK-02, NFR-MOB-PERF-007): the bundle a release would ship, with the real
+  # llama-server built by scripts/fetch-llama-android.mjs --build (llama.cpp b<LLAMA_BUILD>, the M0
+  # spike's CPU recipe). The llama.cpp source and build are cached by build number and NDK.
+  release-bundle:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ""
+
+      - name: Install NDK, platform, build tools and ninja
+        run: |
+          sdkmanager --install "ndk;${NDK_VERSION}" "platforms;android-36" "build-tools;${BUILD_TOOLS}"
+          echo "NDK_HOME=${ANDROID_HOME}/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+          sudo apt-get update -q && sudo apt-get install -y -q ninja-build
+          echo "LLAMA_BUILD=$(sed -n 's/^export const LLAMA_BUILD = "\([0-9]*\)";/\1/p' apps/desktop/scripts/release-lib.mjs)" >> "$GITHUB_ENV"
+
+      - name: Add the Rust Android target
+        run: rustup target add aarch64-linux-android
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: android-release
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: apps/desktop/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: apps/desktop
+        run: npm ci
+
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/llama
+          key: llama-android-b${{ env.LLAMA_BUILD }}-ndk${{ env.NDK_VERSION }}
+
+      - name: Build llama-server for Android
+        working-directory: apps/desktop
+        run: npm run fetch-llama-android -- --build --cache "$RUNNER_TEMP/llama"
+
+      - name: Build the release bundle (unsigned)
+        working-directory: apps/desktop
+        run: npx tauri android build --target aarch64 --aab
+
+      - name: Check size and alignment
+        run: |
+          set -o pipefail
+          so=apps/desktop/src-tauri/gen/android/app/src/main/jniLibs/arm64-v8a/libllama_server.so
+          node apps/desktop/scripts/fetch-llama-android.mjs --check-alignment "$so"
+          aab=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/bundle -name '*.aab' | head -1)
+          mb=$(( $(stat -c %s "$aab") / 1048576 ))
+          echo "llama-server: $(( $(stat -c %s "$so") / 1024 )) KB, 16 KB aligned" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "AAB: ${mb} MB (release, unsigned; limit ${MAX_APK_MB} MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -l "$aab" | grep '\.so$' | tee -a "$GITHUB_STEP_SUMMARY"
+          [ "$mb" -le "$MAX_APK_MB" ]
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pla-android-release-unsigned
+          path: apps/desktop/src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
+          retention-days: 7
