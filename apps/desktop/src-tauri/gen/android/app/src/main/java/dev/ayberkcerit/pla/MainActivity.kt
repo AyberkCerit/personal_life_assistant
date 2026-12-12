@@ -23,6 +23,8 @@ class MainActivity : TauriActivity() {
     })
     super.onCreate(savedInstanceState)
     keepAboveTheKeyboard()
+    // MOB-BG-004 (mobile M3 Task 3.7): the daily model-free maintenance; kept if already planned
+    dev.ayberkcerit.pla.runtime.MaintenanceWorker.schedule(this)
   }
 
   /** Leaving PLA: the reminders saved meanwhile get their alarm now (mobile plan Task 2.13). */
