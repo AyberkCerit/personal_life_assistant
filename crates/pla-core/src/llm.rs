@@ -710,6 +710,10 @@ impl crate::pipeline::Extractor for ModelHost {
         self.stop_if_idle();
     }
 
+    fn stop_model(&mut self) {
+        self.stop();
+    }
+
     fn is_running(&self) -> bool {
         ModelHost::is_running(self)
     }

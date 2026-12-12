@@ -40,6 +40,8 @@ object Headless {
    * "finished"}, "text"}`. `finished`: stop the service, what is left waits for the next session. */
   @JvmStatic external fun runtimeState(dataDir: String, state: String): String
 
+  /** `onTrimMemory`'s level (mobile M3 Task 3.6): a model with nothing to do stops. */
+  @JvmStatic external fun trimMemory(level: Int): String
   /** The service is stopping: `user` (Stop), `timeout` (Android's limit) or `done`. */
   @JvmStatic external fun runtimeStop(dataDir: String, reason: String): String
 }

@@ -31,6 +31,29 @@ const EXTERNAL_DELAY: Duration = Duration::from_secs(45);
 /// FR-MDL-013: the model process stops after this long without requests.
 pub(crate) const MODEL_IDLE_AFTER: Duration = Duration::from_secs(60);
 
+/// What `onTrimMemory` said (mobile M3 Task 3.6). From Android 14 these are the only two levels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrimLevel {
+    /// PLA's screen is no longer shown: the model's idle timer (`MODEL_IDLE_AFTER`) already stops
+    /// it within a minute when no work waits, so nothing more happens.
+    UiHidden,
+    /// PLA is on the list of processes Android ends first: a model with no work stops now.
+    Background,
+}
+
+impl TrimLevel {
+    /// `ComponentCallbacks2.TRIM_MEMORY_*`: `UI_HIDDEN` is 20, `BACKGROUND` 40 and the older,
+    /// stronger levels (up to `COMPLETE`, 80) mean at least that; the "running" levels below 20
+    /// come only while PLA is in front and change nothing.
+    pub fn from_android(level: i32) -> Option<Self> {
+        match level {
+            40.. => Some(Self::Background),
+            20..=39 => Some(Self::UiHidden),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug)]
 pub enum Command {
     /// An edit made on this device (save, capture, rename): queued first (MOB-BG-008).
@@ -41,6 +64,8 @@ pub enum Command {
     EnqueueLater(String),
     /// The phone's model permit opened (PLA came to the front, the service started): go on.
     Wake,
+    /// Android is short of memory (`onTrimMemory`, MOB-PLT-006, mobile M3 Task 3.6).
+    Trim(TrimLevel),
     /// A folder changed outside PLA: queue every note again (and the ones that vanished).
     Rescan,
     /// FR-SCH-014 / FR-EXT-026: stop processing (notes still queue) until resumed.
@@ -513,6 +538,7 @@ impl Worker {
                     self.process();
                 }
                 Ok(Command::Wake) => self.process(),
+                Ok(Command::Trim(level)) => self.trim(level),
                 Ok(Command::EnqueueLater(note)) => {
                     self.later.insert(note, Instant::now());
                 }
@@ -587,6 +613,24 @@ impl Worker {
             }
             self.remember_queued();
         }
+    }
+
+    /// MOB-PLT-006: on `Background` a model with no work it may do now is stopped, so Android
+    /// does not end PLA for its memory. Work that may go on (the service runs) keeps it.
+    fn trim(&mut self, level: TrimLevel) {
+        if level != TrimLevel::Background {
+            return;
+        }
+        let may_work = self.phone_permit().is_none_or(|p| p.allows());
+        let waiting = queued_notes(&self.conn).map_or(0, |q| q.len());
+        if may_work && waiting > 0 && !self.status.paused {
+            return;
+        }
+        if let Some(x) = self.extractor.as_mut() {
+            x.stop_model();
+        }
+        self.status.model = self.model_state();
+        self.publish();
     }
 
     fn tick(&mut self) {
@@ -2032,6 +2076,89 @@ mod tests {
         assert!(calls.load(Ordering::SeqCst) < 20, "the rest of the queue was not run first");
         let s = wait_for(&statuses, |s| s.model == ModelState::NotInstalled && !s.busy);
         assert_eq!(s.last_error, None, "removing is not an error");
+        handle.shutdown();
+    }
+
+    /// Counts its model calls and how often it was told to stop its model (Task 3.6).
+    struct Trimmable {
+        calls: Arc<std::sync::atomic::AtomicUsize>,
+        stops: Arc<std::sync::atomic::AtomicUsize>,
+    }
+    impl Extractor for Trimmable {
+        fn extract_raw(&mut self, _: NaiveDate, _: &str) -> Result<String, LlmError> {
+            std::thread::sleep(Duration::from_millis(300));
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Ok(TASK.to_owned())
+        }
+        fn stop_model(&mut self) {
+            self.stops.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    type Counter = Arc<std::sync::atomic::AtomicUsize>;
+    type Statuses = Arc<Mutex<Vec<WorkerStatus>>>;
+
+    fn trimmable(notes: usize) -> (tempfile::TempDir, WorkerHandle, Statuses, Counter, Counter) {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        for i in 0..notes {
+            std::fs::write(vault.root.join(format!("notes/n{i}.md")), format!("Yarın {i} dişçi.")).unwrap();
+        }
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&statuses);
+        let (calls, stops) = (Arc::new(std::sync::atomic::AtomicUsize::new(0)), Arc::new(std::sync::atomic::AtomicUsize::new(0)));
+        let model = Trimmable { calls: Arc::clone(&calls), stops: Arc::clone(&stops) };
+        let handle = Worker::new(vault, conn, Some(Box::new(model)), Box::new(move |s| sink.lock().unwrap().push(s.clone()))).spawn();
+        (tmp, handle, statuses, calls, stops)
+    }
+
+    fn holds_within(what: impl Fn() -> bool, within: Duration) -> bool {
+        let start = Instant::now();
+        while start.elapsed() < within {
+            if what() {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        what()
+    }
+
+    #[test]
+    fn android_trim_levels_map_to_the_two_that_matter() {
+        assert_eq!(TrimLevel::from_android(5), None, "TRIM_MEMORY_RUNNING_MODERATE: PLA is in front");
+        assert_eq!(TrimLevel::from_android(20), Some(TrimLevel::UiHidden));
+        assert_eq!(TrimLevel::from_android(40), Some(TrimLevel::Background));
+        assert_eq!(TrimLevel::from_android(80), Some(TrimLevel::Background), "TRIM_MEMORY_COMPLETE");
+    }
+
+    #[test]
+    fn background_stops_the_model_within_two_seconds() {
+        let (_tmp, handle, statuses, _calls, stops) = trimmable(0);
+        wait_for(&statuses, |s| !s.busy && s.queued == 0);
+        handle.send(Command::Trim(TrimLevel::Background));
+        assert!(holds_within(|| stops.load(Ordering::SeqCst) == 1, Duration::from_secs(2)), "the idle model was not stopped");
+        handle.shutdown();
+    }
+
+    #[test]
+    fn ui_hidden_leaves_the_model_to_its_idle_timer() {
+        let (_tmp, handle, statuses, _calls, stops) = trimmable(0);
+        wait_for(&statuses, |s| !s.busy && s.queued == 0);
+        handle.send(Command::Trim(TrimLevel::UiHidden));
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(stops.load(Ordering::SeqCst), 0, "MODEL_IDLE_AFTER stops it within a minute");
+        handle.shutdown();
+    }
+
+    #[test]
+    fn trim_while_the_service_works_keeps_the_model() {
+        let (_tmp, handle, statuses, calls, stops) = trimmable(3);
+        wait_for(&statuses, |s| s.busy);
+        handle.send(Command::Trim(TrimLevel::Background));
+        wait_for(&statuses, |s| !s.busy && s.queued == 0 && s.added == 3);
+        assert_eq!(calls.load(Ordering::SeqCst), 3, "the trim did not cut the work short");
+        assert!(holds_within(|| stops.load(Ordering::SeqCst) == 1, Duration::from_secs(2)), "stopped once the work was done");
         handle.shutdown();
     }
 
