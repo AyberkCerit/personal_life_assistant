@@ -126,6 +126,7 @@ pub fn run() {
             commands::keep_empty,
             commands::set_paused,
             commands::runtime_foreground,
+            commands::open_mail,
             task_cmds::pending_reminders,
             task_cmds::dismiss_missed,
             model_cmds::model_status,

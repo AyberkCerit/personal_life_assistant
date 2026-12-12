@@ -3,10 +3,23 @@
 //! edits after PLA goes to the background. The service itself lives in the app (`gen/android`,
 //! package `dev.ayberkcerit.pla.runtime`), since it talks to Rust through `Headless`; the Kotlin
 //! side here is `android/src/main/java/RuntimePlugin.kt`. On other platforms it does nothing.
+//! It also hands a `mailto:` draft to the user's mail app (Task 3.9): the WebView itself cannot.
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use tauri::plugin::{Builder, TauriPlugin};
 use tauri::Runtime;
+
+#[derive(Serialize)]
+#[cfg_attr(not(target_os = "android"), allow(dead_code))]
+struct MailArgs<'a> {
+    url: &'a str,
+}
+
+/// Whether a mail app took the draft.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct MailOpen {
+    pub opened: bool,
+}
 
 /// Whether Android let the service start.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -19,7 +32,7 @@ pub use android::RuntimeService;
 
 #[cfg(target_os = "android")]
 mod android {
-    use super::ServiceStart;
+    use super::{MailOpen, ServiceStart};
     use tauri::plugin::PluginHandle;
     use tauri::Runtime;
 
@@ -31,6 +44,11 @@ mod android {
         /// (`ForegroundServiceStartNotAllowedException`, MOB-BG-006): the work stays queued.
         pub fn start(&self) -> Result<ServiceStart, String> {
             self.0.run_mobile_plugin("startService", ()).map_err(|e| e.to_string())
+        }
+
+        /// Opens a `mailto:` draft in the user's mail app; `opened: false` when there is none.
+        pub fn open_mail(&self, url: &str) -> Result<MailOpen, String> {
+            self.0.run_mobile_plugin("openMail", super::MailArgs { url }).map_err(|e| e.to_string())
         }
     }
 }
