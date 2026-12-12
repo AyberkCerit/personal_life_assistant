@@ -4,7 +4,8 @@ SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 ADB="${ADB:-$SDK/platform-tools/adb}"
 DEV_DIR=/data/local/tmp/pla          # adb shell's writable area (spike only; the real app uses its own sandbox)
 DEV_PORT=8765                        # llama-server port on the phone
-HOST_PORT=18765                      # local side of adb forward (8765 is taken by AnkiConnect on the dev PC)
+HOST_PORT=18765
+APP_PKG=dev.ayberkcerit.pla               # the real app (M3 measurements)                      # local side of adb forward (8765 is taken by AnkiConnect on the dev PC)
 RESULTS="$SPIKE/results"
 MODELS_DIR="$SPIKE/models"
 # Same pinned revision as crates/pla-core/src/models/catalog.rs
@@ -26,9 +27,9 @@ need_device() {
 sample_rss() { # $1 = process name, $2 = output file
   local peak=0 pid rss
   while [ -e "$2.running" ]; do
-    pid="$("$ADB" shell pidof "$1" 2>/dev/null | tr -d '\r' | awk '{print $1}')"
+    pid="$("$ADB" shell pidof "$1" 2>/dev/null | tr -d '\r' | awk '{print $1}' || true)"
     if [ -n "$pid" ]; then
-      rss="$("$ADB" shell "grep VmRSS /proc/$pid/status" 2>/dev/null | awk '{print $2}')"
+      rss="$("$ADB" shell "grep VmRSS /proc/$pid/status" 2>/dev/null | awk '{print $2}' || true)"  # the process may end between the two calls
       [ -n "$rss" ] && [ "$rss" -gt "$peak" ] && peak=$rss
     fi
     sleep 1

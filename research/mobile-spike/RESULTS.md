@@ -81,3 +81,23 @@ Other options were (b) try path C (LiteRT-LM, GPU) and (c) phone without on-devi
 | `/data/local/tmp/pla-atomic` (like app storage) | 200 / 200 | yes | yes (18 left, all removed) | 28, 27, 27 ms |
 
 NFR-MOB-REL-001 and MOB-VLT-004 hold on both storages; MOB-VLT-008's rescan stays far under the 1 s target, also on FUSE. The desktop (Linux, ext4 and tmpfs) gave the same result with a 22 ms rescan.
+
+## M3 measurements in the app itself (Task 3.11, 2026-12-12)
+
+Reference phone (SM-S731B), debug build of PLA from `main` after PR 72, Q4_0 downloaded into the app's storage, on the charger. Raw: `results/m3-perf-20261213-0024.json`, `results/m3-assistant-20261213-0034.json`, `results/compare.phone-Q4_0-t6-app.test.json`, `../f1-model-eval/results/gemma4-e2b.v3.phone-Q4_0-t6-app.test.jsonl`.
+
+| Requirement | Measured | Result |
+|---|---|---|
+| MH1: valid JSON 100 %, McNemar p ≥ 0.05, field accuracy ≥ 85 % per language (the app's own `libllama_server.so` and model, the app's flags, `run-remote-eval.sh … 6 app`) | JSON 1.0; TR 0.94 / EN 0.93; p = 0.30 vs desktop Q3_K_M; 5.4 / 14.7 s per block (p50 / p95) | **Pass** |
+| MH2: note of 10 blocks, foreground service, screen off, p95 ≤ 95 s (`m3-perf.py`, 21 notes; the first note of each session apart) | p50 61 s, **p95 95.3 s**, max 165 s (18 notes); first note of a session 128–221 s (model start) | **Borderline**: 0.3 s over |
+| NFR-MOB-PERF-005: model process peak RSS ≤ 3.0 GB | 2.86 GB | **Pass** |
+| NFR-MOB-PWR-002: status < SEVERE over 10 minutes | at most MODERATE (2), battery at most 43.4 °C | **Pass** |
+| 3.12 input: assistant time to first token, warm model, ≤ 45 s without tools / ≤ 70 s with tools | without tools 67–69 s (p95 68.5 s, n = 2); with tools 89–97 s (p95 97 s, n = 3); first question with the model start 125 s | **Fail** on both |
+
+Findings:
+
+1. **Sessions end as designed.** 21 notes took three background sessions: the first and second ended at the 10-minute limit (MOB-BG-003), the third at the heat limit after ~7 minutes. The rest of the queue waits for PLA to come to the front (MOB-BG-006); the script does that after the phone cools. A first try right after the 15-minute quality run ended after 3.5 minutes on heat: a warm phone gets far less done in one session.
+2. **MH2 is on the line.** Per-note time is the same as in the M0 spike app (95.9 s), so the real app adds no overhead. The slowest note (165 s) came late in the second session, when the phone was at MODERATE.
+3. **The assistant is too slow on the phone.** Even with the model warm, the first token takes over a minute, because the assistant's prompt (instructions, tool descriptions, context) is long and the phone processes prompts at ~55 tokens/s. Task 3.12's rule gives "leave it for v1.1" unless the prompt is cut substantially.
+4. **Not measured here:** the 24-hour typical day (MH3, NFR-MOB-PWR-003) needs a day of real use; `setForeground` from a Worker (open question of §8.2) was not tried.
+5. **USB note:** during the first try the Linux host disabled the phone's USB port ("disabled by hub (EMI?)") and only a controller reset brought it back; long measurements over USB can be cut by the host, not by the phone.
