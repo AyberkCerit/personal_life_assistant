@@ -7,13 +7,14 @@
 use std::path::Path;
 use std::sync::{Arc, Barrier};
 
-use chrono::{DateTime, FixedOffset, TimeDelta};
+use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeDelta, TimeZone};
 use pla_desktop_lib::headless::{gate_next_alarms, gate_reminder_action, gate_run_pending_jobs, gate_take_due, ReminderAction};
 use pla_desktop_lib::session;
 use pla_desktop_lib::worker::ModelState;
 
-fn at(s: &str) -> DateTime<FixedOffset> {
-    DateTime::parse_from_rfc3339(s).unwrap()
+/// `day` at `hh:mm:ss` on this machine's clock.
+fn at(day: NaiveDate, hh: u32, mm: u32, ss: u32) -> DateTime<FixedOffset> {
+    Local.from_local_datetime(&day.and_hms_opt(hh, mm, ss).unwrap()).earliest().unwrap().fixed_offset()
 }
 
 /// A synthetic vault and PLA's own folder, as the phone has them after the first start.
@@ -32,14 +33,20 @@ fn phone(dir: &Path) {
 fn concurrent_entry_points_share_one_session() {
     let dir = tempfile::tempdir().unwrap();
     phone(dir.path());
-    // Wednesday 2030-01-02, far from the real clock the session's own scheduler ticks on
-    let morning = at("2030-01-02T08:00:00+03:00");
+    // Tomorrow, on the real clock the session's own scheduler ticks on. Its first tick rolls the
+    // routines for today and may land at any point of the test (a busy database moves it to the
+    // next tick): an occurrence it does not expect, such as one years ahead, it deletes, and one in
+    // the past it cancels. Tomorrow is the occurrence it expects next, and 09:00 tomorrow is not
+    // due for it yet, so it neither removes the task nor shows its reminder.
+    let day = Local::now().date_naive() + TimeDelta::days(1);
+    let date = day.format("%Y-%m-%d").to_string();
+    let morning = at(day, 8, 0, 0);
     gate_next_alarms(TimeDelta::hours(48), morning).unwrap(); // the first gate opens the session
     let ids: Vec<String> = {
         let guard = session::shared().lock().unwrap();
         let s = guard.as_ref().expect("the gate opened the session");
         let db = s.db.lock().unwrap();
-        let days = serde_json::to_string(&[pla_core::routines::RoutineDay { day: pla_core::extraction::Weekday::Wed, time: Some("09:00".into()) }]).unwrap();
+        let days = format!(r#"[{{"day":"{}","time":"09:00"}}]"#, day.weekday().to_string().to_lowercase());
         db.execute(
             "INSERT INTO routine (routine_id, title, days_json, origin, created_at, updated_at) VALUES ('r1', 'Spor', ?1, 'extracted', ?2, ?2)",
             rusqlite::params![days, morning.to_rfc3339()],
@@ -50,7 +57,7 @@ fn concurrent_entry_points_share_one_session() {
             .map(|title| {
                 let input = pla_core::tasks::TaskInput {
                     title: (*title).into(),
-                    date: Some("2030-01-02".into()),
+                    date: Some(date.clone()),
                     time: Some("09:00".into()),
                     remind: Some(true),
                     ..Default::default()
@@ -61,7 +68,7 @@ fn concurrent_entry_points_share_one_session() {
     };
 
     // the day-change alarm, a boot rearm, the reminder alarm twice, a Done, a worker: all at once
-    let nine = at("2030-01-02T09:00:10+03:00");
+    let nine = at(day, 9, 0, 10);
     let barrier = Arc::new(Barrier::new(8));
     let mut threads = Vec::new();
     for i in 0..8 {
@@ -93,13 +100,13 @@ fn concurrent_entry_points_share_one_session() {
     let guard = session::shared().lock().unwrap();
     let s = guard.as_ref().unwrap();
     let db = s.db.lock().unwrap();
-    let routine_tasks: i64 = db.query_row("SELECT COUNT(*) FROM task WHERE routine_id = 'r1' AND date = '2030-01-02'", [], |r| r.get(0)).unwrap();
+    let routine_tasks: i64 = db.query_row("SELECT COUNT(*) FROM task WHERE routine_id = 'r1' AND date = ?1", [&date], |r| r.get(0)).unwrap();
     assert_eq!(routine_tasks, 1, "the day's routine task is made once");
     for id in ids
         .iter()
         .take(2)
         .cloned()
-        .chain(std::iter::once(db.query_row("SELECT task_id FROM task WHERE routine_id = 'r1' AND date = '2030-01-02'", [], |r| r.get(0)).unwrap()))
+        .chain(std::iter::once(db.query_row("SELECT task_id FROM task WHERE routine_id = 'r1' AND date = ?1", [&date], |r| r.get(0)).unwrap()))
     {
         assert_eq!(shown.iter().filter(|s| **s == id).count(), 1, "{id} shown once: {shown:?}");
     }
