@@ -303,7 +303,21 @@ pub fn free_space(dir: &Path) -> u64 {
     }
 }
 
-#[cfg(not(windows))]
+/// Free bytes on the disk holding `dir`, as an unprivileged app may use them (`f_bavail`); the
+/// phone needs this for its 1 GiB spare (MOB-MDL-002). `u64::MAX` if it cannot tell.
+#[cfg(any(target_os = "linux", target_os = "android"))]
+pub fn free_space(dir: &Path) -> u64 {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return u64::MAX };
+    // SAFETY: `path` is NUL-terminated and outlives the call; `stat` is a valid out pointer.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    if unsafe { libc::statvfs(path.as_ptr(), &mut stat) } != 0 {
+        return u64::MAX;
+    }
+    (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64)
+}
+
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 pub fn free_space(_dir: &Path) -> u64 {
     u64::MAX
 }
@@ -638,7 +652,10 @@ mod tests {
     #[test]
     fn reads_the_free_space_of_a_real_disk() {
         let tmp = tempfile::tempdir().unwrap();
-        assert!(free_space(tmp.path()) > 0);
+        let free = free_space(tmp.path());
+        assert!(free > 0);
+        #[cfg(any(windows, target_os = "linux", target_os = "android"))]
+        assert!(free < u64::MAX, "read from the disk, not a guess");
     }
 
     #[test]
