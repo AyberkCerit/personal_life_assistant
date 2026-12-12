@@ -266,6 +266,16 @@ pub fn gate_runtime_stop(reason: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// `onTrimMemory` (mobile M3 Task 3.6): the worker stops a model that has nothing to do. Without
+/// an open session there is no model to stop.
+pub fn gate_trim_memory(level: i32) -> Result<(), String> {
+    let Some(level) = crate::worker::TrimLevel::from_android(level) else { return Ok(()) };
+    if let Some(session) = session::shared().lock().expect("session lock").as_ref() {
+        session.worker.send(crate::worker::Command::Trim(level));
+    }
+    Ok(())
+}
+
 /// The model's request in flight ends at its next token; the worker keeps the note queued.
 fn interrupt_model_work() {
     if let Some(session) = session::shared().lock().expect("session lock").as_ref() {
@@ -365,6 +375,12 @@ mod jni_gates {
         ensure_app_data(&mut env, &data_dir);
         let reason: Option<String> = env.get_string(&reason).ok().map(Into::into);
         let result = gate_runtime_stop(reason.as_deref().unwrap_or(""));
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_trimMemory(mut env: JNIEnv, _class: JClass, level: jni::sys::jint) -> jstring {
+        let result = gate_trim_memory(level);
         answer(&mut env, result)
     }
 

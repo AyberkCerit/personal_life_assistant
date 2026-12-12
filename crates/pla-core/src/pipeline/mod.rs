@@ -26,6 +26,9 @@ pub trait Extractor {
     fn is_running(&self) -> bool {
         false
     }
+    /// Stops the model process now, if one runs (the phone is short of memory, MOB-PLT-006); the
+    /// next call starts it again.
+    fn stop_model(&mut self) {}
     /// A switch that stops the call in flight (removing the model, a question, pause, closing):
     /// once set, `extract_raw` returns `LlmError::Cancelled` within about a second.
     fn set_interrupt(&mut self, _flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {}
