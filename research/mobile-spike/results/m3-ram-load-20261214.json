@@ -1,0 +1,273 @@
+{
+ "phone": "SM-S731B",
+ "model": "gemma-4-E2B-it-Q4_0.gguf (3,041,378,400 bytes)",
+ "llama": "b11280 (installed PLA's libllama_server.so)",
+ "date": "2026-12-14",
+ "note": "app flags + extra_flags; 'L*', T0, Z*, B* runs got a ~2,900-token prompt, the others a 15-token one; lmdio failed to start in time",
+ "runs": [
+  {
+   "tag": "base",
+   "extra_flags": "",
+   "peak_rss_mib": 3063,
+   "at_peak_anon_mib": 1103,
+   "at_peak_file_mib": 1959,
+   "vmhwm_mib": 3074,
+   "max_anon_mib": 1114,
+   "prompt_tokens": [],
+   "prompt_tps": [],
+   "gen_tps": []
+  },
+  {
+   "tag": "base2",
+   "extra_flags": "",
+   "peak_rss_mib": 3714,
+   "at_peak_anon_mib": 1114,
+   "at_peak_file_mib": 2599,
+   "vmhwm_mib": 3714,
+   "max_anon_mib": 1123,
+   "prompt_tokens": [
+    15
+   ],
+   "prompt_tps": [
+    64.65
+   ],
+   "gen_tps": [
+    19.37
+   ]
+  },
+  {
+   "tag": "nocache",
+   "extra_flags": "(no --cache-ram)",
+   "peak_rss_mib": 3438,
+   "at_peak_anon_mib": 1022,
+   "at_peak_file_mib": 2415,
+   "vmhwm_mib": 3438,
+   "max_anon_mib": 1033,
+   "prompt_tokens": [
+    15
+   ],
+   "prompt_tps": [
+    70.73
+   ],
+   "gen_tps": [
+    19.65
+   ]
+  },
+  {
+   "tag": "lzmon",
+   "extra_flags": "-lzm on",
+   "peak_rss_mib": 2477,
+   "at_peak_anon_mib": 1124,
+   "at_peak_file_mib": 1352,
+   "vmhwm_mib": 2477,
+   "max_anon_mib": 1124,
+   "prompt_tokens": [
+    15
+   ],
+   "prompt_tps": [
+    68.03
+   ],
+   "gen_tps": [
+    18.37
+   ]
+  },
+  {
+   "tag": "lmnone",
+   "extra_flags": "-lm none",
+   "peak_rss_mib": 3257,
+   "at_peak_anon_mib": 3250,
+   "at_peak_file_mib": 6,
+   "vmhwm_mib": 3257,
+   "max_anon_mib": 3250,
+   "prompt_tokens": [
+    15
+   ],
+   "prompt_tps": [
+    68.38
+   ],
+   "gen_tps": [
+    20.15
+   ]
+  },
+  {
+   "tag": "lmdio",
+   "extra_flags": "-lm dio",
+   "peak_rss_mib": 3927,
+   "at_peak_anon_mib": 3925,
+   "at_peak_file_mib": 1,
+   "vmhwm_mib": 4010,
+   "max_anon_mib": 3925,
+   "prompt_tokens": [],
+   "prompt_tps": [],
+   "gen_tps": []
+  },
+  {
+   "tag": "Lbase1",
+   "extra_flags": "",
+   "peak_rss_mib": 3233,
+   "at_peak_anon_mib": 1157,
+   "at_peak_file_mib": 2075,
+   "vmhwm_mib": 3233,
+   "max_anon_mib": 1157,
+   "prompt_tokens": [],
+   "prompt_tps": [],
+   "gen_tps": []
+  },
+  {
+   "tag": "Llzm1",
+   "extra_flags": "-lzm on",
+   "peak_rss_mib": 2523,
+   "at_peak_anon_mib": 1176,
+   "at_peak_file_mib": 1346,
+   "vmhwm_mib": 2523,
+   "max_anon_mib": 1176,
+   "prompt_tokens": [],
+   "prompt_tps": [],
+   "gen_tps": []
+  },
+  {
+   "tag": "Lbase2",
+   "extra_flags": "",
+   "peak_rss_mib": 3874,
+   "at_peak_anon_mib": 1086,
+   "at_peak_file_mib": 2786,
+   "vmhwm_mib": 3874,
+   "max_anon_mib": 1090,
+   "prompt_tokens": [],
+   "prompt_tps": [],
+   "gen_tps": []
+  },
+  {
+   "tag": "Llzm2",
+   "extra_flags": "-lzm on",
+   "peak_rss_mib": 2531,
+   "at_peak_anon_mib": 1175,
+   "at_peak_file_mib": 1354,
+   "vmhwm_mib": 2531,
+   "max_anon_mib": 1175,
+   "prompt_tokens": [],
+   "prompt_tps": [],
+   "gen_tps": []
+  },
+  {
+   "tag": "T0",
+   "extra_flags": "",
+   "peak_rss_mib": 2572,
+   "at_peak_anon_mib": 547,
+   "at_peak_file_mib": 2024,
+   "vmhwm_mib": 2591,
+   "max_anon_mib": 1090,
+   "prompt_tokens": [
+    2902,
+    12,
+    10
+   ],
+   "prompt_tps": [
+    43.37,
+    24.48,
+    31.1
+   ],
+   "gen_tps": [
+    8.45,
+    9.16,
+    11.39
+   ]
+  },
+  {
+   "tag": "Z1",
+   "extra_flags": "-lzm on",
+   "peak_rss_mib": 2549,
+   "at_peak_anon_mib": 1204,
+   "at_peak_file_mib": 1344,
+   "vmhwm_mib": 2562,
+   "max_anon_mib": 1205,
+   "prompt_tokens": [
+    2902,
+    12,
+    10
+   ],
+   "prompt_tps": [
+    55.66,
+    24.95,
+    33.46
+   ],
+   "gen_tps": [
+    9.21,
+    9.1,
+    11.0
+   ]
+  },
+  {
+   "tag": "B1",
+   "extra_flags": "",
+   "peak_rss_mib": 3778,
+   "at_peak_anon_mib": 1113,
+   "at_peak_file_mib": 2664,
+   "vmhwm_mib": 3778,
+   "max_anon_mib": 1118,
+   "prompt_tokens": [
+    2902,
+    12,
+    10
+   ],
+   "prompt_tps": [
+    52.43,
+    25.23,
+    32.29
+   ],
+   "gen_tps": [
+    9.14,
+    9.2,
+    11.4
+   ]
+  },
+  {
+   "tag": "Z2",
+   "extra_flags": "-lzm on",
+   "peak_rss_mib": 2559,
+   "at_peak_anon_mib": 1205,
+   "at_peak_file_mib": 1354,
+   "vmhwm_mib": 2572,
+   "max_anon_mib": 1205,
+   "prompt_tokens": [
+    2902,
+    12,
+    10
+   ],
+   "prompt_tps": [
+    50.01,
+    24.62,
+    30.94
+   ],
+   "gen_tps": [
+    9.21,
+    9.21,
+    11.6
+   ]
+  },
+  {
+   "tag": "B2",
+   "extra_flags": "",
+   "peak_rss_mib": 3642,
+   "at_peak_anon_mib": 1022,
+   "at_peak_file_mib": 2619,
+   "vmhwm_mib": 3652,
+   "max_anon_mib": 1120,
+   "prompt_tokens": [
+    2902,
+    12,
+    10
+   ],
+   "prompt_tps": [
+    50.45,
+    22.56,
+    23.32
+   ],
+   "gen_tps": [
+    9.24,
+    9.26,
+    11.38
+   ]
+  }
+ ]
+}

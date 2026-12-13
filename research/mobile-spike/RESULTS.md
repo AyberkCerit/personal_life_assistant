@@ -158,3 +158,29 @@ Findings:
 2. **The model's peak is a start-up spike over the 3.0 GB limit.** Peak RSS (VmHWM) was 3.09 GB in the assistant run and 3.42 GB in the extraction run, against 2.86 GB in Task 3.11 (background service, screen off). The highest values come in the first ~10 s after the model starts; then it settles at 1.6–2.4 GB and falls as the phone reclaims pages. NFR-MOB-PERF-005 (peak RSS ≤ 3.0 GB) does not hold on this run. Why the peak is higher than in 3.11 (the app in front, PR 76's `--cache-ram 512`, or only how the kernel freed the model file's pages that time) was not separated.
 3. **The phone kept at least 2.2 GB available** in every use; nothing was killed.
 4. In the assistant run the first token came at 26–39 s after the warm-up (p95 with tools 34.7 s, without 38.8 s), still under the 45 / 70 s targets.
+
+## Why the model's start-up peak goes over 3.0 GB (2026-12-14)
+
+Same phone. `m3-ram-load.py` starts the installed PLA's own `libllama_server.so` (b11280) with the app's flags and samples `/proc/<pid>/status` about three times a second, splitting RSS into private memory (`RssAnon`) and pages of the mapped model file (`RssFile`). Raw: `results/m3-ram-load-20261214.json`, `results/m3-ram-load-lazy.txt`. Values in MiB, as in the table above.
+
+| Flags on top of the app's | Runs | Peak RSS | At the peak: private / model file | Prompt speed (2,902 tokens) | Generation |
+|---|---|---|---|---|---|
+| none (the app as it was) | 7 | 2,572–3,874 | 1,022–1,157 / 1,959–2,786 | 43–52 tok/s | 8.5–9.2 tok/s |
+| without `--cache-ram 512` | 1 | 3,438 | 1,022 / 2,415 | – | – |
+| `-lm none` (read the file, no mapping) | 1 | 3,257 | 3,250 / 6 | – | – |
+| **`-lzm on`** (per-layer embeddings read from disk on demand) | 6 | **2,477–2,559** | 1,124–1,205 / 1,344–1,354 | 50–56 tok/s | 9.0–9.2 tok/s |
+
+Findings:
+
+1. **The overshoot is the model file, not PLA.** Private memory stays at ~1.1 GB in every run. What changes is how many pages of the 3.04 GB GGUF stay mapped: llama.cpp reads the whole file while it loads and repacks the weights, and Gemma 4 E2B's per-layer embeddings (the large part that is only looked up row by row) keep their pages resident. How many the kernel has dropped by the time of the peak decides whether it lands at 2.6 or 3.9 GB, which is why Task 3.11 saw 2.86 GB and PR 78 3.09 / 3.42 GB. RSS and PSS are the same here (nothing else maps the file).
+2. **Neither the app being in front nor `--cache-ram 512` causes it.** Without the app (the server alone) the peak still reached 3.87 GB; without `--cache-ram` it was 3.44 GB, inside the same spread. Reading the file without a mapping (`-lm none`) moves the same pages into private memory, which is worse.
+3. **`-lzm on` removes it.** llama.cpp's lazy mode reads the per-layer embedding rows from disk when a token needs them; its default (`auto`) does that only for tensors over 4 GiB. The peak drops by ~1.1 GB, is the same in every run, and prompt and generation speed did not change (load is even faster, 2.5–3.1 s against 4.6–8 s). PLA now passes `-lzm on` on Android (`crates/pla-core/src/llm.rs`).
+
+The four-use run again with the fix (debug build of this branch, PLA in front, `m3-ram.py`, raw `results/m3-ram-20261214-0156.json`):
+
+| Use | Before (PR 78): model PSS max / peak RSS | After: model PSS max / peak RSS | All three PSS max, after |
+|---|---|---|---|
+| Assistant, model start included | 3,074 / 3,087 | 2,548 / **2,593** | 2,799 |
+| Note extraction, 3 notes of 10 blocks | 3,405 / 3,416 | 2,584 / **2,544** | 2,857 |
+
+NFR-MOB-PERF-005 (peak RSS ≤ 3.0 GB) holds with ~400 MB to spare. The assistant's first token after the warm-up came at 26–39 s (with tools 26.2 / 34.5 / 32.2 s, without 38.6 / 35.7 s), as before (26–39 s); the three notes were done at 132 / 185 / 244 s against 132 / 190 / 254 s. Idle and writing stayed at 289 / 310 MB.
