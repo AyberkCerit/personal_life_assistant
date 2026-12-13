@@ -63,6 +63,16 @@ Read [`DESIGN.md`](DESIGN.md) before changing a screen. Colours come from the th
 
 To add an interface language, start with `apps/desktop/src/lib/i18n.ts`. It currently holds Turkish and English.
 
+### Signing the Android release
+
+The Play upload key is created once and kept outside the repository:
+
+```bash
+cd apps/desktop && npm run android-keystore
+```
+
+This writes `~/.pla/android/pla-upload.jks` and the gitignored `src-tauri/gen/android/keystore.properties`; back up both. `npx tauri android build --aab` then signs the release bundle. For CI, `npm run android-keystore -- --secrets` lists the three repository secrets (`PLA_ANDROID_KEYSTORE_BASE64`, `PLA_ANDROID_KEYSTORE_PASSWORD`, `PLA_ANDROID_KEY_ALIAS`); with them set, the manual Android release job uploads a signed bundle, and without them an unsigned one.
+
 Commit messages are in English and follow [Conventional Commits](https://www.conventionalcommits.org/), for example `fix(index): parse existing notes again`.
 
 ## License

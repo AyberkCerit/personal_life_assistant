@@ -5,7 +5,8 @@ name: Android
 # libraries must be 16 KB aligned (Google Play, Android 15+), and the download must stay under
 # NFR-MOB-PERF-007's 100 MB. llama-server is not built here: an empty placeholder takes its place.
 # Run by hand (Actions > Android > Run workflow), the release job builds the real llama-server from
-# llama.cpp's source and an unsigned release bundle with it (mobile M3 Task 3.10).
+# llama.cpp's source and a release bundle with it (mobile M3 Task 3.10). The bundle is signed with
+# the Play upload key when the PLA_ANDROID_KEYSTORE_* secrets are set (mobile M4), unsigned otherwise.
 
 on:
   push:
@@ -154,9 +155,38 @@ jobs:
         working-directory: apps/desktop
         run: npm run fetch-llama-android -- --build --cache "$RUNNER_TEMP/llama"
 
-      - name: Build the release bundle (unsigned)
+      # Mobile M4: build.gradle.kts reads PLA_ANDROID_KEYSTORE_FILE / _PASSWORD / PLA_ANDROID_KEY_ALIAS.
+      - name: Restore the upload key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.PLA_ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.PLA_ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.PLA_ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ] || [ -z "$KEYSTORE_PASSWORD" ] || [ -z "$KEY_ALIAS" ]; then
+            echo "SIGNED=false" >> "$GITHUB_ENV"
+            echo "No upload key secrets: the bundle stays unsigned." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          ks="$RUNNER_TEMP/pla-upload.jks"
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$ks"
+          {
+            echo "PLA_ANDROID_KEYSTORE_FILE=$ks"
+            echo "PLA_ANDROID_KEYSTORE_PASSWORD=$KEYSTORE_PASSWORD"
+            echo "PLA_ANDROID_KEY_ALIAS=$KEY_ALIAS"
+            echo "SIGNED=true"
+          } >> "$GITHUB_ENV"
+
+      - name: Build the release bundle
         working-directory: apps/desktop
         run: npx tauri android build --target aarch64 --aab
+
+      - name: Verify the signature
+        if: env.SIGNED == 'true'
+        run: |
+          aab=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/bundle -name '*.aab' | head -1)
+          jarsigner -verify "$aab" | tee -a "$GITHUB_STEP_SUMMARY"
+          jarsigner -verify -verbose -certs "$aab" | grep -q "CN=PLA"
+          rm -f "$PLA_ANDROID_KEYSTORE_FILE"
 
       - name: Check size and alignment
         run: |
@@ -166,12 +196,13 @@ jobs:
           aab=$(find apps/desktop/src-tauri/gen/android/app/build/outputs/bundle -name '*.aab' | head -1)
           mb=$(( $(stat -c %s "$aab") / 1048576 ))
           echo "llama-server: $(( $(stat -c %s "$so") / 1024 )) KB, 16 KB aligned" | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "AAB: ${mb} MB (release, unsigned; limit ${MAX_APK_MB} MB)" | tee -a "$GITHUB_STEP_SUMMARY"
+          signed=$([ "$SIGNED" = true ] && echo signed || echo unsigned)
+          echo "AAB: ${mb} MB (release, ${signed}; limit ${MAX_APK_MB} MB)" | tee -a "$GITHUB_STEP_SUMMARY"
           unzip -l "$aab" | grep '\.so$' | tee -a "$GITHUB_STEP_SUMMARY"
           [ "$mb" -le "$MAX_APK_MB" ]
 
       - uses: actions/upload-artifact@v4
         with:
-          name: pla-android-release-unsigned
+          name: pla-android-release-${{ env.SIGNED == 'true' && 'signed' || 'unsigned' }}
           path: apps/desktop/src-tauri/gen/android/app/build/outputs/bundle/**/*.aab
           retention-days: 7
