@@ -2,8 +2,10 @@
  * The phone shell's navigation (spec §11.2, MOB-UI-006): bottom tabs, each with its own history of
  * opened notes. Back walks the current tab's history, then returns to Today, then leaves the app.
  */
-export type MobileTab = "today" | "notes" | "tasks" | "metrics";
+export type MobileTab = "today" | "notes" | "tasks" | "metrics" | "assistant";
+/** The tabs every phone has; the assistant tab joins them where the assistant is on (mobileShell.ts). */
 export const MOBILE_TABS: readonly MobileTab[] = ["today", "notes", "tasks", "metrics"];
+const ALL_TABS: readonly MobileTab[] = [...MOBILE_TABS, "assistant"];
 
 /**
  * What is on screen: a tab's root (`note: null`) or a note opened inside it. `reveal` is the block
@@ -108,7 +110,7 @@ export function toState(screen: Screen): State {
 export function fromState(state: unknown): Screen | null {
   if (typeof state !== "object" || state === null) return null;
   const { plaTab, plaNote, plaReveal = null } = state as Partial<State>;
-  if (!MOBILE_TABS.includes(plaTab as MobileTab)) return null;
+  if (!ALL_TABS.includes(plaTab as MobileTab)) return null;
   if (plaNote !== null && typeof plaNote !== "string") return null;
   if (plaReveal !== null && typeof plaReveal !== "string") return null;
   return { tab: plaTab as MobileTab, note: plaNote, reveal: plaReveal };

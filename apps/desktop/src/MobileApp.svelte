@@ -17,7 +17,7 @@
   import { fold } from "./lib/media";
   import type { Folders, TreeActions } from "./lib/tree";
   import { TabHistory, fromState, sourceTarget, toState, type MobileTab, type Screen } from "./lib/mobileNav";
-  import { editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
+  import { assistantOn, editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
@@ -45,6 +45,7 @@
   import type { MdAction } from "./lib/mdToolbar";
   import TodayTasks from "./lib/mobile/TodayTasks.svelte";
   import NotesTab from "./lib/mobile/NotesTab.svelte";
+  import AssistantPanel from "./lib/AssistantPanel.svelte";
 
   let loaded = $state(false);
   let wizard = $state(false);
@@ -99,12 +100,19 @@
   /** The block the open note shows selected: a source line or a backlink's line (MOB-UI-005). */
   const reveal = $derived(screen.reveal);
   let atEnd = $state(false);
-  const tabs = $derived(tabsFor(false));
+  // Task 3.12: the assistant tab, on a class A phone once the model is installed (mobileShell.ts)
+  let assistantEnabled = $state(false);
+  let modelMissing = $state(true);
+  let assistantName = $state("");
+  let aiPaused = $state(false);
+  const tabs = $derived(tabsFor(assistantEnabled));
   const notePath = $derived(editorPath(screen, todayPath));
   const title = $derived(
     screen.note !== null
       ? (screen.note.split("/").pop() ?? screen.note).replace(/\.md$/i, "")
-      : t(`mobile.tab.${screen.tab}` as Key),
+      : screen.tab === "assistant" && assistantName
+        ? assistantName
+        : t(`mobile.tab.${screen.tab}` as Key),
   );
 
   /**
@@ -286,10 +294,28 @@
     error = null;
     void readStorageMode();
     void readOtherDevices();
+    void readAssistant();
     await refresh();
     await loadToday();
     void takeCaptures();
   }
+
+  /** Whether the assistant tab shows, and the name it goes by; again when the model or settings change. */
+  async function readAssistant() {
+    try {
+      const [model, settings] = await Promise.all([api.modelStatus(), api.settingsGet()]);
+      modelMissing = model.installed === null;
+      assistantEnabled = assistantOn(model.device_class, !modelMissing);
+      assistantName = settings.persona.name;
+    } catch {
+      assistantEnabled = false; // no model information: the four tabs, as before
+    }
+  }
+
+  // the model was removed while the assistant showed: back to Today
+  $effect(() => {
+    if (!assistantEnabled && screen.tab === "assistant") void navigate(() => rootOf("today"));
+  });
 
   async function readOtherDevices() {
     try {
@@ -542,6 +568,7 @@
         if (vaultPath) {
           void readStorageMode();
           void readOtherDevices();
+          void readAssistant();
           await refresh();
           await loadToday();
           void takeCaptures();
@@ -577,6 +604,10 @@
       if (items.some((i) => i.kind === "metric")) metricsVersion++;
     });
     const unProblem = api.onBackgroundProblem((message) => (error = failure(message, "background")));
+    const unModel = api.onModelChanged(() => void readAssistant());
+    const unRemoved = api.onModelRemoved(() => void readAssistant());
+    const unPaused = api.onPausedChanged((p) => (aiPaused = p));
+    void api.workerStatus().then((s) => (aiPaused = s.paused)).catch(() => {});
     return () => {
       window.removeEventListener("popstate", onPop);
       void listenForBack(false);
@@ -588,6 +619,9 @@
       void unTasks.then((f) => f());
       void unAdded.then((f) => f());
       void unProblem.then((f) => f());
+      void unModel.then((f) => f());
+      void unRemoved.then((f) => f());
+      void unPaused.then((f) => f());
     };
   });
 </script>
@@ -681,13 +715,31 @@
           />
         </div>
       {/if}
-      {#if screen.tab !== "metrics" && !keyboard}
+      {#if assistantEnabled}
+        <!-- stays mounted, hidden on the other tabs, so an answer goes on while the user looks elsewhere (as on desktop) -->
+        {#key vaultPath}
+          <div class="panel assistant" hidden={screen.tab !== "assistant" || notePath !== null}>
+            <AssistantPanel
+              {modelMissing}
+              paused={aiPaused}
+              {assistantName}
+              onOpenNote={(p) => void openNote(p)}
+              onOpenLink={(target) => void openCited(target)}
+              onShowModel={() => {
+                settingsSection = "ai";
+                openSettings();
+              }}
+            />
+          </div>
+        {/key}
+      {/if}
+      {#if screen.tab !== "metrics" && screen.tab !== "assistant" && !keyboard}
         <button class="capture" aria-label={t("mobile.capture")} title={t("mobile.capture")} onclick={() => void capture()}>
           <PenLine size={22} aria-hidden="true" />
         </button>
       {/if}
     </main>
-    {#if !keyboard}<TabBar {tabs} active={screen.tab} onSelect={selectTab} />{/if}
+    {#if !keyboard}<TabBar {tabs} active={screen.tab} {assistantName} onSelect={selectTab} />{/if}
     <AddedToast onChanged={() => tasksVersion++} />
   </div>
 {/if}
@@ -701,7 +753,10 @@
   <Settings
     bind:section={settingsSection}
     bind:refocus={settingsRefocus}
-    onClose={() => (settingsOpen = false)}
+    onClose={() => {
+      settingsOpen = false;
+      void readAssistant(); // the model or the assistant's name may have changed there
+    }}
     onLanguage={settingsLanguage}
     onTheme={settingsTheme}
     onSwitchVault={settingsSwitchVault}
@@ -719,6 +774,8 @@
   .content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .note, .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
   .panel { padding: var(--space-2); }
+  .panel[hidden] { display: none; }
+  .assistant { overflow: hidden; padding-bottom: 0; }
   .sheet {
     flex: none; max-height: 45%; overflow-y: auto; padding: var(--space-2) var(--space-3);
     background: var(--color-surface-panel); border-top: 1px solid var(--color-border); box-shadow: var(--shadow-raised);
