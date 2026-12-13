@@ -117,7 +117,9 @@ Same phone, debug build of this branch, `m3-assistant.py` unchanged, model warm 
 | Pazartesi ne yapmıştım? | 21.9 s | yes |
 | Bir toplantıdan önce nasıl hazırlanırım… | 21.1 s | no |
 
-p95 without tools **21.1 s** (target 45), with tools **21.9 s** (target 70): **Pass** on both. The raw JSON of this run was lost with a scratch folder; the table is the record. That run showed four decision examples; the final code shows six (below), which adds about 80 prompt tokens to each decision, an estimated 2–4 s per question at the phone's ~40 tokens/s. Not measured again: the phone was off USB.
+p95 without tools **21.1 s** (target 45), with tools **21.9 s** (target 70): **Pass** on both. The raw JSON of this run was lost with a scratch folder; the table is the record. That run showed four decision examples; the final code shows six (below).
+
+The final code measured again on 2026-12-14 (`results/m3-assistant-20261214-0030.json`): first token 28.3 / 28.2 / 31.0 s with tools, 34.1 / 32.0 s without, so p95 **31.0 s** with tools and **34.1 s** without: still **Pass** on both, but about 10 s slower than the four-example run. Two more examples are about 80 prompt tokens per decision, ~2 s at ~40 tokens/s, so they explain only part of it. The phone was fast-charging during this run (battery 37–39 °C, thermal status 0); how much of the rest that explains was not separated.
 
 Where the time went, and what changed:
 
