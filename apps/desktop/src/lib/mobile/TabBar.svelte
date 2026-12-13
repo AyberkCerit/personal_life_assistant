@@ -4,16 +4,29 @@
   import NotebookText from "@lucide/svelte/icons/notebook-text";
   import ListChecks from "@lucide/svelte/icons/list-checks";
   import ChartLine from "@lucide/svelte/icons/chart-line";
+  import Sparkles from "@lucide/svelte/icons/sparkles";
   import { t, type Key } from "../i18n";
   import type { MobileTab } from "../mobileNav";
 
-  let { tabs, active, onSelect }: { tabs: MobileTab[]; active: MobileTab; onSelect: (tab: MobileTab) => void } = $props();
+  let {
+    tabs,
+    active,
+    assistantName = "",
+    onSelect,
+  }: {
+    tabs: MobileTab[];
+    active: MobileTab;
+    /** The name the user gave the assistant ("" = the default label), as on desktop's tab. */
+    assistantName?: string;
+    onSelect: (tab: MobileTab) => void;
+  } = $props();
 
   const LOOK: Record<MobileTab, { icon: Component<any>; label: Key }> = {
     today: { icon: CalendarDays, label: "mobile.tab.today" },
     notes: { icon: NotebookText, label: "mobile.tab.notes" },
     tasks: { icon: ListChecks, label: "mobile.tab.tasks" },
     metrics: { icon: ChartLine, label: "mobile.tab.metrics" },
+    assistant: { icon: Sparkles, label: "mobile.tab.assistant" },
   };
 </script>
 
@@ -21,9 +34,9 @@
   <div role="tablist">
     {#each tabs as tab (tab)}
       {@const look = LOOK[tab]}
-      <button role="tab" aria-selected={tab === active} class:on={tab === active} onclick={() => onSelect(tab)}>
+      <button role="tab" aria-selected={tab === active} class:on={tab === active} class:ai={tab === "assistant"} onclick={() => onSelect(tab)}>
         <look.icon size={22} strokeWidth={tab === active ? 2.25 : 1.75} aria-hidden="true" />
-        <span>{t(look.label)}</span>
+        <span>{tab === "assistant" && assistantName ? assistantName : t(look.label)}</span>
       </button>
     {/each}
   </div>
@@ -42,5 +55,8 @@
     transition: color var(--duration-fast) var(--ease-standard);
   }
   button.on { color: var(--color-accent); font-weight: 600; }
+  /* AI is marked only by sparkles in the AI colour (DESIGN.md) */
+  button.ai :global(svg) { color: var(--color-ai); }
+  button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
   button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -4px; }
 </style>

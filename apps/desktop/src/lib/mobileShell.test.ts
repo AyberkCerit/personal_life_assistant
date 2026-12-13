@@ -1,9 +1,32 @@
 import { describe, expect, it } from "vitest";
-import { editorPath, keepsBackEntry, leaveNote, tabsFor } from "./mobileShell";
+import { assistantOn, editorPath, keepsBackEntry, leaveNote, tabsFor } from "./mobileShell";
 
 describe("tabsFor", () => {
-  it("shows four tabs while the assistant is off (M2)", () => {
+  it("shows four tabs while the assistant is off", () => {
     expect(tabsFor(false)).toEqual(["today", "notes", "tasks", "metrics"]);
+  });
+
+  it("puts the assistant last as a fifth tab once it is on (MOB-UI-001)", () => {
+    expect(tabsFor(true)).toEqual(["today", "notes", "tasks", "metrics", "assistant"]);
+  });
+});
+
+describe("assistantOn", () => {
+  it("turns the assistant on for a class A phone with a model", () => {
+    expect(assistantOn("a", true)).toBe(true);
+  });
+
+  it("keeps it off until the model is installed", () => {
+    expect(assistantOn("a", false)).toBe(false);
+  });
+
+  it("never shows the assistant on a class B or C phone (MOB-MDL-009)", () => {
+    expect(assistantOn("b", true)).toBe(false);
+    expect(assistantOn("c", true)).toBe(false);
+  });
+
+  it("keeps it off while the switch is off, whatever the phone", () => {
+    expect(assistantOn("a", true, false)).toBe(false);
   });
 });
 

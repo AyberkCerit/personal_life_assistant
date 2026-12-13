@@ -1,10 +1,24 @@
 // The phone shell's decisions, kept out of the component so they can be tested (mobile spec § 11).
+import type { DeviceClass } from "./api";
 import { MOBILE_TABS, type MobileTab, type Screen } from "./mobileNav";
 
-/** The bottom tabs; the assistant tab joins them when the assistant is on (M3, MOB-UI-001). */
+/**
+ * Task 3.12: the assistant is on for phones. Owner decision 2026-12-13, after the phone's first
+ * token came to ~21 s without tools and ~22 s with them (targets 45 / 70 s, RESULTS.md).
+ */
+export const ASSISTANT_ON_PHONE = true;
+
+/**
+ * Whether the phone shows the assistant: a class A phone with the model installed. A class B phone
+ * keeps it off even with "try anyway" (MOB-MDL-009); class C has no model at all.
+ */
+export function assistantOn(cls: DeviceClass, modelInstalled: boolean, on = ASSISTANT_ON_PHONE): boolean {
+  return on && cls === "a" && modelInstalled;
+}
+
+/** The bottom tabs; the assistant tab joins them, last, when the assistant is on (MOB-UI-001). */
 export function tabsFor(assistantEnabled: boolean): MobileTab[] {
-  void assistantEnabled; // M2 ships without the assistant
-  return [...MOBILE_TABS];
+  return assistantEnabled ? [...MOBILE_TABS, "assistant"] : [...MOBILE_TABS];
 }
 
 /** The note the editor shows: a note opened in the tab, or on Today's root today's daily note. */
