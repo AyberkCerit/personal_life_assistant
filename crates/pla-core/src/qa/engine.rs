@@ -279,7 +279,7 @@ Call a tool first when the user:\n\
 - says they did one of their tasks (\"faturayı ödedim\", \"I called the bank\"): query_tasks with a word of it, then complete_task with its task_id;\n\
 - asks for numbers, counts, totals or dates of tasks or measurements, also in a follow-up, with no query result for this question yet: query_tasks or query_metrics;\n\
 - asks about their health or how they are doing without naming a measurement: query_metrics kind all, days 7;\n\
-- reports a measurement, body weight included (\"92 kiloyum\", \"I slept 7 hours\"): log_metric; a wish or goal is not one;\n\
+- reports a measurement, body weight included (\"92 kiloyum\", \"I slept 7 hours\", \"walked 5000 steps\"): log_metric; a wish or goal is not one;\n\
 - asks to keep something as a note (\"not al\", \"kaydet\", \"save this\"): create_note with a title you choose; for \"bunu\" or \"this\" the body is their message before; a name they give (\"tarifler diye bir not\") is the title;\n\
 - tells something worth keeping (did, learned, decided) without asking: suggest_note once, then answer.\n\
 \"sen karar ver\" or \"you decide\" after your question: decide yourself and call the tool.\n\
@@ -291,9 +291,10 @@ Examples (dates from the calendar above):\n";
 /// The decision instructions with the examples closest to this message (nl-quality plan § 3).
 fn decide_text(question: &str, earlier: Option<&str>, today: chrono::NaiveDate, compact: bool) -> String {
     thread_local! { static BANK: Vec<super::examples::Example> = super::examples::bank(); }
-    let (rules, shown) = if compact { (DECIDE_RULES_COMPACT, 4) } else { (DECIDE_RULES, 6) };
+    let rules = if compact { DECIDE_RULES_COMPACT } else { DECIDE_RULES };
+    // six examples on the phone too: with four the GPU eval lost 4 cases (120 vs 124 of 130)
     // the message again at the end: a small model weighs what it read last
-    BANK.with(|bank| format!("{rules}{}\n\nThe user's last message: \"{question}\"\nYour JSON:", super::examples::lines(bank, question, earlier, today, shown)))
+    BANK.with(|bank| format!("{rules}{}\n\nThe user's last message: \"{question}\"\nYour JSON:", super::examples::lines(bank, question, earlier, today, 6)))
 }
 
 fn write_instruction(lang: &str, calls: &[ToolRecord], persona: &Persona) -> String {
@@ -1139,8 +1140,8 @@ mod tests {
             decide_text("Bugün hangi görevlerim var?", None, now().date_naive(), true),
         );
         assert_eq!(df.matches(" -> {").count(), 6);
-        assert_eq!(ds.matches(" -> {").count(), 4);
-        assert!(ds.len() * 10 < df.len() * 8, "{} vs {} bytes", ds.len(), df.len());
+        assert_eq!(ds.matches(" -> {").count(), 6);
+        assert!(ds.len() < df.len(), "{} vs {} bytes", ds.len(), df.len());
         assert!(ds.ends_with("The user's last message: \"Bugün hangi görevlerim var?\"\nYour JSON:"));
     }
 
