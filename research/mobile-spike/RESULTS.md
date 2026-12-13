@@ -139,3 +139,22 @@ Quality (`nl_eval assistant`, Q4_0, desktop RTX 4050, 130 cases; raw: `../nl-eva
 | Phone, six examples (final) | **124/130 (95 %)**, the same on a second run |
 
 The phone's prompt now fails `task-no-time-copied`, `neg-hediye` and `heldout-pedometre`, which the full prompt passes. The full prompt fails `suggest-ders`, `query-bugun`, `heldout-gym-closed` and `persona-siz-*`, which the phone's prompt passes.
+
+## M3 memory in four uses (2026-12-14)
+
+Same phone, debug build of `main` after PR 77 (the installed APK's SHA-256 matches the build of PR 77's head, and `main` differs from it only in docs). `m3-ram.py`: every second, Android's `dumpsys meminfo` for PLA's three processes, the app, its WebView renderer (a separate, isolated process) and the model (`libllama_server.so`). PSS shares a page among the processes that map it, so the three add up; Android's TOTAL PSS includes what zram swapped out. The vault and databases were copied aside before the run and put back between the uses and after. PLA in front, screen on, on the charger (battery 59–62 %, 36–40 °C), thermal status NONE at the start of each use. Raw: `results/m3-ram-20261214-0105.json`.
+
+| Use | Seconds | All three, PSS min / avg / max | App max | WebView max | Model max (PSS / peak RSS) | Phone's MemAvailable min |
+|---|---|---|---|---|---|---|
+| Idle, Today tab | 120 | 270 / 271 / **283 MB** | 208 MB | 77 MB | not running | 3,015 MB |
+| Writing in today's note (~2 words/s) | 120 | 276 / 292 / **300 MB** | 212 MB | 92 MB | not running | 2,992 MB |
+| Assistant, six questions, model start included | 234 | 368 / 2,177 / **3,234 MB** | 198 MB | 73 MB | 3,074 / 3,087 MB | 2,308 MB |
+| … the five questions after the warm-up | 190 | 1,816 / 2,008 / 2,891 MB | 145 MB | 50 MB | 2,696 MB | 2,308 MB |
+| Note extraction, 3 notes of 10 blocks | 259 | 360 / 2,339 / **3,624 MB** | 214 MB | 72 MB | 3,405 / 3,416 MB | 2,216 MB |
+
+Findings:
+
+1. **Without the model PLA needs about 0.3 GB** (app ~200 MB, WebView 75–90 MB); writing adds ~20 MB, all of it in the WebView.
+2. **The model's peak is a start-up spike over the 3.0 GB limit.** Peak RSS (VmHWM) was 3.09 GB in the assistant run and 3.42 GB in the extraction run, against 2.86 GB in Task 3.11 (background service, screen off). The highest values come in the first ~10 s after the model starts; then it settles at 1.6–2.4 GB and falls as the phone reclaims pages. NFR-MOB-PERF-005 (peak RSS ≤ 3.0 GB) does not hold on this run. Why the peak is higher than in 3.11 (the app in front, PR 76's `--cache-ram 512`, or only how the kernel freed the model file's pages that time) was not separated.
+3. **The phone kept at least 2.2 GB available** in every use; nothing was killed.
+4. In the assistant run the first token came at 26–39 s after the warm-up (p95 with tools 34.7 s, without 38.8 s), still under the 45 / 70 s targets.
