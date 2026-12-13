@@ -6,6 +6,7 @@
 //!   cargo run --release -p pla-core --example nl_eval -- <label> [id-prefix|assistant|extraction|memory] [--no-memory]
 //! (`note-mem` runs the note → State cases alone, `chat-mem` the chat → memory ones.)
 //! `--no-memory` leaves the cases' `memory` unwritten and unloaded (the without-memory run).
+//! `--compact` asks with the phone's shorter prompt (`engine::set_compact`, mobile M3 Task 3.12).
 //! Writes research/nl-eval/results/<label>.jsonl and prints the score by category.
 
 use std::collections::BTreeMap;
@@ -514,7 +515,8 @@ fn note_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, Value)
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let with_memory = !std::env::args().any(|a| a == "--no-memory");
-    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--no-memory").collect();
+    engine::set_compact(std::env::args().any(|a| a == "--compact"));
+    let args: Vec<String> = std::env::args().skip(1).filter(|a| a != "--no-memory" && a != "--compact").collect();
     let label = args.first().cloned().unwrap_or_else(|| "run".into());
     let only = args.get(1).cloned().unwrap_or_default();
     let mut cfg = ServerConfig::new(PathBuf::from(std::env::var("PLA_LLAMA_SERVER")?), PathBuf::from(std::env::var("PLA_MODEL")?));

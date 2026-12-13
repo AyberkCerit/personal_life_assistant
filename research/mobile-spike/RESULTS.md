@@ -101,3 +101,41 @@ Findings:
 3. **The assistant is too slow on the phone.** Even with the model warm, the first token takes over a minute, because the assistant's prompt (instructions, tool descriptions, context) is long and the phone processes prompts at ~55 tokens/s. Task 3.12's rule gives "leave it for v1.1" unless the prompt is cut substantially.
 4. **Not measured here:** the 24-hour typical day (MH3, NFR-MOB-PWR-003) needs a day of real use; `setForeground` from a Worker (open question of §8.2) was not tried.
 5. **USB note:** during the first try the Linux host disabled the phone's USB port ("disabled by hub (EMI?)") and only a controller reset brought it back; long measurements over USB can be cut by the host, not by the phone.
+
+## M3 assistant prompt for the phone (Task 3.12, 2026-12-13)
+
+The 3.11 assistant row failed (68.5 / 97 s). This branch shortens the phone's prompt and keeps llama-server's prompt cache alive between questions. The desktop keeps its prompt; the phone's is `engine::compact()` (on for Android).
+
+Same phone, debug build of this branch, `m3-assistant.py` unchanged, model warm after the first question:
+
+| Question | First token | Tool |
+|---|---|---|
+| Merhaba (includes the model start) | 85.3 s | no |
+| Bugün hangi görevlerim var? | 17.3 s | yes |
+| Bu hafta neler yapmam gerekiyor? | 19.5 s | yes |
+| Kısa bir not almanın en iyi yolu nedir? | 21.0 s | no |
+| Pazartesi ne yapmıştım? | 21.9 s | yes |
+| Bir toplantıdan önce nasıl hazırlanırım… | 21.1 s | no |
+
+p95 without tools **21.1 s** (target 45), with tools **21.9 s** (target 70): **Pass** on both. The raw JSON of this run was lost with a scratch folder; the table is the record. That run showed four decision examples; the final code shows six (below).
+
+The final code measured again on 2026-12-14 (`results/m3-assistant-20261214-0030.json`): first token 28.3 / 28.2 / 31.0 s with tools, 34.1 / 32.0 s without, so p95 **31.0 s** with tools and **34.1 s** without: still **Pass** on both, but about 10 s slower than the four-example run. Two more examples are about 80 prompt tokens per decision, ~2 s at ~40 tokens/s, so they explain only part of it. The phone was fast-charging during this run (battery 37–39 °C, thermal status 0); how much of the rest that explains was not separated.
+
+Where the time went, and what changed:
+
+1. **The cache was thrown away on every question.** Gemma 4 uses sliding-window attention, so llama-server can reuse a cached prompt only through its context checkpoints. "Time now: HH:MM" and the notes found for the question sat at the end of the system prompt, so the first changed token came before the checkpoint and the whole ~1,700-token prompt was read again. They now go in front of the question in the last user message; the system prompt stays the same from minute to minute.
+2. **Background work evicted the cache.** Note extraction (~2,100 tokens) and the memory request (~1,300 tokens) started right after each answer and were cancelled by the next question, which then found no cache. On the phone they now wait until the conversation has been quiet for 60 s.
+3. **Shorter prompt.** Shorter rules and tool descriptions, recent notes and memory kept; the decision rules are about half as long with the same cases.
+4. **One decision fewer.** After a successful lookup (`search_notes`, `query_tasks`, `query_metrics`) for a question, the phone answers from the result instead of asking the model for another decision.
+
+Effect on the warm first token in the app: 68–97 s before, 52–56 s with the shorter prompt alone, 42–46 s with the quiet period, 16–22 s with the cache fix.
+
+Quality (`nl_eval assistant`, Q4_0, desktop RTX 4050, 130 cases; raw: `../nl-eval/results/m3-gpu-*.jsonl`):
+
+| Prompt | Pass |
+|---|---|
+| Desktop (full) | 122/130 (94 %) |
+| Phone, four examples | 120/130 (92 %) |
+| Phone, six examples (final) | **124/130 (95 %)**, the same on a second run |
+
+The phone's prompt now fails `task-no-time-copied`, `neg-hediye` and `heldout-pedometre`, which the full prompt passes. The full prompt fails `suggest-ders`, `query-bugun`, `heldout-gym-closed` and `persona-siz-*`, which the phone's prompt passes.

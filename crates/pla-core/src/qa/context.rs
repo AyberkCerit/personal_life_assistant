@@ -66,6 +66,8 @@ pub struct Context {
     pub tool_budget: usize,
     /// The assistant's name and how it addresses the user (Settings > AI).
     pub persona: crate::settings::Persona,
+    /// The phone's shorter prompt (`engine::compact`).
+    pub compact: bool,
 }
 
 fn stamp(ms: i64) -> String {

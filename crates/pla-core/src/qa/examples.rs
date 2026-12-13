@@ -102,9 +102,9 @@ pub fn render(e: &Example, today: NaiveDate) -> String {
     text
 }
 
-/// The lines the decision prompt shows.
-pub fn lines(bank: &[Example], question: &str, earlier: Option<&str>, today: NaiveDate) -> String {
-    select(bank, question, earlier, 6)
+/// The `n` lines the decision prompt shows.
+pub fn lines(bank: &[Example], question: &str, earlier: Option<&str>, today: NaiveDate, n: usize) -> String {
+    select(bank, question, earlier, n)
         .iter()
         .map(|e| match &e.prev {
             Some(p) => format!("(after \"{p}\") \"{}\" -> {}", e.q, render(e, today)),
