@@ -1,0 +1,64 @@
+{
+ "warm_up": {
+  "question": "Merhaba",
+  "first_token_ms": 124618.19999998808,
+  "done_ms": 125399.29999999702,
+  "tool": false,
+  "tokens": 8,
+  "failed": null
+ },
+ "with_tools_ttft_p95_s": 97.0,
+ "without_tools_ttft_p95_s": 68.5,
+ "with_tools_n": 3,
+ "without_tools_n": 2,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 124618.19999998808,
+   "done_ms": 125399.29999999702,
+   "tool": false,
+   "tokens": 8,
+   "failed": null
+  },
+  {
+   "question": "Bugün hangi görevlerim var?",
+   "first_token_ms": 90103.79999999702,
+   "done_ms": 91015.90000000596,
+   "tool": true,
+   "tokens": 9,
+   "failed": null
+  },
+  {
+   "question": "Bu hafta neler yapmam gerekiyor?",
+   "first_token_ms": 88600.70000000298,
+   "done_ms": 89822.79999999702,
+   "tool": true,
+   "tokens": 12,
+   "failed": null
+  },
+  {
+   "question": "Kısa bir not almanın en iyi yolu nedir?",
+   "first_token_ms": 68457.5,
+   "done_ms": 74099.29999999702,
+   "tool": false,
+   "tokens": 57,
+   "failed": null
+  },
+  {
+   "question": "Pazartesi ne yapmıştım?",
+   "first_token_ms": 97041.70000000298,
+   "done_ms": 109539.80000001192,
+   "tool": true,
+   "tokens": 110,
+   "failed": null
+  },
+  {
+   "question": "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?",
+   "first_token_ms": 66610.29999999702,
+   "done_ms": 70618.20000000298,
+   "tool": false,
+   "tokens": 38,
+   "failed": null
+  }
+ ]
+}
