@@ -106,6 +106,13 @@ impl ServerConfig {
         if cfg!(target_arch = "x86_64") {
             args.push("--no-repack".into());
         }
+        // NFR-MOB-PERF-005: mapped and kept resident, Gemma 4 E2B's per-layer embeddings put the model's
+        // start-up peak RSS at 2,572–3,874 MiB (up to ~1.4 GB more file pages); read on demand it is
+        // 2,477–2,559 MiB with the same prompt and generation speed (S25 FE, 2026-12-14).
+        if cfg!(target_os = "android") {
+            args.push("-lzm".into());
+            args.push("on".into());
+        }
         args.push("--no-webui".into());
         args
     }
@@ -866,6 +873,12 @@ mod tests {
     fn x86_keeps_the_weights_mapped_instead_of_repacking_them() {
         let args = ServerConfig::new("llama-server".into(), "m.gguf".into()).args(5555);
         assert_eq!(args.iter().any(|a| a == "--no-repack"), cfg!(target_arch = "x86_64"));
+    }
+
+    #[test]
+    fn android_reads_the_per_layer_embeddings_on_demand() {
+        let args = ServerConfig::new("llama-server".into(), "m.gguf".into()).args(5555).join(" ");
+        assert_eq!(args.contains("-lzm on"), cfg!(target_os = "android"));
     }
 
     #[test]
