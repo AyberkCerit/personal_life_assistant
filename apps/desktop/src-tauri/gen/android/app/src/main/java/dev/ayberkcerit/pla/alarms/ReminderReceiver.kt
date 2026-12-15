@@ -43,7 +43,7 @@ class ReminderReceiver : BroadcastReceiver() {
       groups[group] = (groups[group] ?: 0) + 1
       val id = AlarmPlan.notificationId(taskId)
       val notification = NotificationCompat.Builder(context, CHANNEL)
-        .setSmallIcon(R.mipmap.ic_launcher)
+        .setSmallIcon(R.drawable.ic_stat_pla)
         .setContentTitle(r.getString("title"))
         .setContentText(at.substring(11))
         .setCategory(NotificationCompat.CATEGORY_REMINDER)
@@ -59,7 +59,7 @@ class ReminderReceiver : BroadcastReceiver() {
     for ((group, count) in groups) {
       if (count < 2) continue
       val summary = NotificationCompat.Builder(context, CHANNEL)
-        .setSmallIcon(R.mipmap.ic_launcher)
+        .setSmallIcon(R.drawable.ic_stat_pla)
         .setContentTitle(due.getString("channel"))
         .setGroup(group)
         .setGroupSummary(true)
