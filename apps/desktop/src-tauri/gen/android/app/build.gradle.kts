@@ -14,6 +14,23 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// Mobile M4: the upload key for Play. Read from keystore.properties next to the Android project
+// (local builds; gitignored) or from PLA_ANDROID_KEYSTORE_* environment variables (CI). With
+// neither, the release build stays unsigned, as before.
+val keystoreProperties = Properties().apply {
+    val propFile = rootProject.file("keystore.properties")
+    if (propFile.exists()) {
+        propFile.inputStream().use { load(it) }
+    }
+}
+fun signingValue(property: String, env: String): String? =
+    System.getenv(env)?.takeIf { it.isNotBlank() } ?: keystoreProperties.getProperty(property)
+val releaseStoreFile = signingValue("storeFile", "PLA_ANDROID_KEYSTORE_FILE")
+val releaseStorePassword = signingValue("password", "PLA_ANDROID_KEYSTORE_PASSWORD")
+val releaseKeyAlias = signingValue("keyAlias", "PLA_ANDROID_KEY_ALIAS")
+val releaseKeyPassword = signingValue("keyPassword", "PLA_ANDROID_KEY_PASSWORD") ?: releaseStorePassword
+val hasReleaseSigning = releaseStoreFile != null && releaseStorePassword != null && releaseKeyAlias != null
+
 android {
     compileSdk = 36
     namespace = "dev.ayberkcerit.pla"
@@ -27,6 +44,16 @@ android {
         versionName = tauriProperties.getProperty("tauri.android.versionName", "1.0")
         // PLA ships arm64 only (spec §2.3 device classes); llama-server is built for it alone.
         ndk { abiFilters += "arm64-v8a" }
+    }
+    signingConfigs {
+        if (hasReleaseSigning) {
+            create("release") {
+                storeFile = rootProject.file(releaseStoreFile!!)
+                storePassword = releaseStorePassword
+                keyAlias = releaseKeyAlias
+                keyPassword = releaseKeyPassword
+            }
+        }
     }
     packaging {
         // libllama_server.so is an executable, not a library: it must be extracted to
@@ -47,6 +74,9 @@ android {
             }
         }
         getByName("release") {
+            if (hasReleaseSigning) {
+                signingConfig = signingConfigs.getByName("release")
+            }
             optimization {
                enable = true
             }
