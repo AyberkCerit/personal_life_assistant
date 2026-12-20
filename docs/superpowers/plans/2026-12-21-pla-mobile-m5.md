@@ -112,8 +112,8 @@
 
 **Kurallar:** `sync_applied`'da olan olay atlanır. Her alan için `sync_field_clock`'taki HLC'den büyükse yazılır ve saat güncellenir; satır yoksa `upsert` satırı oluşturur (eksik NOT NULL alanlar olaydan gelir; gelmiyorsa beklemeye alınır). `block` imzası yerel `block`'ta (`missing = 0`, aynı `note_path` + `text_hash`) aranır; yoksa olay `sync_pending`'e. `delete` bir tombstone yazar (`sync_field_clock`'ta `field = '__deleted'`) ve satırı siler; daha eski HLC'li upsert artık satırı geri getirmez. Hepsi `with_muted` içinde, olay başına savepoint.
 
-- [ ] **Step 1: Testler:** iki bellek içi cihaz (iki `tempdir` + ortak vault) üzerinde: `remote_task_appears_locally`, `newer_field_wins_older_is_ignored`, `different_fields_merge`, `applied_event_is_skipped`, `applying_remote_entry_does_not_echo`, `entry_for_unknown_block_waits_in_pending` (sonra blok indekslenince `retry_pending` uygular), `delete_beats_older_and_newer_edit` (§9.4-6 satır 1), `local_unflushed_edit_is_flushed_before_apply` (döngü sırası: önce flush, sonra apply).
-- [ ] **Step 2:** Uygula; commit `feat(sync): apply other devices' logs field by field`.
+- [x] **Step 1: Testler:** iki bellek içi cihaz (iki `tempdir` + ortak vault) üzerinde: `remote_task_appears_locally`, `newer_field_wins_older_is_ignored`, `different_fields_merge`, `applied_event_is_skipped`, `applying_remote_entry_does_not_echo`, `entry_for_unknown_block_waits_in_pending` (sonra blok indekslenince `retry_pending` uygular), `delete_beats_older_and_newer_edit` (§9.4-6 satır 1), `local_unflushed_edit_wins_over_an_older_remote_one` (outbox'ta bekleyen yerel alan uzak değeri almaz; flush'ta daha büyük HLC alacağı için iki cihaz aynı değerde birleşir, döngü sırasından bağımsız), `an_edit_of_a_row_not_here_yet_waits`, `same_rejection_on_both_devices_stays_one`, `unknown_tables_and_columns_never_reach_sql` (sütun adları `synced_columns` beyaz listesinden).
+- [x] **Step 2:** Uygula; commit `feat(sync): apply other devices' logs field by field`.
 
 ### Task 5.5: Çakışma tablosu (§9.4-6, MOB-SYN-010)
 

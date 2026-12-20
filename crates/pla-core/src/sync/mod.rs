@@ -5,6 +5,7 @@
 //! devices' logs field by field, ordered by a hybrid logical clock (`hlc`). No file has two writers,
 //! so any file sync tool can carry the logs.
 
+pub mod apply;
 pub mod hlc;
 pub mod log;
 pub mod outbox;

@@ -8,6 +8,39 @@ use serde_json::{Map, Value};
 /// The tables whose rows travel between devices.
 pub const SYNCED_TABLES: [&str; 4] = ["task", "metric_record", "routine", "rejection"];
 
+/// A synced table's key column and the columns that travel (as migration 012's triggers record
+/// them; `block` stands for `block_id` and carries the block's signature). Columns read from a log
+/// are checked against this list before they reach SQL.
+pub fn synced_columns(tbl: &str) -> Option<(&'static str, &'static [&'static str])> {
+    match tbl {
+        "task" => Some((
+            "task_id",
+            &[
+                "title",
+                "details",
+                "date",
+                "time",
+                "notify_at",
+                "status",
+                "origin",
+                "block",
+                "item_signature",
+                "user_modified",
+                "completed_at",
+                "created_at",
+                "updated_at",
+                "routine_id",
+                "routine_date",
+                "superseded_by",
+            ],
+        )),
+        "metric_record" => Some(("metric_id", &["type", "value_json", "unit", "date", "origin", "block", "item_signature", "user_modified", "created_at"])),
+        "routine" => Some(("routine_id", &["title", "days_json", "paused", "origin", "block", "item_signature", "user_modified", "created_at", "updated_at"])),
+        "rejection" => Some(("rejection_id", &["block", "item_signature", "rejected_at"])),
+        _ => None,
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
     Upsert,
@@ -152,7 +185,8 @@ mod tests {
         assert_eq!(row.fields["title"], json!(["Ara"]));
         assert_eq!(row.fields["status"], json!(["open"]));
         assert_eq!(row.fields["block"], json!([null]));
-        assert_eq!(row.fields.len(), 16, "{:?}", row.fields.keys().collect::<Vec<_>>());
+        let logged: Vec<&str> = row.fields.keys().map(String::as_str).collect();
+        assert_eq!(logged, synced_columns("task").unwrap().1, "the triggers and synced_columns agree");
         assert!(!row.fields.contains_key("notified_at") && !row.fields.contains_key("source_missing"));
     }
 
