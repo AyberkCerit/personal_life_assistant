@@ -295,6 +295,14 @@ impl Scheduler {
             }
         }
         self.notifier.backup_changed(); // nightly runs too (settings final review M9)
+                                        // With sync on: this device's log months older than a year fold into its snapshot.
+        if let Some(device) = &self.device {
+            if pla_core::sync::outbox::is_enabled(&self.conn).unwrap_or(false) {
+                if let Err(e) = pla_core::sync::compact::compact(&self.vault_root, &device.id, now.date_naive()) {
+                    crate::applog::error(&format!("compacting the sync log failed: {e}"));
+                }
+            }
+        }
         true
     }
 

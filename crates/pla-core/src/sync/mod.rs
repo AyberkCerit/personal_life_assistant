@@ -7,8 +7,10 @@
 
 pub mod apply;
 pub mod claims;
+pub mod compact;
 pub mod cycle;
 pub mod hlc;
+pub mod join;
 pub mod log;
 pub mod outbox;
 

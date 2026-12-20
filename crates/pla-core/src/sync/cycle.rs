@@ -53,6 +53,10 @@ pub fn run_once(conn: &Connection, vault_root: &Path, device_id: &str, now_ms: u
     advance_cursors(conn, &batch.cursors)?;
     let retried = retry_pending(conn, &mut clock, now_ms)?;
     report.applied.absorb(retried);
+    // Every other device's log as far as it reached this disk is applied: extraction may start (MOB-SYN-008).
+    if !super::join::is_bootstrapped(conn)? {
+        super::join::mark_bootstrapped(conn)?;
+    }
     Ok(report)
 }
 

@@ -211,7 +211,8 @@ pub fn read_new(conn: &Connection, vault_root: &Path, own_device: &str) -> Resul
             .filter_map(|f| f.file_name().into_string().ok())
             .filter(|n| n.ends_with(".jsonl"))
             .collect();
-        files.sort();
+        // A snapshot holds the oldest history (compact.rs): read it before the month files.
+        files.sort_by_key(|n| (!n.starts_with("snapshot-"), n.clone()));
         for file in files {
             let stored: Option<i64> =
                 conn.query_row("SELECT offset FROM sync_cursor WHERE device_id = ?1 AND file = ?2", params![device, file], |r| r.get(0)).optional()?;

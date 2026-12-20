@@ -241,6 +241,10 @@ pub fn process_queue_with(
     on_note: &mut dyn FnMut(&str, &[Outcome]),
 ) -> Result<RunReport, PipelineError> {
     let mut report = RunReport::default();
+    // A device that just turned sync on reads the other devices' logs before it extracts anything (MOB-SYN-008).
+    if crate::sync::join::extraction_waits(conn)? {
+        return Ok(report);
+    }
     let mut queue = queued_notes(conn)?;
     // Vanished notes first, so a renamed note can take over their blocks (decision 2026-10-02).
     queue.sort_by_key(|note| vault.root.join(note).exists());
@@ -489,6 +493,7 @@ mod tests {
         let vault = open_vault(tmp.path()).unwrap();
         let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
         crate::sync::outbox::set_enabled(&conn, true).unwrap();
+        crate::sync::join::mark_bootstrapped(&conn).unwrap();
         if others {
             conn.execute("INSERT INTO sync_cursor (device_id, file, offset) VALUES ('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', '2026-10.jsonl', 0)", []).unwrap();
         }
@@ -553,6 +558,20 @@ mod tests {
         let stored: String = conn.query_row("SELECT text_hash FROM block WHERE note_path = 'inbox/a.md'", [], |r| r.get(0)).unwrap();
         assert_eq!(stored, hash, "a block's signature is the hash of its text");
         assert!(queued_notes(&conn).unwrap().is_empty() && x.calls.is_empty());
+    }
+
+    #[test]
+    fn a_device_that_just_turned_sync_on_extracts_nothing_before_its_first_round() {
+        let (_tmp, vault, mut conn) = synced(false);
+        conn.execute("DELETE FROM sync_state WHERE key = 'bootstrapped'", []).unwrap();
+        let mut x = Scripted::new(&[(DENTIST, DENTIST_JSON)]);
+        enqueue_on(&conn, "inbox/a.md", Channel::Interactive, at(T1)).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1)).unwrap();
+        assert!(x.calls.is_empty());
+        assert_eq!(queued_notes(&conn).unwrap(), ["inbox/a.md"], "kept for after the round");
+        crate::sync::cycle::run_once(&conn, &vault.root, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1_759_734_000_000).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1)).unwrap();
+        assert_eq!(x.calls.len(), 1);
     }
 
     #[test]
