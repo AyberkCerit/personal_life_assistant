@@ -136,7 +136,8 @@
 
 **Files:** Modify masaüstü hatırlatıcı zamanlayıcısı (`apps/desktop/src-tauri`, `due_reminders` döngüsü) ve Android alarm plugin'inin yeniden kurma çağrısı.
 - `ApplyReport::cancelled_reminders` boş değilse masaüstü bildirim kuyruğundan, Android `AlarmManager`'dan bu görevlerin alarmı kaldırılır; uygulama öndeyken senkron döngüsü ≤ 1 dk'da bir çalışır, arka planda WorkManager bakımında ve alarm tetiklenişinde (başsız kapı önce `read_new` + `apply` yapar, görev artık `done` ise bildirim göstermez).
-- [ ] Testler: `remote_completion_cancels_local_reminder` (pla-core), Android başsız kapı birim testi `alarm_for_remotely_completed_task_shows_nothing`.
+- [x] Testler: `two_rounds_carry_a_completion_across` (pla-core `sync::cycle`), `a_reminder_completed_on_another_device_is_not_shown`, `the_phone_drops_the_alarm_of_a_task_completed_elsewhere`, `sync_runs_at_most_once_a_minute_and_not_while_off` (scheduler), `a_rung_alarm_for_a_task_completed_elsewhere_shows_nothing`, `a_failing_sync_does_not_cost_a_reminder` (headless).
+- **Yapılan (2026-12-21):** `sync::cycle::run_once` (flush → oku → uygula → imleç → bekleyenleri yeniden dene) 5.10'dan öne alındı. Masaüstü ve telefon zamanlayıcısı, cihaz kimliği varken her tick'te en çok dakikada bir tur çalıştırır, hatırlatıcılardan önce; telefonda `upcoming` değişince `alarms_changed` alarmı zaten kaldırıyor. Başsız alarm alıcısı (`gate_take_due`, `gate_next_alarms`) göstermeden önce bir tur yapar; senkron hatası loglanır, hatırlatıcı yine gösterilir. Zaten gösterilmiş masaüstü bildirimi geri alınmaz; bant listesi veritabanından okunduğu için `tasks_changed` ile düşer.
 
 ### Task 5.8: Katılma, önyükleme sırası, anlık görüntü (§9.4-3/4, MOB-SYN-008)
 

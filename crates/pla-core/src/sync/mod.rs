@@ -7,6 +7,7 @@
 
 pub mod apply;
 pub mod claims;
+pub mod cycle;
 pub mod hlc;
 pub mod log;
 pub mod outbox;
