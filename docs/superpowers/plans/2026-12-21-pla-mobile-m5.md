@@ -121,7 +121,7 @@
 - Tamamla × Ertele: ertele `status`'a dokunmadığı için alan LWW zaten `done` bırakır; ek kural, `status = done` olan görevde uzak `notify_at` değişimi hatırlatıcıyı yeniden kurmaz. `status` alanında iki cihaz farklı değer yazarsa (ör. biri tamamladı, öbürü "geri al" ile açtı) HLC kazanır, çünkü ikisi de kullanıcı eylemidir.
 - `completed_at`: iki cihaz da tamamladıysa en erken değer.
 - `rejection`: imzası eşleşen yerel öğe ret edilir; aynı imzayla yeni çıkarım öğe üretmez (kullanıcı kazanır).
-- [ ] Testler: `complete_beats_snooze`, `double_complete_keeps_earliest_completed_at`, `rejection_beats_reextraction`, `same_field_edit_higher_hlc_wins`. Commit `feat(sync): resolve conflicts as in the spec's table`.
+- [x] Testler: `complete_beats_snooze`, `double_complete_keeps_earliest_completed_at`, `rejection_beats_reextraction` (iki cihaz aynı öğeyi ayrı kimlikle çıkarmış, biri ret etmiş: ikisinde de öğe kalmaz), aynı alan için HLC kuralı Task 5.4'teki `newer_field_wins_older_is_ignored`'da. Ret, eşleşen yerel öğeyi `user_modified` olsa da siler (Düzenle × Sil satırı); rutinlerin ret yan etkileri ret eden cihazın günlüğünden zaten gelir, ayrı kimlikli rutin kopyaları Task 5.6'ya kalır. Commit `feat(sync): resolve conflicts as in the spec's table`.
 
 ### Task 5.6: Çıkarım talepleri ve imza eşleştirme (MOB-SYN-003)
 

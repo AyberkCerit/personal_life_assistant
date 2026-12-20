@@ -122,6 +122,15 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
             let mut winners: Vec<(&'static str, SqlValue)> = Vec::new();
             for col in columns.iter().copied() {
                 let Some(value) = e.data.get(col).and_then(|v| v.as_array()).and_then(|a| a.first()) else { continue };
+                // Both devices completed the task: the earliest completion stays, whichever clock is later (§9.4-6).
+                if exists && e.tbl == "task" && col == "completed_at" {
+                    if let Some(earliest) = earliest_completion(conn, e, value)? {
+                        if let Some(v) = earliest {
+                            winners.push((col, v));
+                        }
+                        continue;
+                    }
+                }
                 // A change made here and not logged yet gets a later clock when it is: it wins.
                 if exists && local.fields.contains(col) {
                     continue;
@@ -139,6 +148,10 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
                 };
                 winners.push((col, sql));
             }
+            // An extracted item the user rejected on some device does not come back (§9.4-6, user wins).
+            if !exists && e.tbl != "rejection" && is_rejected(conn, &winners)? {
+                return Ok(Outcome::Applied);
+            }
             let written = if exists { update(conn, &e.tbl, key, &e.row, &winners) } else { insert(conn, &e.tbl, key, &e.row, &winners) };
             match written {
                 Ok(()) => {}
@@ -148,6 +161,9 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
                 Err(err) => return Err(err.into()),
             }
             record_clocks(conn, e)?;
+            if e.tbl == "rejection" && !exists {
+                cancelled.extend(remove_rejected(conn, &winners)?);
+            }
             if e.tbl == "task" {
                 let status = winners.iter().find(|(c, _)| *c == "status").map(|(_, v)| v);
                 if matches!(status, Some(SqlValue::Text(s)) if s != "open") {
@@ -157,6 +173,57 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
             Ok(Outcome::Applied)
         }
     }
+}
+
+/// `Some(None)`: keep the local completion time; `Some(Some(v))`: take `v`; `None`: the usual rule.
+/// Applies when the task is done here and the entry also completes it; the earlier time wins on
+/// every device, so the result does not depend on which entry arrives first.
+fn earliest_completion(conn: &Connection, e: &Entry, remote: &Value) -> rusqlite::Result<Option<Option<SqlValue>>> {
+    let Some(remote) = remote.as_str() else { return Ok(None) };
+    let (status, local): (String, Option<String>) =
+        conn.query_row("SELECT status, completed_at FROM task WHERE task_id = ?1", [&e.row], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    let remote_status = e.data.get("status").and_then(|v| v.get(0)).and_then(Value::as_str).unwrap_or(&status);
+    let Some(local) = local else { return Ok(None) };
+    if status != "done" || remote_status != "done" {
+        return Ok(None);
+    }
+    let instant = |s: &str| chrono::DateTime::parse_from_rfc3339(s).ok();
+    let remote_earlier = match (instant(remote), instant(&local)) {
+        (Some(r), Some(l)) => r < l,
+        _ => remote < local.as_str(),
+    };
+    Ok(Some(remote_earlier.then(|| SqlValue::Text(remote.to_owned()))))
+}
+
+/// The block and item signature an incoming row would have.
+fn block_and_signature<'a>(winners: &'a [(&str, SqlValue)]) -> Option<(&'a str, &'a str)> {
+    let get = |name: &str| match winners.iter().find(|(c, _)| *c == name) {
+        Some((_, SqlValue::Text(s))) => Some(s.as_str()),
+        _ => None,
+    };
+    Some((get("block")?, get("item_signature")?))
+}
+
+fn is_rejected(conn: &Connection, winners: &[(&str, SqlValue)]) -> rusqlite::Result<bool> {
+    let origin = winners.iter().find(|(c, _)| *c == "origin");
+    if !matches!(origin, Some((_, SqlValue::Text(o))) if o == "extracted") {
+        return Ok(false);
+    }
+    let Some((block, signature)) = block_and_signature(winners) else { return Ok(false) };
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM rejection WHERE block_id = ?1 AND item_signature = ?2)", [block, signature], |r| r.get(0))
+}
+
+/// A rejection arrived: extracted items of that block and signature made here go, as they would
+/// have if the user had rejected them on this device. Returns the tasks removed.
+fn remove_rejected(conn: &Connection, winners: &[(&str, SqlValue)]) -> rusqlite::Result<Vec<String>> {
+    let Some((block, signature)) = block_and_signature(winners) else { return Ok(Vec::new()) };
+    let tasks: Vec<String> = conn
+        .prepare("SELECT task_id FROM task WHERE block_id = ?1 AND item_signature = ?2 AND origin = 'extracted'")?
+        .query_map([block, signature], |r| r.get(0))?
+        .collect::<Result<_, _>>()?;
+    conn.execute("DELETE FROM task WHERE block_id = ?1 AND item_signature = ?2 AND origin = 'extracted'", [block, signature])?;
+    conn.execute("DELETE FROM metric_record WHERE block_id = ?1 AND item_signature = ?2 AND origin = 'extracted'", [block, signature])?;
+    Ok(tasks)
 }
 
 fn update(conn: &Connection, tbl: &str, key: &str, row: &str, winners: &[(&str, SqlValue)]) -> rusqlite::Result<()> {
@@ -492,6 +559,68 @@ mod tests {
         assert_eq!(report.applied, 1);
         let n: i64 = b.conn.query_row("SELECT count(*) FROM rejection", [], |r| r.get(0)).unwrap();
         assert_eq!(n, 1);
+    }
+
+    #[test]
+    fn complete_beats_snooze() {
+        let vault = tempfile::tempdir().unwrap();
+        let (a, b) = (device(A), device(B));
+        let id = add_task(&a.conn, &input("Ara"), at(0)).unwrap();
+        send(vault.path(), &a, &b, T0);
+        set_done(&a.conn, &id, true, at(1)).unwrap();
+        flush(&a.conn, vault.path(), A, T0 + 1_000).unwrap();
+        // B snoozes later, before A's completion reaches it.
+        crate::reminders::snooze(&b.conn, &id, at(2)).unwrap();
+        flush(&b.conn, vault.path(), B, T0 + 5_000).unwrap();
+        let at_b = sync_in(vault.path(), &b, T0 + 6_000);
+        sync_in(vault.path(), &a, T0 + 6_000);
+        assert_eq!(at_b.cancelled_reminders, vec![id.clone()]);
+        assert_eq!(task(&a.conn, &id).unwrap().2, "done");
+        assert_eq!(task(&b.conn, &id).unwrap().2, "done");
+    }
+
+    #[test]
+    fn double_complete_keeps_earliest_completed_at() {
+        let vault = tempfile::tempdir().unwrap();
+        let (a, b) = (device(A), device(B));
+        let id = add_task(&a.conn, &input("Ara"), at(0)).unwrap();
+        send(vault.path(), &a, &b, T0);
+        // B completed first but logs first with the older clock; A completed later with a later clock.
+        set_done(&b.conn, &id, true, at(5)).unwrap();
+        flush(&b.conn, vault.path(), B, T0 + 1_000).unwrap();
+        set_done(&a.conn, &id, true, at(10)).unwrap();
+        flush(&a.conn, vault.path(), A, T0 + 5_000).unwrap();
+        sync_in(vault.path(), &a, T0 + 6_000);
+        sync_in(vault.path(), &b, T0 + 6_000);
+        let completed = |c: &Connection| -> String { c.query_row("SELECT completed_at FROM task WHERE task_id = ?1", [&id], |r| r.get(0)).unwrap() };
+        assert_eq!(completed(&a.conn), at(5).to_rfc3339());
+        assert_eq!(completed(&b.conn), at(5).to_rfc3339());
+    }
+
+    #[test]
+    fn rejection_beats_reextraction() {
+        let vault = tempfile::tempdir().unwrap();
+        let (a, b) = (device(A), device(B));
+        // Both devices extracted the same item offline, each under its own id.
+        for (d, task_id) in [(&a, "ta"), (&b, "tb")] {
+            add_block(&d.conn, "blk", "n.md", "h");
+            d.conn
+                .execute(
+                    "INSERT INTO task (task_id, title, status, origin, block_id, item_signature, created_at, updated_at) VALUES (?1, 'Ara', 'open', 'extracted', 'blk', 'sig', 'x', 'x')",
+                    [task_id],
+                )
+                .unwrap();
+        }
+        // The user rejects it on A.
+        crate::pipeline::items::reject_item(&a.conn, &crate::pipeline::items::ItemRef::Task("ta".into()), at(1)).unwrap();
+        flush(&a.conn, vault.path(), A, T0 + 1_000).unwrap();
+        flush(&b.conn, vault.path(), B, T0 + 1_000).unwrap();
+        let at_b = sync_in(vault.path(), &b, T0 + 2_000);
+        sync_in(vault.path(), &a, T0 + 2_000);
+        let count = |c: &Connection, t: &str| -> i64 { c.query_row(&format!("SELECT count(*) FROM {t}"), [], |r| r.get(0)).unwrap() };
+        assert_eq!((count(&a.conn, "task"), count(&b.conn, "task")), (0, 0), "B's own copy went, and A did not take it");
+        assert_eq!((count(&a.conn, "rejection"), count(&b.conn, "rejection")), (1, 1));
+        assert!(at_b.cancelled_reminders.contains(&"tb".to_owned()));
     }
 
     #[test]
