@@ -46,6 +46,9 @@ pub struct PipelineSettings {
     pub queue_owner: &'static str,
     /// How long a claim holds before another worker may take the note over.
     pub lease: chrono::TimeDelta,
+    /// With sync on, how long an outside change waits for another device's extraction claim
+    /// before this device extracts it (spec §9.3).
+    pub claim_wait: chrono::TimeDelta,
 }
 
 impl Default for PipelineSettings {
@@ -55,6 +58,7 @@ impl Default for PipelineSettings {
             validation: ValidationSettings::default(),
             queue_owner: DESKTOP_OWNER,
             lease: chrono::TimeDelta::minutes(DEFAULT_LEASE_MINUTES),
+            claim_wait: chrono::TimeDelta::minutes(crate::sync::claims::CLAIM_WAIT_MINUTES),
         }
     }
 }
@@ -244,6 +248,12 @@ pub fn process_queue_with(
         // A rename in the UI moves the queue row meanwhile (fileops); the new path is queued under its own name.
         // Another worker holding the note keeps it (Android plan Task 1.4).
         let owner = settings.queue_owner;
+        // Waiting for another device's claim (Task 5.6): not yet.
+        let waiting: Option<String> =
+            conn.query_row("SELECT not_before FROM extraction_queue WHERE note_path = ?1", [&note], |r| r.get(0)).optional()?.flatten();
+        if waiting.as_deref().is_some_and(|t| t > lease_time(now).as_str()) {
+            continue;
+        }
         let Some(generation) = claim_note(conn, &note, owner, settings.lease, now)? else {
             continue;
         };
@@ -292,7 +302,15 @@ pub fn process_queue_with(
             )?;
             tx.commit()?;
 
-            for block in synced.iter().filter(|b| b.needs_extraction) {
+            let adopted = match adopt_claimed_blocks(conn, &note, &synced, waiting.is_some(), settings, now)? {
+                Some(adopted) => adopted,
+                None => {
+                    // An outside change of a shared vault: give the other device time to say it extracted it.
+                    release_note(conn, &note, owner)?;
+                    continue;
+                }
+            };
+            for block in synced.iter().filter(|b| b.needs_extraction && !adopted.contains(&b.block_id)) {
                 if is_checked_item(&block.text) {
                     blocks::mark_extracted(conn, &block.block_id)?;
                     continue;
@@ -347,10 +365,45 @@ pub fn process_queue_with(
         }
         // Only if nobody re-queued the note meanwhile (an edit during processing must not be lost).
         conn.execute("DELETE FROM extraction_queue WHERE note_path = ?1 AND generation = ?2", params![note, generation])?;
+        conn.execute("UPDATE extraction_queue SET not_before = NULL WHERE note_path = ?1", [&note])?;
         release_note(conn, &note, owner)?;
         report.notes_done += 1;
     }
     Ok(report)
+}
+
+/// With sync on (spec §9.3, MOB-SYN-003): blocks another device already extracted are marked
+/// extracted here without the model (their items come from that device's log) and returned. `None`
+/// when the note must wait for claims: it is an outside change (`Auto`), another device is known,
+/// a block is still unclaimed, and the note has not waited yet; the wait is then set.
+fn adopt_claimed_blocks(
+    conn: &Connection,
+    note: &str,
+    synced: &[blocks::SyncedBlock],
+    waited: bool,
+    settings: &PipelineSettings,
+    now: DateTime<FixedOffset>,
+) -> rusqlite::Result<Option<std::collections::HashSet<String>>> {
+    let mut adopted = std::collections::HashSet::new();
+    if !crate::sync::outbox::is_enabled(conn)? {
+        return Ok(Some(adopted));
+    }
+    let mut unclaimed = false;
+    for block in synced.iter().filter(|b| b.needs_extraction && !is_checked_item(&b.text)) {
+        if crate::sync::claims::claimed_elsewhere(conn, &block.block_id)? {
+            // Muted: taking over another device's claim is not a claim of this device.
+            crate::sync::outbox::with_muted(conn, || blocks::mark_extracted(conn, &block.block_id))?;
+            adopted.insert(block.block_id.clone());
+        } else {
+            unclaimed = true;
+        }
+    }
+    let channel: Option<String> = conn.query_row("SELECT channel FROM extraction_queue WHERE note_path = ?1", [note], |r| r.get(0)).optional()?;
+    if unclaimed && !waited && channel.as_deref() != Some("interactive") && crate::sync::claims::other_devices_known(conn)? {
+        conn.execute("UPDATE extraction_queue SET not_before = ?1 WHERE note_path = ?2", params![lease_time(now + settings.claim_wait), note])?;
+        return Ok(None);
+    }
+    Ok(Some(adopted))
 }
 
 #[cfg(test)]
@@ -429,6 +482,96 @@ mod tests {
 
     const DENTIST: &str = "Yarın 9'da dişçi.";
     const DENTIST_JSON: &str = r#"{"items": [{"type": "task", "title": "Dişçi", "when": {"day_offset": 1, "time": "09:00"}}]}"#;
+
+    /// A device of a shared vault with sync on; `others` = it has read another device's log.
+    fn synced(others: bool) -> (tempfile::TempDir, Vault, Connection) {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        crate::sync::outbox::set_enabled(&conn, true).unwrap();
+        if others {
+            conn.execute("INSERT INTO sync_cursor (device_id, file, offset) VALUES ('bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb', '2026-10.jsonl', 0)", []).unwrap();
+        }
+        write(&vault, "inbox/a.md", DENTIST.as_bytes());
+        (tmp, vault, conn)
+    }
+
+    fn minutes_after(base: &str, m: i64) -> DateTime<FixedOffset> {
+        at(base) + chrono::TimeDelta::minutes(m)
+    }
+
+    fn claims_logged(conn: &Connection) -> i64 {
+        conn.query_row("SELECT count(*) FROM sync_outbox WHERE tbl = 'claim'", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn external_block_waits_for_claim_then_extracts() {
+        let (_tmp, vault, mut conn) = synced(true);
+        let mut x = Scripted::new(&[(DENTIST, DENTIST_JSON)]);
+        let settings = PipelineSettings::default();
+        enqueue(&conn, "inbox/a.md", at(T1)).unwrap();
+        let first = process_queue(&vault, &mut conn, &mut x, &settings, at(T1)).unwrap();
+        assert_eq!((first.notes_done, x.calls.len()), (0, 0), "waits for another device's claim");
+        assert_eq!(queued_notes(&conn).unwrap(), ["inbox/a.md"]);
+        process_queue(&vault, &mut conn, &mut x, &settings, minutes_after(T1, 5)).unwrap();
+        assert!(x.calls.is_empty(), "still within the 10 minutes");
+        process_queue(&vault, &mut conn, &mut x, &settings, minutes_after(T1, 11)).unwrap();
+        assert_eq!(x.calls.len(), 1, "no claim came: this device extracts it");
+        assert_eq!(tasks(&conn).len(), 1);
+        assert!(queued_notes(&conn).unwrap().is_empty());
+        assert_eq!(claims_logged(&conn), 1, "and says so in its log");
+    }
+
+    #[test]
+    fn claimed_block_is_not_extracted_again() {
+        let (_tmp, vault, mut conn) = synced(true);
+        let mut x = Scripted::new(&[(DENTIST, DENTIST_JSON)]);
+        let settings = PipelineSettings::default();
+        enqueue(&conn, "inbox/a.md", at(T1)).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &settings, at(T1)).unwrap();
+        // The other device's claim arrives while the note waits.
+        let hash: String = conn.query_row("SELECT text_hash FROM block WHERE note_path = 'inbox/a.md'", [], |r| r.get(0)).unwrap();
+        crate::sync::claims::record(&conn, "inbox/a.md", &hash, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "x").unwrap();
+        process_queue(&vault, &mut conn, &mut x, &settings, minutes_after(T1, 3)).unwrap();
+        assert_eq!(x.calls.len(), 0, "a waiting note is not taken before its time");
+        let report = process_queue(&vault, &mut conn, &mut x, &settings, minutes_after(T1, 11)).unwrap();
+        assert_eq!((report.notes_done, x.calls.len()), (1, 0), "the claimed block is not sent to the model");
+        let extracted: bool = conn.query_row("SELECT extracted_hash = text_hash FROM block WHERE note_path = 'inbox/a.md'", [], |r| r.get(0)).unwrap();
+        assert!(extracted);
+        assert_eq!(claims_logged(&conn), 0, "taking over a claim is not a claim");
+    }
+
+    #[test]
+    fn a_claim_found_at_once_needs_no_wait() {
+        let (_tmp, vault, mut conn) = synced(true);
+        let mut x = Scripted::new(&[(DENTIST, DENTIST_JSON)]);
+        // The claim came before the note did.
+        let hash = crate::util::content_hash(DENTIST.as_bytes());
+        crate::sync::claims::record(&conn, "inbox/a.md", &hash, "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "x").unwrap();
+        enqueue(&conn, "inbox/a.md", at(T1)).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1)).unwrap();
+        let stored: String = conn.query_row("SELECT text_hash FROM block WHERE note_path = 'inbox/a.md'", [], |r| r.get(0)).unwrap();
+        assert_eq!(stored, hash, "a block's signature is the hash of its text");
+        assert!(queued_notes(&conn).unwrap().is_empty() && x.calls.is_empty());
+    }
+
+    #[test]
+    fn own_editor_block_is_extracted_without_waiting() {
+        let (_tmp, vault, mut conn) = synced(true);
+        let mut x = Scripted::new(&[(DENTIST, DENTIST_JSON)]);
+        enqueue_on(&conn, "inbox/a.md", Channel::Interactive, at(T1)).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1)).unwrap();
+        assert_eq!(x.calls.len(), 1);
+    }
+
+    #[test]
+    fn a_device_alone_does_not_wait() {
+        let (_tmp, vault, mut conn) = synced(false);
+        let mut x = Scripted::new(&[(DENTIST, DENTIST_JSON)]);
+        enqueue(&conn, "inbox/a.md", at(T1)).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1)).unwrap();
+        assert_eq!(x.calls.len(), 1);
+    }
 
     #[test]
     fn a_pasted_program_gives_no_workouts_item_by_item() {

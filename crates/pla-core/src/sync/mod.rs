@@ -6,6 +6,7 @@
 //! so any file sync tool can carry the logs.
 
 pub mod apply;
+pub mod claims;
 pub mod hlc;
 pub mod log;
 pub mod outbox;
