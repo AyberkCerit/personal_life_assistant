@@ -104,7 +104,7 @@ class PlaRuntimeService : Service() {
 
   private fun notification(text: String) =
     NotificationCompat.Builder(this, RuntimeNotice.CHANNEL)
-      .setSmallIcon(R.mipmap.ic_launcher)
+      .setSmallIcon(R.drawable.ic_stat_pla)
       .setContentTitle(texts?.optString("title") ?: "PLA")
       .setContentText(text)
       .setOngoing(true)

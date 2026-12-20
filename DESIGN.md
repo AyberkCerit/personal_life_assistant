@@ -74,3 +74,7 @@ Lucide only, imported one icon at a time (`import Bell from "@lucide/svelte/icon
 ## App icon
 
 Sources in `apps/desktop/src-tauri/icons/source/`; rebuild with `build_icons.py` (see its docstring).
+
+On Android the same P is redrawn as vectors in `gen/android/app/src/main/res/`: the adaptive launcher icon (`ic_launcher_foreground.xml`, also the themed icon) and the white status bar icon (`ic_stat_pla.xml`), which every notification uses. `npx tauri icon` would bring back per-density PNGs; don't commit them.
+
+The Play store icon, feature graphics and screenshots live in `store/play/`: `build_graphics.py` draws the first two, `screenshots.py` takes the last from a phone over adb, on a vault made for them. Change the logo and all of these change with it.
