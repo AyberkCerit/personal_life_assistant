@@ -9,10 +9,12 @@ pub mod apply;
 pub mod claims;
 pub mod compact;
 pub mod cycle;
+pub mod daily;
 pub mod hlc;
 pub mod join;
 pub mod log;
 pub mod outbox;
+pub mod writer;
 
 #[derive(Debug, thiserror::Error)]
 pub enum SyncError {

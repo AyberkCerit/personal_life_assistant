@@ -1167,6 +1167,9 @@ impl Worker {
             if changes.is_empty() {
                 continue;
             }
+            if !self.writes_memory() {
+                continue; // with sync one device keeps the memory files (spec §9.5)
+            }
             let (own, root) = (self.self_writes.clone(), self.vault.root.clone());
             let wrote = move |rel: &str| {
                 if let (Some(own), Ok(text)) = (&own, std::fs::read_to_string(root.join(rel))) {
@@ -1180,6 +1183,17 @@ impl Worker {
                 listener(&items);
             }
         }
+    }
+
+    /// Whether this device writes the memory files: always without sync, else `sync::writer`.
+    fn writes_memory(&self) -> bool {
+        if !pla_core::sync::outbox::is_enabled(&self.conn).unwrap_or(false) {
+            return true;
+        }
+        let Ok(device) = crate::commands::app_root().and_then(|root| pla_core::device::Device::load_or_create(&root).map_err(|e| e.to_string())) else {
+            return true;
+        };
+        pla_core::sync::writer::is_writer(&self.conn, &self.vault.root, &device, (self.clock)()).unwrap_or(true)
     }
 
     fn model_state(&self) -> ModelState {

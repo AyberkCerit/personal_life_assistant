@@ -199,6 +199,12 @@ impl Scheduler {
         if dir.join(format!("{}.md", week.label())).exists() {
             return;
         }
+        // With sync one device writes the report (spec §9.5); the others get it through the file sync.
+        if let Some(device) = &self.device {
+            if !pla_core::sync::writer::is_writer(&self.conn, &self.vault_root, device, now).unwrap_or(true) {
+                return;
+            }
+        }
         let asked_lately = self.asked.is_some_and(|(w, at)| w == week && now - at < TimeDelta::minutes(ASK_REPORT_AGAIN_MINUTES));
         if asked_lately || self.probe.idle_seconds() < IDLE_FOR_REPORT_SECS {
             return;
@@ -595,6 +601,32 @@ mod tests {
         )
         .with_device(device);
         r
+    }
+
+    #[test]
+    fn with_sync_only_the_writer_device_asks_for_the_weekly_report() {
+        // spec §9.5: one device writes reports/weekly/
+        let mut r = synced(rig("2026-10-11T19:00:00+03:00"));
+        let dir = r.vault.join("reports").join("weekly");
+        r.sched = std::mem::replace(
+            &mut r.sched,
+            Scheduler::new(
+                PathBuf::new(),
+                rusqlite::Connection::open_in_memory().unwrap(),
+                Box::new(Seen::default()),
+                Box::new(Probe(Arc::clone(&r.probe))),
+                Box::new(|| at("2026-10-11T19:00:00+03:00")),
+            ),
+        )
+        .with_weekly_report(dir, Arc::new(Mutex::new(WeeklySchedule::default())));
+        r.probe.lock().unwrap().0 = 600;
+        let first = pla_core::device::Device { id: "0".repeat(32), name: "eski masaüstü".into(), platform: "windows".into() };
+        pla_core::device::write_heartbeat(&r.vault, &first, at("2026-10-11T18:00:00+03:00")).unwrap();
+        r.at("2026-10-11T20:01:00+03:00");
+        assert!(!r.seen().iter().any(|s| s.starts_with("report")), "the other desktop writes it");
+        std::fs::remove_dir_all(r.vault.join(".pla/devices")).unwrap();
+        r.at("2026-10-11T20:40:00+03:00");
+        assert!(r.seen().iter().any(|s| s.starts_with("report")), "alone again: this device writes it");
     }
 
     #[test]

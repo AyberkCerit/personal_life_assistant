@@ -153,7 +153,8 @@
 - `.pla/sync/` varken kopya tespiti devre dışı; `vault_id` yoksa yalnız oluşturan cihaz yazar, diğeri bekler ve uyarır.
 - Haftalık rapor ve hafıza dosyalarını yalnız seçili cihaz yazar (varsayılan: masaüstü varsa masaüstü).
 - `daily/` altında `*.sync-conflict*` kopyası görülürse birleştirme önerisi.
-- [ ] Testler her kural için bir tane; commit `feat(sync): one writer for each vault file`.
+- [x] Testler her kural için bir tane; commit `feat(sync): one writer for each vault file`.
+- **Yapılan (2026-12-21):** Ayar yerine deterministik seçim (`sync::writer::is_writer`): her cihaz vault'taki kalp atışlarından aynı sonuca varır, ayarın cihazlar arasında taşınması gerekmez. Sıra: masaüstü telefondan önce, sonra küçük cihaz kimliği; 30 gündür görülmeyen cihaz düşer. Senkron kapalıyken herkes yazar. Zamanlayıcı rapor istemeden, işçi hafıza yazmadan önce sorar. `.pla/sync/<cihaz>` varken `vault_id` yazılmaz (`VaultError::ConfigNotSynced`, arayüzde `error.config_not_synced`) ve kopya tespiti atlanır. `sync::daily`: `daily/` altında `*.sync-conflict*` kopyalarını bulur, satır satır birleştirir; bu kopyalar artık çıkarılmaz. Birleştirme önerisinin arayüzü 5.10 ayar ekranında. Bugünün notu ve kullanıcının elle istediği rapor her cihazda açık kalır.
 
 ### Task 5.10: Senkron döngüsü ve ayar ekranı
 

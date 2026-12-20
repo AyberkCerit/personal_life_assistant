@@ -200,6 +200,7 @@ impl From<VaultError> for UserError {
             VaultError::NotADirectory(p) if !p.exists() => Self::new("missing", p.display().to_string()),
             VaultError::NotADirectory(p) => Self::new("not_folder", p.display().to_string()),
             VaultError::NetworkPathUnsupported(p) => Self::new("network", p.display().to_string()),
+            VaultError::ConfigNotSynced => Self::new("config_not_synced", ""),
             VaultError::Io(e) => e.into(),
             other => Self::new("bad_config", "").because(other),
         }

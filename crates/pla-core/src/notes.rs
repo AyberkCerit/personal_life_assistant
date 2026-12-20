@@ -78,7 +78,7 @@ pub fn is_excluded(rel: &str, folders: &Folders) -> bool {
         || is_under(rel, &folders.memory)
         || path.file_stem().is_some_and(|s| {
             let s = s.to_string_lossy();
-            s.contains(crate::files::CONFLICT_SUFFIX) || s.contains(crate::files::OLD_CONFLICT_SUFFIX)
+            s.contains(crate::files::CONFLICT_SUFFIX) || s.contains(crate::files::OLD_CONFLICT_SUFFIX) || s.contains(crate::sync::daily::SYNC_CONFLICT)
         })
 }
 
