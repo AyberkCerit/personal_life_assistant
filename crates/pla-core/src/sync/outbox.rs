@@ -91,6 +91,11 @@ pub fn is_enabled(conn: &Connection) -> rusqlite::Result<bool> {
 
 /// Runs `f` with the triggers silenced, as one step: the `muted` row exists only inside this
 /// savepoint, so other connections never see it and an error leaves nothing behind.
+/// Whether this device has a change of `row` in the outbox, not yet in its log.
+pub(crate) fn has_pending_row(conn: &Connection, tbl: &str, row: &str) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM sync_outbox WHERE tbl = ?1 AND row_id = ?2)", [tbl, row], |r| r.get(0))
+}
+
 pub fn with_muted<T, E: From<rusqlite::Error>>(conn: &Connection, f: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
     crate::db::atomically(conn, "sync_muted", || {
         conn.execute("INSERT OR REPLACE INTO sync_state (key, value) VALUES ('muted', '1')", [])?;

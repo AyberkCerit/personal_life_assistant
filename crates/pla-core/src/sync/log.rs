@@ -102,6 +102,7 @@ pub fn flush(conn: &Connection, vault_root: &Path, device_id: &str, now_ms: u64)
     let dir = sync_dir(vault_root).join(device_id);
     let mut clock = load_clock(conn, device_id)?;
     let mut written = 0;
+    let mut completed = std::collections::BTreeSet::new();
     loop {
         let rows = outbox::pending(conn, FLUSH_BATCH)?;
         let Some(last_seq) = rows.last().map(|r| r.seq) else { break };
@@ -138,7 +139,18 @@ pub fn flush(conn: &Connection, vault_root: &Path, device_id: &str, now_ms: u64)
             Ok(())
         })?;
         written += entries.len();
+        completed.extend(entries.into_iter().filter(|e| e.tbl == "task" && e.data.contains_key("completed_at")).map(|e| e.row));
     }
+    // A completion made here meets the others' in the same history (apply::settle_completion);
+    // after every batch, so a later change of the same task in the next batch does not hide it.
+    outbox::with_muted(conn, || -> rusqlite::Result<()> {
+        for row in &completed {
+            if !outbox::has_pending_row(conn, "task", row)? {
+                super::apply::settle_completion(conn, row)?;
+            }
+        }
+        Ok(())
+    })?;
     Ok(written)
 }
 
@@ -169,6 +181,14 @@ pub(crate) fn record_clocks(conn: &Connection, e: &Entry) -> rusqlite::Result<()
         Op::Upsert => {
             for field in e.data.keys() {
                 st.execute(params![e.tbl, e.row, field, hlc])?;
+            }
+            // the history the earliest-completion rule reads (apply::settle_completion)
+            if let Some(done) = e.data.get("completed_at").filter(|_| e.tbl == "task").and_then(|v| v.get(0)) {
+                conn.prepare_cached("INSERT OR IGNORE INTO sync_completion (task_id, hlc, completed_at) VALUES (?1, ?2, ?3)")?.execute(params![
+                    e.row,
+                    hlc,
+                    done.as_str()
+                ])?;
             }
         }
     }

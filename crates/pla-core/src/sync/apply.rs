@@ -129,15 +129,6 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
             let mut winners: Vec<(&'static str, SqlValue)> = Vec::new();
             for col in columns.iter().copied() {
                 let Some(value) = e.data.get(col).and_then(|v| v.as_array()).and_then(|a| a.first()) else { continue };
-                // Both devices completed the task: the earliest completion stays, whichever clock is later (§9.4-6).
-                if exists && e.tbl == "task" && col == "completed_at" {
-                    if let Some(earliest) = earliest_completion(conn, e, value)? {
-                        if let Some(v) = earliest {
-                            winners.push((col, v));
-                        }
-                        continue;
-                    }
-                }
                 // A change made here and not logged yet gets a later clock when it is: it wins.
                 if exists && local.fields.contains(col) {
                     continue;
@@ -181,6 +172,11 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
                 Err(err) => return Err(err.into()),
             }
             record_clocks(conn, e)?;
+            // Both devices completed the task: the earliest completion stays (§9.4-6), decided from
+            // the whole history, so the order the logs arrive in does not matter.
+            if e.tbl == "task" && !local.fields.contains("status") && !local.fields.contains("completed_at") {
+                settle_completion(conn, &e.row)?;
+            }
             if e.tbl == "rejection" && !exists {
                 cancelled.extend(remove_rejected(conn, &winners)?);
             }
@@ -195,24 +191,33 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
     }
 }
 
-/// `Some(None)`: keep the local completion time; `Some(Some(v))`: take `v`; `None`: the usual rule.
-/// Applies when the task is done here and the entry also completes it; the earlier time wins on
-/// every device, so the result does not depend on which entry arrives first.
-fn earliest_completion(conn: &Connection, e: &Entry, remote: &Value) -> rusqlite::Result<Option<Option<SqlValue>>> {
-    let Some(remote) = remote.as_str() else { return Ok(None) };
-    let (status, local): (String, Option<String>) =
-        conn.query_row("SELECT status, completed_at FROM task WHERE task_id = ?1", [&e.row], |r| Ok((r.get(0)?, r.get(1)?)))?;
-    let remote_status = e.data.get("status").and_then(|v| v.get(0)).and_then(Value::as_str).unwrap_or(&status);
-    let Some(local) = local else { return Ok(None) };
-    if status != "done" || remote_status != "done" {
-        return Ok(None);
+/// Sets a done task's `completed_at` to the earliest completion recorded since its last reopening
+/// (`sync_completion`, filled by `record_clocks` from this device's and the others' entries); an
+/// open task has none. Every device holds the same history in the end, so all reach the same time.
+pub(crate) fn settle_completion(conn: &Connection, task_id: &str) -> rusqlite::Result<()> {
+    let status: Option<String> = conn.query_row("SELECT status FROM task WHERE task_id = ?1", [task_id], |r| r.get(0)).optional()?;
+    match status.as_deref() {
+        Some("open") => {
+            conn.execute("UPDATE task SET completed_at = NULL WHERE task_id = ?1 AND completed_at IS NOT NULL", [task_id])?;
+        }
+        Some("done") => {
+            let mut st = conn.prepare_cached(
+                "SELECT completed_at FROM sync_completion WHERE task_id = ?1 AND completed_at IS NOT NULL
+                 AND hlc > COALESCE((SELECT MAX(hlc) FROM sync_completion WHERE task_id = ?1 AND completed_at IS NULL), '')",
+            )?;
+            let times: Vec<String> = st.query_map([task_id], |r| r.get(0))?.collect::<Result<_, _>>()?;
+            let instant = |s: &String| chrono::DateTime::parse_from_rfc3339(s).ok();
+            let earliest = times.iter().min_by(|a, b| match (instant(a), instant(b)) {
+                (Some(x), Some(y)) => x.cmp(&y).then_with(|| a.cmp(b)),
+                _ => a.cmp(b),
+            });
+            if let Some(t) = earliest {
+                conn.execute("UPDATE task SET completed_at = ?1 WHERE task_id = ?2 AND completed_at IS NOT ?1", params![t, task_id])?;
+            }
+        }
+        _ => {}
     }
-    let instant = |s: &str| chrono::DateTime::parse_from_rfc3339(s).ok();
-    let remote_earlier = match (instant(remote), instant(&local)) {
-        (Some(r), Some(l)) => r < l,
-        _ => remote < local.as_str(),
-    };
-    Ok(Some(remote_earlier.then(|| SqlValue::Text(remote.to_owned()))))
+    Ok(())
 }
 
 enum Twin {
@@ -645,6 +650,45 @@ mod tests {
         let completed = |c: &Connection| -> String { c.query_row("SELECT completed_at FROM task WHERE task_id = ?1", [&id], |r| r.get(0)).unwrap() };
         assert_eq!(completed(&a.conn), at(5).to_rfc3339());
         assert_eq!(completed(&b.conn), at(5).to_rfc3339());
+    }
+
+    #[test]
+    fn earliest_completion_does_not_depend_on_arrival_order() {
+        // found by tests/sync_properties.rs: a reopening between completions, logs arriving in another order
+        let vault = tempfile::tempdir().unwrap();
+        let (a, b) = (device(A), device(B));
+        let id = add_task(&a.conn, &input("Ara"), at(0)).unwrap();
+        send(vault.path(), &a, &b, T0);
+        set_done(&a.conn, &id, true, at(1)).unwrap();
+        set_done(&a.conn, &id, false, at(2)).unwrap();
+        set_done(&a.conn, &id, true, at(8)).unwrap();
+        flush(&a.conn, vault.path(), A, T0 + 1_000).unwrap();
+        set_done(&b.conn, &id, true, at(5)).unwrap(); // B never saw the reopening
+        flush(&b.conn, vault.path(), B, T0 + 2_000).unwrap();
+        sync_in(vault.path(), &a, T0 + 3_000);
+        sync_in(vault.path(), &b, T0 + 3_000);
+        let completed = |c: &Connection| -> String { c.query_row("SELECT completed_at FROM task WHERE task_id = ?1", [&id], |r| r.get(0)).unwrap() };
+        assert_eq!(completed(&a.conn), at(5).to_rfc3339(), "the completion at 1 was undone");
+        assert_eq!(completed(&b.conn), at(5).to_rfc3339());
+    }
+
+    #[test]
+    fn a_completion_flushed_in_an_earlier_batch_still_settles() {
+        // found by tests/sync_properties.rs: more than one flush batch while offline
+        let vault = tempfile::tempdir().unwrap();
+        let (a, b) = (device(A), device(B));
+        let id = add_task(&a.conn, &input("Ara"), at(0)).unwrap();
+        send(vault.path(), &a, &b, T0);
+        set_done(&a.conn, &id, true, at(1)).unwrap();
+        flush(&a.conn, vault.path(), A, T0 + 1_000).unwrap();
+        set_done(&a.conn, &id, true, at(9)).unwrap();
+        for i in 0..600 {
+            add_task(&a.conn, &input(&format!("dolgu {i}")), at(9)).unwrap();
+        }
+        edit_task(&a.conn, &id, &input("Ara (yeni)"), at(9)).unwrap();
+        flush(&a.conn, vault.path(), A, T0 + 2_000).unwrap();
+        let completed: String = a.conn.query_row("SELECT completed_at FROM task WHERE task_id = ?1", [&id], |r| r.get(0)).unwrap();
+        assert_eq!(completed, at(1).to_rfc3339(), "the earlier completion still stands");
     }
 
     #[test]

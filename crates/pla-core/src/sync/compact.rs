@@ -15,6 +15,7 @@ use std::path::Path;
 use chrono::{Datelike, NaiveDate};
 use serde_json::Map;
 
+use super::hlc::Hlc;
 use super::log::{sync_dir, Entry};
 use super::outbox::Op;
 
@@ -124,6 +125,22 @@ fn fold(entries: Vec<Entry>) -> Vec<Entry> {
             .or_insert(i);
     }
     let mut kept: BTreeMap<usize, Map<String, serde_json::Value>> = BTreeMap::new();
+    // A task's completions since its last reopening stay: the earliest of them wins (apply::settle_completion).
+    let mut reopened: HashMap<&str, &Hlc> = HashMap::new();
+    for e in entries.iter().filter(|e| e.tbl == "task" && e.op == Op::Upsert) {
+        if e.data.get("completed_at").and_then(|v| v.get(0)).is_some_and(|v| v.is_null()) {
+            let at = reopened.entry(e.row.as_str()).or_insert(&e.hlc);
+            if e.hlc > **at {
+                *at = &e.hlc;
+            }
+        }
+    }
+    for (i, e) in entries.iter().enumerate().filter(|(_, e)| e.tbl == "task" && e.op == Op::Upsert) {
+        let Some(done) = e.data.get("completed_at") else { continue };
+        if !deleted.contains_key(&(e.tbl.clone(), e.row.clone())) && reopened.get(e.row.as_str()).is_none_or(|r| e.hlc >= **r) {
+            kept.entry(i).or_default().insert("completed_at".into(), done.clone());
+        }
+    }
     for (key, fields) in newest {
         if deleted.contains_key(&key) {
             continue;
