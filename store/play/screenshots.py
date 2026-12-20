@@ -6,7 +6,8 @@
 Needs Pillow, adb (PATH, $ANDROID_HOME or ~/Android/Sdk) and one phone with USB debugging.
 Open PLA on a vault made for the screenshots: whatever is on the screen ends up in a public store
 page. The script never opens, writes or clears app data; it waits while you go to each screen, and
-puts the status bar in Android's demo mode (12:00, full battery, no notifications) until it ends.
+crops the status bar off (clock, battery and notification icons would date the picture; Samsung's
+One UI ignores Android's status bar demo mode, so cropping is the one way that works everywhere).
 
 Play takes PNG without alpha, 320 to 3840 px, the long side at most 2.3 times the short one;
 at least 1080 px wide and four of them to be promoted.
@@ -14,6 +15,7 @@ at least 1080 px wide and four of them to be promoted.
 import argparse
 import io
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -23,7 +25,6 @@ from PIL import Image
 
 HERE = Path(__file__).resolve().parent
 SCREENS = ["today", "notes", "tasks", "metrics", "assistant"]
-DEMO = "com.android.systemui.demo"
 
 
 def problems(width: int, height: int) -> list[str]:
@@ -34,6 +35,12 @@ def problems(width: int, height: int) -> list[str]:
     if long > 2.3 * short:
         found.append(f"{width}x{height}: the long side is more than 2.3 times the short one")
     return found
+
+
+def status_bar_height(window_dump: str) -> int:
+    """The status bar's bottom edge in pixels, from `dumpsys window`; 0 if it is hidden or absent."""
+    found = re.search(r"type=statusBars frame=\[\d+,\d+\]\[\d+,(\d+)\] visible=true", window_dump)
+    return int(found.group(1)) if found else 0
 
 
 def find_adb() -> str:
@@ -49,16 +56,16 @@ class Phone:
         self.base = [adb, *(["-s", serial] if serial else [])]
 
     def run(self, *args: str) -> bytes:
-        done = subprocess.run([*self.base, *args], capture_output=True)
+        # adb shell reads stdin; without DEVNULL it swallows the Enter meant for input()
+        done = subprocess.run([*self.base, *args], capture_output=True, stdin=subprocess.DEVNULL)
         if done.returncode != 0:
             sys.exit(f"adb {' '.join(args)}: {done.stderr.decode(errors='replace').strip()}")
         return done.stdout
 
-    def demo(self, command: str, *extras: str) -> None:
-        self.run("shell", "am", "broadcast", "-a", DEMO, "-e", "command", command, *extras)
-
-    def capture(self) -> Image.Image:
-        return Image.open(io.BytesIO(self.run("exec-out", "screencap", "-p"))).convert("RGB")
+    def capture(self, keep_status_bar: bool) -> Image.Image:
+        image = Image.open(io.BytesIO(self.run("exec-out", "screencap", "-p"))).convert("RGB")
+        top = 0 if keep_status_bar else status_bar_height(self.run("shell", "dumpsys", "window").decode(errors="replace"))
+        return image.crop((0, top, image.width, image.height)) if top else image
 
 
 def main() -> None:
@@ -66,6 +73,7 @@ def main() -> None:
     parser.add_argument("screens", nargs="*", metavar="SCREEN", help=f"default: {' '.join(SCREENS)}")
     parser.add_argument("--lang", choices=["tr", "en"], required=True, help="the language PLA shows now")
     parser.add_argument("--serial", help="which phone, when several are connected")
+    parser.add_argument("--keep-status-bar", action="store_true", help="do not crop the status bar off")
     args = parser.parse_args()
     unknown = [s for s in args.screens if s not in SCREENS]
     if unknown:
@@ -75,32 +83,19 @@ def main() -> None:
     phone.run("get-state")
     out = HERE / "screenshots" / args.lang
     out.mkdir(parents=True, exist_ok=True)
-    allowed = phone.run("shell", "settings", "get", "global", "sysui_demo_allowed").decode().strip()
     failed = False
-    try:
-        phone.run("shell", "settings", "put", "global", "sysui_demo_allowed", "1")
-        phone.demo("enter")
-        phone.demo("clock", "-e", "hhmm", "1200")
-        phone.demo("battery", "-e", "level", "100", "-e", "plugged", "false")
-        phone.demo("notifications", "-e", "visible", "false")
-        for screen in args.screens or SCREENS:
-            input(f"Open the {screen} screen in PLA ({args.lang}), then press Enter: ")
-            image = phone.capture()
-            bad = problems(*image.size)
-            for problem in bad:
-                print(f"  {problem}; not saved", file=sys.stderr)
-            if bad:
-                failed = True
-                continue
-            path = out / f"{SCREENS.index(screen) + 1}-{screen}.png"
-            image.save(path, optimize=True)
-            print(f"  {path} ({image.width}x{image.height})")
-    finally:
-        phone.demo("exit")
-        if allowed in ("", "null"):
-            phone.run("shell", "settings", "delete", "global", "sysui_demo_allowed")
-        else:
-            phone.run("shell", "settings", "put", "global", "sysui_demo_allowed", allowed)
+    for screen in args.screens or SCREENS:
+        input(f"Open the {screen} screen in PLA ({args.lang}), then press Enter: ")
+        image = phone.capture(args.keep_status_bar)
+        bad = problems(*image.size)
+        for problem in bad:
+            print(f"  {problem}; not saved", file=sys.stderr)
+        if bad:
+            failed = True
+            continue
+        path = out / f"{SCREENS.index(screen) + 1}-{screen}.png"
+        image.save(path, optimize=True)
+        print(f"  {path} ({image.width}x{image.height})")
     sys.exit(1 if failed else 0)
 
 
