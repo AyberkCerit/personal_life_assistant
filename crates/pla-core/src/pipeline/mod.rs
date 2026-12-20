@@ -155,6 +155,19 @@ pub fn queued_notes(conn: &Connection) -> rusqlite::Result<Vec<String>> {
     conn.prepare(&format!("SELECT note_path FROM extraction_queue ORDER BY {QUEUE_ORDER}"))?.query_map([], |r| r.get(0))?.collect()
 }
 
+/// Queued notes that may be extracted now: not waiting for another device's claim (Task 5.6). The
+/// worker reports this count, so the phone's service does not stay up for notes that only wait.
+pub fn due_count(conn: &Connection, now: DateTime<FixedOffset>) -> rusqlite::Result<usize> {
+    let n: i64 = conn.query_row("SELECT COUNT(*) FROM extraction_queue WHERE not_before IS NULL OR not_before <= ?1", [lease_time(now)], |r| r.get(0))?;
+    Ok(n.max(0) as usize)
+}
+
+/// When the first waiting note becomes due, if any waits past `now`.
+pub fn next_deferred(conn: &Connection, now: DateTime<FixedOffset>) -> rusqlite::Result<Option<DateTime<FixedOffset>>> {
+    let next: Option<String> = conn.query_row("SELECT MIN(not_before) FROM extraction_queue WHERE not_before > ?1", [lease_time(now)], |r| r.get(0))?;
+    Ok(next.and_then(|t| DateTime::parse_from_rfc3339(&t).ok()))
+}
+
 /// A lease time as stored in `extraction_queue.lease_until`: UTC, fixed width, so text order is time order.
 fn lease_time(t: DateTime<FixedOffset>) -> String {
     t.with_timezone(&chrono::Utc).format("%Y-%m-%dT%H:%M:%S%.3fZ").to_string()
@@ -572,6 +585,19 @@ mod tests {
         crate::sync::cycle::run_once(&conn, &vault.root, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1_759_734_000_000).unwrap();
         process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1)).unwrap();
         assert_eq!(x.calls.len(), 1);
+    }
+
+    #[test]
+    fn a_waiting_note_is_not_due_until_its_time() {
+        let (_tmp, _vault, conn) = synced(true);
+        enqueue_on(&conn, "inbox/a.md", Channel::Auto, at(T1)).unwrap();
+        assert_eq!(due_count(&conn, at(T1)).unwrap(), 1);
+        let later = at(T1) + chrono::TimeDelta::minutes(10);
+        conn.execute("UPDATE extraction_queue SET not_before = ?1", [lease_time(later)]).unwrap();
+        assert_eq!(due_count(&conn, at(T1)).unwrap(), 0);
+        assert_eq!(next_deferred(&conn, at(T1)).unwrap(), Some(later));
+        assert_eq!(due_count(&conn, later).unwrap(), 1);
+        assert_eq!(next_deferred(&conn, later).unwrap(), None);
     }
 
     #[test]

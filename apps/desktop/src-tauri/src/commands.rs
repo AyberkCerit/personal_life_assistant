@@ -662,6 +662,11 @@ pub fn other_devices(state: State<AppState>) -> Result<Vec<pla_core::device::Hea
         return Ok(Vec::new());
     }
     let Some(vault) = state.session.lock().expect("session lock").as_ref().map(|s| s.vault.root.clone()) else { return Ok(Vec::new()) };
+    // with sync on the devices share the data: nothing to warn about (M5 Task 5.10)
+    let syncing = with_session(&state, |s| pla_core::sync::outbox::is_enabled(&s.db.lock().expect("db lock")).map_err(ue)).unwrap_or(false);
+    if syncing {
+        return Ok(Vec::new());
+    }
     let own = pla_core::device::Device::load_or_create(&root).map_err(ue)?;
     Ok(pla_core::device::other_devices(&vault, &own.id))
 }

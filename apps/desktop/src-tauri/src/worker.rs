@@ -407,6 +407,9 @@ pub struct Worker {
     clock: Clock,
     external_delay: Duration,
     later: HashMap<String, Instant>,
+    /// Queued notes wait for another device's claim or for the first sync round (M5 Task 5.6, 5.8):
+    /// the tick runs the queue again once they may go on.
+    deferred: bool,
     status: WorkerStatus,
     stops: Stops,
     interrupt: Arc<AtomicBool>,
@@ -454,6 +457,7 @@ impl Worker {
             clock: Box::new(|| Local::now().fixed_offset()),
             external_delay: EXTERNAL_DELAY,
             later: HashMap::new(),
+            deferred: false,
             stops: Stops::default(),
             interrupt,
             on_added: None,
@@ -660,7 +664,7 @@ impl Worker {
             return;
         }
         let may_work = self.phone_permit().is_none_or(|p| p.allows());
-        let waiting = queued_notes(&self.conn).map_or(0, |q| q.len());
+        let waiting = self.due();
         if may_work && waiting > 0 && !self.status.paused {
             return;
         }
@@ -674,6 +678,9 @@ impl Worker {
     fn tick(&mut self) {
         if let Some(x) = self.extractor.as_mut() {
             x.tick();
+        }
+        if self.deferred && self.deferred_may_go_on() {
+            self.process();
         }
         let model = self.model_state();
         if model != self.status.model {
@@ -721,11 +728,29 @@ impl Worker {
         }
     }
 
+    /// The queue's notes that may be extracted now (not waiting for another device).
+    fn due(&self) -> usize {
+        pla_core::pipeline::due_count(&self.conn, (self.clock)()).unwrap_or(0)
+    }
+
+    fn deferred_may_go_on(&self) -> bool {
+        let now = (self.clock)();
+        let synced = !pla_core::sync::join::extraction_waits(&self.conn).unwrap_or(false);
+        synced && (self.due() > 0 || pla_core::pipeline::next_deferred(&self.conn, now).ok().flatten().is_none_or(|t| t <= now))
+    }
+
+    /// Whether queued notes are left that only wait (for a claim, or for the first sync round).
+    fn waits_for_sync(&self) -> bool {
+        let waits = pla_core::sync::join::extraction_waits(&self.conn).unwrap_or(false);
+        let queued = queued_notes(&self.conn).map_or(0, |q| q.len());
+        queued > 0 && (waits || queued > self.due())
+    }
+
     fn process(&mut self) {
         self.check_phone_permit();
         if self.status.paused || self.stops.permit_closed() {
             self.status.model = self.model_state();
-            self.status.queued = queued_notes(&self.conn).map_or(0, |q| q.len());
+            self.status.queued = self.due();
             self.publish();
             return; // FR-EXT-026: keep queuing, do not process (the phone: until the permit opens)
         }
@@ -734,7 +759,7 @@ impl Worker {
             // (pause, dropping, asking, cancel), which `Cancellable` reads before every call.
             self.interrupt.store(false, Ordering::SeqCst);
             self.status.busy = true;
-            self.status.queued = queued_notes(&self.conn).map_or(0, |q| q.len());
+            self.status.queued = pla_core::pipeline::due_count(&self.conn, (self.clock)()).unwrap_or(0);
             (self.notify)(&self.status); // field borrows: the extractor stays borrowed
             let now = (self.clock)();
             let mut guarded = Cancellable { inner: extractor.as_mut(), stops: &self.stops };
@@ -772,9 +797,10 @@ impl Worker {
                 self.status.last_error = None; // stopped for a question or by the phone; it goes on afterwards
             }
             self.status.busy = false;
+            self.deferred = self.waits_for_sync();
         }
         self.status.model = self.model_state();
-        self.status.queued = queued_notes(&self.conn).map_or(0, |q| q.len());
+        self.status.queued = self.due();
         self.publish();
     }
 
@@ -1340,6 +1366,28 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         handle.send(Command::DropModel(tx));
         rx.recv_timeout(Duration::from_secs(10)).unwrap();
+    }
+
+    #[test]
+    fn notes_held_for_the_first_sync_round_are_extracted_once_it_ran() {
+        // M5 Task 5.8/5.10: the worker goes on by itself, nobody has to wake it
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        std::fs::write(vault.root.join("notes/plan.md"), "Dişçiyi ara.").unwrap();
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        pla_core::sync::join::enable(&conn).unwrap();
+        let (statuses, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)));
+        let sink = Arc::clone(&statuses);
+        let x = PerBlock { calls: Arc::clone(&calls), close_after: None };
+        let _handle = Worker::new(vault, conn, Some(Box::new(x)), Box::new(move |s| sink.lock().unwrap().push(s.clone()))).spawn();
+        wait_for(&statuses, |s| s.queued == 1 && !s.busy);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "not before the other devices' logs were read");
+        let other = open_databases(&data).unwrap().pla;
+        pla_core::sync::cycle::run_once(&other, tmp.path(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 1_766_300_000_000).unwrap();
+        wait_for(&statuses, |s| s.queued == 0 && !s.busy && s.added == 1);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
     }
 
     #[test]

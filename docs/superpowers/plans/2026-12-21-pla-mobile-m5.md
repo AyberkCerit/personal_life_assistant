@@ -160,7 +160,9 @@
 
 **Files:** Create `sync/cycle.rs` (`pub fn run_once(…) -> SyncStatus`: flush → read_new → apply → advance_cursors → retry_pending); Modify Tauri komutları (masaüstü + Android), `apps/desktop/src/lib/settings/`, i18n TR/EN.
 - Ayarlar: "Bu vault'u diğer cihazlarla eşitle" anahtarı (açılınca katılma akışı), son eşitleme zamanı, atlanan satır uyarısı (bir kez), talep bekleme süresi, rapor cihazı. MOB-VLT-006 uyarısı senkron açıkken gösterilmez, "Eşitlemeyi aç" eylemi eklenir.
-- [ ] Testler: `run_once` uçtan uca iki cihaz; vitest ayar bileşeni mantığı.
+- [x] Testler: `run_once` uçtan uca iki cihaz; vitest ayar bileşeni mantığı.
+- **Yapılan (2026-12-21):** `run_once` 5.7'de geldi; şimdi son tur zamanını ve atlanan satır sayısını `sync_state`'e yazar, `cycle::status` bunları ve bekleyen girdileri verir. `pipeline::due_count`/`next_deferred`: işçi durumu yalnız vakti gelmiş notları sayar (telefon servisi yalnız bekleyen notlar için açık kalmaz), işçi tick'i talep süresi dolunca ya da ilk senkron turu bitince kuyruğu kendisi yeniden çalıştırır. Tauri: `sync_status`, `sync_set` (açınca "yalnız notlar" kalkar), `sync_skipped_seen`, `sync_merge_conflict`; `other_devices` senkron açıkken boş. Arayüz: Ayarlar › Kasa altında `Sync.svelte`; telefon uyarısında "Eşitlemeyi aç". Plandan sapma: rapor cihazı ayarı yok (5.9 otomatik seçim), talep bekleme süresi ayarı yok (10 dk sabit).
+- Testler: `status_tells_the_last_round_and_skipped_lines_once`, `a_waiting_note_is_not_due_until_its_time`, `notes_held_for_the_first_sync_round_are_extracted_once_it_ran` (işçi), `sync.test.ts`.
 
 ### Task 5.11: Özellik testleri (NFR-MOB-SYN-001)
 

@@ -1,3 +1,4 @@
+import type { SyncView } from "./sync";
 import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { mockBackend, mockListeners } from "./mock";
@@ -255,6 +256,11 @@ export const api = {
   setTryAnyway: (on: boolean) => call<SettingsView>("settings_set", { key: "ai_try_anyway", value: on }),
   /** MOB-VLT-006: other PLA devices using the open vault; empty once the warning was answered. */
   otherDevices: () => call<OtherDevice[]>("other_devices"),
+  /** M5: sync of this vault with the other PLA devices (sync_cmds.rs). */
+  syncStatus: () => call<SyncView>("sync_status"),
+  syncSet: (enabled: boolean) => call<SyncView>("sync_set", { enabled }),
+  syncSkippedSeen: () => call<SyncView>("sync_skipped_seen"),
+  syncMergeConflict: (copy: string) => call<SyncView>("sync_merge_conflict", { copy }),
   /** MOB-NTF-005, -006: the phone's reminder permissions (alarm_cmds.rs); always allowed off Android. */
   alarmStatus: () => call<AlarmStatus>("alarm_status"),
   requestNotifications: () => call<AlarmStatus>("request_notification_permission"),

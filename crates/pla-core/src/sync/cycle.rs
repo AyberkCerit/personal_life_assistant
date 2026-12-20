@@ -57,11 +57,69 @@ pub fn run_once(conn: &Connection, vault_root: &Path, device_id: &str, now_ms: u
     if !super::join::is_bootstrapped(conn)? {
         super::join::mark_bootstrapped(conn)?;
     }
+    outbox::set_state(conn, LAST_SYNC, &now_ms.to_string())?;
+    if report.skipped_lines > 0 {
+        let total = counter(conn, SKIPPED)? + report.skipped_lines as u64;
+        outbox::set_state(conn, SKIPPED, &total.to_string())?;
+    }
     Ok(report)
+}
+
+const LAST_SYNC: &str = "last_sync_ms";
+const SKIPPED: &str = "skipped_lines";
+const SKIPPED_SEEN: &str = "skipped_lines_seen";
+
+fn counter(conn: &Connection, key: &str) -> rusqlite::Result<u64> {
+    Ok(outbox::state(conn, key)?.and_then(|v| v.parse().ok()).unwrap_or(0))
+}
+
+/// What the settings screen shows about sync.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SyncStatus {
+    pub enabled: bool,
+    /// When the last round finished (Unix ms); `None` before the first.
+    pub last_sync_ms: Option<u64>,
+    /// Log lines skipped since the user last saw the warning (MOB-SYN-004: shown once).
+    pub unseen_skipped_lines: u64,
+    /// Entries still waiting for their block, row or routine.
+    pub waiting: u64,
+}
+
+pub fn status(conn: &Connection) -> rusqlite::Result<SyncStatus> {
+    let last = outbox::state(conn, LAST_SYNC)?.and_then(|v| v.parse().ok());
+    let waiting: i64 = conn.query_row("SELECT COUNT(*) FROM sync_pending", [], |r| r.get(0))?;
+    Ok(SyncStatus {
+        enabled: outbox::is_enabled(conn)?,
+        last_sync_ms: last,
+        unseen_skipped_lines: counter(conn, SKIPPED)?.saturating_sub(counter(conn, SKIPPED_SEEN)?),
+        waiting: waiting.max(0) as u64,
+    })
+}
+
+/// The user saw the skipped-lines warning: it is not shown again for these lines.
+pub fn skipped_seen(conn: &Connection) -> rusqlite::Result<()> {
+    let total = counter(conn, SKIPPED)?;
+    outbox::set_state(conn, SKIPPED_SEEN, &total.to_string())
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn status_tells_the_last_round_and_skipped_lines_once() {
+        let vault = tempfile::tempdir().unwrap();
+        let (_t, a) = db(true);
+        assert_eq!(status(&a).unwrap().last_sync_ms, None);
+        let dir = crate::sync::log::sync_dir(vault.path()).join(B);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("2026-12.jsonl"), "bozuk satır\n").unwrap();
+        run_once(&a, vault.path(), A, T0).unwrap();
+        let s = status(&a).unwrap();
+        assert_eq!((s.enabled, s.last_sync_ms, s.unseen_skipped_lines), (true, Some(T0), 1));
+        skipped_seen(&a).unwrap();
+        run_once(&a, vault.path(), A, T0 + 60_000).unwrap();
+        assert_eq!(status(&a).unwrap().unseen_skipped_lines, 0, "the same line is not counted again");
+    }
+
     use super::*;
     use crate::db::open_databases;
     use crate::sync::outbox::set_enabled;

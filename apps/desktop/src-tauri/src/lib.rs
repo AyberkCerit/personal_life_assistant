@@ -28,6 +28,7 @@ pub mod scheduler;
 pub mod session;
 pub mod settings_screen;
 pub mod summary_cmds;
+pub mod sync_cmds;
 pub mod task_cmds;
 mod tray;
 pub mod watcher;
@@ -159,6 +160,10 @@ pub fn run() {
             commands::finish_setup,
             commands::settings_get,
             commands::other_devices,
+            sync_cmds::sync_status,
+            sync_cmds::sync_set,
+            sync_cmds::sync_skipped_seen,
+            sync_cmds::sync_merge_conflict,
             commands::settings_set,
             commands::set_autostart,
             commands::send_test_notification,
