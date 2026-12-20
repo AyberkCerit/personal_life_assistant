@@ -1,0 +1,168 @@
+# PLA Mobil M5 Uygulama Planı — Senkron (cihaz günlükleri)
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Aynı vault'u kullanan masaüstü ve telefonun `pla.db` değişikliklerini, kullanıcının zaten kullandığı dosya senkron aracı üzerinden, sunucusuz ve çift görev/çift bildirim olmadan birleştirmek (spec §9, MS-5).
+
+**Architecture:** Her cihaz `pla.db`'deki değişiklikleri SQLite trigger'larıyla `sync_outbox` tablosuna toplar; günlük yazıcı bu tabloyu `<vault>/.pla/sync/<device_id>/<YYYY-MM>.jsonl` dosyasına yalnız ekleyerek boşaltır (her dosyanın tek yazarı var). Okuyucu diğer cihazların günlüklerini imleçle okur; uygulayıcı her alanı hibrit mantıksal saatle (HLC) "son yazan kazanır" kuralıyla uygular, §9.4-6 çakışma tablosundaki istisnalarla. Blok kimliği cihazlar arası taşınmaz: günlük blok imzası `(note_path, text_hash)` taşır, yerelde blok yoksa kayıt `sync_pending`'de bekler. Uygulama sırasında `sync_state.muted` satırı trigger'ları susturur (yankı yok). Kod `crates/pla-core/src/sync/` altında, masaüstü ve telefon aynı kodu çalıştırır (MOB-SYN-005).
+
+**Tech Stack:** Rust stable (pla-core, rusqlite 0.43 bundled SQLite'ın JSON1 fonksiyonları, serde_json), Tauri kabuğu (masaüstü + Android), Svelte 5 (ayar ekranı). Yeni crate yok: özellik testleri için kendi küçük PRNG'miz (indirme gerekmez).
+
+**Spec:** `docs/superpowers/specs/2026-11-23-pla-mobile-android-design.md` v1.1 (§9 tamamı, §12.8 MOB-SYN-001…010, §14 NFR-MOB-SYN-001/002, §15 test tablosu "Senkron", §18 M5). Üst plan: `docs/superpowers/plans/2026-11-23-pla-mobile-android.md` (M5 satırı). Önceki aşamalardan hazır olanlar: cihaz kimliği ve kalp atışı (`device.rs`, §9.4-7), cihaz kimlikli yedek adları, deterministik rutin kimlikleri (`routines.rs` `uuid_v5`, §9.4-2), çok cihaz uyarısı (MOB-VLT-006).
+
+## Global Constraints
+
+- Masaüstü davranışı senkron kapalıyken değişmez (İK-14): trigger'lar yalnız `sync_state` içinde `enabled` satırı varken yazar. Her PR'da `test.yml` (Linux + Windows `cargo test`, clippy, rustfmt, svelte-check, vitest) ve `android.yml` yeşil; commit öncesi `cargo fmt --all`; commit mesajları İngilizce, Conventional Commits.
+- `pla.db` asla vault'a konmaz; vault'a yalnız `.pla/sync/<kendi device_id>/…` yazılır (MOB-SYN-001, §9.5).
+- Günlük satırı tek satır JSON, `\n` ile biter; `\n` ile bitmeyen son satır yok sayılır ve sonraki okumada yeniden denenir (§9.3 "yarım satır").
+- Her satırda şema sürümü `v`; bu sürüm `LOG_VERSION = 1`. Bilinmeyen ya da bozuk satır atlanır, okuma sürer, uyarı bir kez gösterilir (MOB-SYN-004).
+- HLC eşitliğinde cihaz kimliği deterministik karar verir (§9.3 "saat kayması").
+- Silme ve "kullanıcı kazanır" kalıcıdır; tombstone en az 180 gün tutulur; bir cihaz yalnız kendi günlüğünü sıkıştırır (§9.3).
+- Dışarıdan gelen bloklar için talep bekleme süresi varsayılan 10 dk (ayar); cihazın kendi editöründe yazılan blok beklemeden çıkarılır (§9.3, denetçi notu 2).
+- Gerçek Obsidian vault'u hiçbir testte kullanılmaz; iki cihaz denemesi sentetik ya da Ayberk'in onayladığı ayrı bir vault'la.
+- İnternetten indirme gerekirse önce boyutu söylenip Ayberk'ten onay alınır.
+
+## Review Focus
+
+1. **Senkron aracı aynı anda yarım dosya bırakır** (Drive, Syncthing geçici dosyası): okuyucu yarım satırı uygulamamalı, imleç ilerlememeli. → Task 5.3 `reader_ignores_unterminated_last_line`.
+2. **Uygulama yankısı:** uzak kaydı uygularken trigger yeni outbox kaydı üretirse iki cihaz sonsuza dek birbirine yazar. → Task 5.2 `muted_connection_writes_no_outbox`, Task 5.4 `applying_remote_entry_does_not_echo`.
+3. **Yalnız yerel alan değişikliği** (`notified_at`, `reminder_seen_at`, `source_missing`) günlüğe gitmemeli; gitse bir cihazın bildirim gösterdiği diğerinde bildirimi susturur. → Task 5.2 `local_only_columns_are_not_logged`.
+4. **Blok henüz bu cihaza gelmedi:** görev kaydı yabancı anahtar hatasıyla düşmemeli, beklemeli. → Task 5.4 `entry_for_unknown_block_waits_in_pending`.
+5. **Aynı olay iki kez okunur** (imleç kaybı, yazıcı çöküşte aynı outbox satırını iki kez yazar): ikinci uygulama hiçbir şey değiştirmemeli. → Task 5.3 `event_id_is_stable_across_reflush`, Task 5.4 `applied_event_is_skipped`.
+
+## Sıralama ve kapılar
+
+| Task | Ne | Ne zaman |
+|---|---|---|
+| 5.1 | HLC | Hemen |
+| 5.2 | Şema 012, trigger'lar, susturma | Hemen |
+| 5.3 | Günlük biçimi, yazıcı, okuyucu | 5.1 + 5.2 |
+| 5.4 | Uygulayıcı: alan LWW, blok imzası, `sync_pending`, silme | 5.3 |
+| 5.5 | Çakışma tablosu §9.4-6 | 5.4 |
+| 5.6 | Çıkarım talepleri ve imza eşleştirme (MOB-SYN-003) | 5.4 |
+| 5.7 | Hatırlatıcı iptali iki platformda (MOB-SYN-005, NFR-MOB-SYN-002) | 5.4 |
+| 5.8 | Katılma, önyükleme sırası, anlık görüntü ve sıkıştırma (MOB-SYN-008) | 5.4 |
+| 5.9 | §9.5 dosya kuralları (`vault_id`, rapor cihazı, günlük not çakışması, hafıza yazarı) | 5.8 |
+| 5.10 | Senkron döngüsü ve ayar ekranı (masaüstü + telefon) | 5.5–5.9 |
+| 5.11 | Özellik testleri (NFR-MOB-SYN-001) | 5.5 (sonra her task'ta genişler) |
+| 5.12 | İki cihazla 1 hafta gerçek kullanım | 5.10 telefona kurulunca; Ayberk'e sorulur |
+
+---
+
+### Task 5.1: Hibrit mantıksal saat
+
+**Files:**
+- Create: `crates/pla-core/src/sync/mod.rs`, `crates/pla-core/src/sync/hlc.rs`
+- Modify: `crates/pla-core/src/lib.rs` (`pub mod sync;`)
+
+**Interfaces:**
+- Produces: `pub struct Hlc { pub wall_ms: u64, pub counter: u32, pub device: String }` (`Ord` alan sırasıyla: duvar, sayaç, cihaz); `Hlc::encode(&self) -> String` sabit genişlikli metin `"{wall_ms:016}-{counter:08x}-{device}"`, böylece metin sırası = saat sırası; `Hlc::decode(&str) -> Option<Hlc>`; `pub struct Clock` ile `Clock::new(device, last: Option<Hlc>)`, `Clock::tick(&mut self, now_ms) -> Hlc` (yerel olay), `Clock::observe(&mut self, remote: &Hlc, now_ms)` (uzak olay görüldü).
+
+- [x] **Step 1: Testler:** `tick_is_monotonic_when_wall_clock_goes_back` (now 1000 sonra 900 → ikinci > birinci), `tick_resets_counter_when_wall_advances`, `observe_moves_past_remote` (uzak 5000/3, yerel now 1000 → sonraki tick > uzak), `equal_wall_and_counter_order_by_device` (`"a…" < "b…"`), `encode_order_matches_ord` (rastgele 1 000 çift), `decode_rejects_garbage`.
+- [x] **Step 2:** Uygula; standart HLC (Kulkarni 2014). `observe` uzak saati, yerel duvardan 24 saatten fazla ilerideyse yerel saati yalnız `now + 24h`'e kadar ilerletir (bozuk saatli cihaz herkesi geleceğe itmesin); kayıt yine uygulanır.
+- [x] **Step 3:** `cargo test -p pla-core sync::hlc` yeşil; commit `feat(sync): hybrid logical clock`.
+
+### Task 5.2: Şema 012, outbox trigger'ları, susturma
+
+**Files:**
+- Create: `crates/pla-core/migrations/pla/012_sync.sql`, `crates/pla-core/src/sync/outbox.rs`
+- Modify: `crates/pla-core/src/db.rs` (migration listesi)
+
+**Tablolar:** `sync_state(key PK, value)` (anahtarlar: `enabled`, `muted`, `hlc`); `sync_outbox(seq INTEGER PRIMARY KEY AUTOINCREMENT, tbl, row_id, op CHECK IN ('upsert','delete'), fields_json, at)`; `sync_field_clock(tbl, row_id, field, hlc, PK(tbl,row_id,field))`; `sync_applied(event_id PK, applied_at)`; `sync_pending(event_id PK, line TEXT, block_note, block_hash, queued_at)`; `sync_cursor(device_id, file, offset, PK(device_id, file))`.
+
+**Senkronlanan sütunlar** (geri kalanı yerel):
+- `task`: title, details, date, time, notify_at, status, origin, block, item_signature, user_modified, completed_at, created_at, updated_at, routine_id, routine_date, superseded_by. Yerel: notified_at, reminder_seen_at, source_missing.
+- `metric_record`: type, value_json, unit, date, origin, block, item_signature, user_modified, created_at. Yerel: source_missing.
+- `routine`: title, days_json, paused, origin, block, item_signature, user_modified, created_at, updated_at. Yerel: source_missing.
+- `rejection`: block, item_signature, rejected_at.
+- `block` alanı `block_id` yerine `[note_path, text_hash]` imzasıdır (§9.4-1); `block_id` NULL ise `null`.
+
+**Trigger biçimi:** her tablo için `AFTER INSERT`, `AFTER UPDATE`, `AFTER DELETE`; `WHEN EXISTS(enabled) AND NOT EXISTS(muted)`. Alanlar `json_patch('{}', json_object('title', CASE WHEN NEW.title IS NOT OLD.title THEN json_array(NEW.title) END, …))` ile yazılır: değişen alan `[değer]` dizisi olur (NULL'a çekilen alan `[null]`), değişmeyen alan `null` olup `json_patch` ile düşer. `fields_json = '{}'` ise satır yazılmaz (yalnız yerel sütun değişti).
+
+**Interfaces:**
+- Produces: `pub fn set_enabled(conn, bool) -> rusqlite::Result<()>`, `pub fn is_enabled(conn) -> rusqlite::Result<bool>`, `pub fn with_muted<T>(conn, f: impl FnOnce() -> rusqlite::Result<T>) -> rusqlite::Result<T>` (savepoint içinde `muted` satırını ekler, sonunda siler; hata olursa geri alır), `pub struct OutboxRow { seq: i64, tbl: String, row_id: String, op: Op, fields: serde_json::Map<String, Value>, at: String }`, `pub fn pending(conn, limit) -> rusqlite::Result<Vec<OutboxRow>>`.
+
+- [x] **Step 1: Testler** (`sync::outbox`): `disabled_sync_writes_nothing`, `insert_logs_all_synced_fields`, `update_logs_only_changed_fields` (yalnız title değişti → `{"title":["x"]}`), `field_set_to_null_is_kept` (details NULL'a → `{"details":[null]}`), `local_only_columns_are_not_logged` (`reminders::mark_notified` sonrası outbox boş), `block_is_logged_by_signature`, `delete_is_logged`, `muted_connection_writes_no_outbox`, `muted_flag_is_cleared_after_error`.
+- [x] **Step 2:** Migration ve `outbox.rs`. `db.rs` testindeki tablo listesi güncellenir.
+- [x] **Step 3:** `cargo test -p pla-core` yeşil (mevcut testler etkilenmez: senkron kapalı); commit `feat(sync): capture pla.db changes in an outbox`.
+
+### Task 5.3: Günlük biçimi, yazıcı ve okuyucu
+
+**Files:**
+- Create: `crates/pla-core/src/sync/log.rs`
+
+**Satır:** `{"v":1,"id":"<device_id>:<seq>","dev":"<device_id>","hlc":"<Hlc::encode>","at":"<RFC 3339>","tbl":"task","row":"<id>","op":"upsert","data":{"status":["done"],…}}`. `id` outbox `seq`'inden türediği için aynı outbox satırı iki kez yazılırsa aynı olay kimliğini taşır.
+
+**Interfaces:**
+- Consumes: `Clock` (5.1), `outbox::pending` (5.2).
+- Produces: `pub const LOG_VERSION: u32 = 1`; `pub struct Entry { v, id, dev, hlc: Hlc, at, tbl, row, op: Op, data: Map }`; `pub fn sync_dir(vault_root) -> PathBuf` (`.pla/sync`); `pub fn flush(conn, vault_root, device_id, now) -> Result<usize, SyncError>` (outbox → `<YYYY-MM>.jsonl` sonuna ekle + fsync; sonra tek işlemde `sync_field_clock`'u yaz, `sync_state.hlc`'yi kaydet, outbox satırlarını sil); `pub struct ReadBatch { entries: Vec<Entry>, skipped: usize }`; `pub fn read_new(conn, vault_root, own_device) -> Result<ReadBatch, SyncError>` (diğer cihaz klasörlerindeki dosyaları ad sırasıyla, `sync_cursor`'daki bayt konumundan okur; tam satırları döndürür, imleci yalnız tam satırların sonuna ilerletir); `pub fn advance_cursors(…)` okuyucunun döndürdüğü imleçleri uygulama başarılı olunca kaydeder.
+- `SyncError` (`thiserror`): `Sqlite`, `Io`.
+
+- [x] **Step 1: Testler:** `flush_appends_one_line_per_outbox_row_and_empties_outbox`, `flush_records_field_clocks`, `event_id_is_stable_across_reflush` (dosyaya yazıldı, outbox silinmeden çöktü → yeniden flush aynı `id`), `month_file_follows_entry_time`, `reader_skips_own_device`, `reader_ignores_unterminated_last_line` (sonra satır tamamlanınca okunur), `reader_skips_malformed_and_newer_version_lines_and_counts_them`, `reader_resumes_from_cursor`.
+- [x] **Step 2:** Uygula. Dosyaya ekleme `OpenOptions::append` + `sync_data`; klasör yoksa oluşturulur.
+- [x] **Step 3:** `cargo test -p pla-core sync::` yeşil; commit `feat(sync): append-only device logs`.
+
+### Task 5.4: Uygulayıcı
+
+**Files:** Create `crates/pla-core/src/sync/apply.rs`.
+
+**Interfaces:**
+- Consumes: `Entry`, `with_muted`, `Clock::observe`.
+- Produces: `pub fn apply(conn, clock: &mut Clock, entries: &[Entry], now) -> Result<ApplyReport, SyncError>`; `pub struct ApplyReport { applied, skipped_seen, pending, cancelled_reminders: Vec<String> }`; `pub fn retry_pending(conn, clock, now)` (bloklar oluştuktan sonra indeks/pipeline çağırır).
+
+**Kurallar:** `sync_applied`'da olan olay atlanır. Her alan için `sync_field_clock`'taki HLC'den büyükse yazılır ve saat güncellenir; satır yoksa `upsert` satırı oluşturur (eksik NOT NULL alanlar olaydan gelir; gelmiyorsa beklemeye alınır). `block` imzası yerel `block`'ta (`missing = 0`, aynı `note_path` + `text_hash`) aranır; yoksa olay `sync_pending`'e. `delete` bir tombstone yazar (`sync_field_clock`'ta `field = '__deleted'`) ve satırı siler; daha eski HLC'li upsert artık satırı geri getirmez. Hepsi `with_muted` içinde, olay başına savepoint.
+
+- [ ] **Step 1: Testler:** iki bellek içi cihaz (iki `tempdir` + ortak vault) üzerinde: `remote_task_appears_locally`, `newer_field_wins_older_is_ignored`, `different_fields_merge`, `applied_event_is_skipped`, `applying_remote_entry_does_not_echo`, `entry_for_unknown_block_waits_in_pending` (sonra blok indekslenince `retry_pending` uygular), `delete_beats_older_and_newer_edit` (§9.4-6 satır 1), `local_unflushed_edit_is_flushed_before_apply` (döngü sırası: önce flush, sonra apply).
+- [ ] **Step 2:** Uygula; commit `feat(sync): apply other devices' logs field by field`.
+
+### Task 5.5: Çakışma tablosu (§9.4-6, MOB-SYN-010)
+
+**Files:** Modify `sync/apply.rs`.
+- Tamamla × Ertele: ertele `status`'a dokunmadığı için alan LWW zaten `done` bırakır; ek kural, `status = done` olan görevde uzak `notify_at` değişimi hatırlatıcıyı yeniden kurmaz. `status` alanında iki cihaz farklı değer yazarsa (ör. biri tamamladı, öbürü "geri al" ile açtı) HLC kazanır, çünkü ikisi de kullanıcı eylemidir.
+- `completed_at`: iki cihaz da tamamladıysa en erken değer.
+- `rejection`: imzası eşleşen yerel öğe ret edilir; aynı imzayla yeni çıkarım öğe üretmez (kullanıcı kazanır).
+- [ ] Testler: `complete_beats_snooze`, `double_complete_keeps_earliest_completed_at`, `rejection_beats_reextraction`, `same_field_edit_higher_hlc_wins`. Commit `feat(sync): resolve conflicts as in the spec's table`.
+
+### Task 5.6: Çıkarım talepleri ve imza eşleştirme (MOB-SYN-003)
+
+**Files:** Modify `sync/log.rs` (`tbl = "claim"` olayı: `{note, hash}`), `pipeline/mod.rs` (kuyruk işleyicisi), Create `sync/claims.rs`.
+- Bir cihaz bloğu çıkarınca `claim` yazar. Dış değişiklik olarak gelen blok için kuyruk işleyici önce talep var mı bakar; varsa çıkarmaz, öğeler günlükten gelir. Yoksa `claim_wait_minutes` (varsayılan 10, ayar) kadar `extraction_queue` öğesini erteler (`lease_until` gibi bir `not_before` sütunu; migration 013).
+- İki cihaz çevrimdışı aynı bloğu çıkarırsa uygulayıcı imza eşleştirmesiyle (not + blok hash + tür + normalize başlık + tarih) ikinci öğeyi siler, `superseded_by` benzeri bir bağla birinciye bağlar ve hatırlatıcısını iptal eder.
+- [ ] Testler: `claimed_block_is_not_extracted_again`, `external_block_waits_for_claim_then_extracts`, `own_editor_block_is_extracted_without_waiting`, `offline_double_extraction_keeps_one_item_and_one_reminder`, `partially_edited_block_on_both_devices_is_matched_by_signature` (denetçi zayıf nokta 1).
+
+### Task 5.7: Hatırlatıcı iptali (MOB-SYN-005, NFR-MOB-SYN-002)
+
+**Files:** Modify masaüstü hatırlatıcı zamanlayıcısı (`apps/desktop/src-tauri`, `due_reminders` döngüsü) ve Android alarm plugin'inin yeniden kurma çağrısı.
+- `ApplyReport::cancelled_reminders` boş değilse masaüstü bildirim kuyruğundan, Android `AlarmManager`'dan bu görevlerin alarmı kaldırılır; uygulama öndeyken senkron döngüsü ≤ 1 dk'da bir çalışır, arka planda WorkManager bakımında ve alarm tetiklenişinde (başsız kapı önce `read_new` + `apply` yapar, görev artık `done` ise bildirim göstermez).
+- [ ] Testler: `remote_completion_cancels_local_reminder` (pla-core), Android başsız kapı birim testi `alarm_for_remotely_completed_task_shows_nothing`.
+
+### Task 5.8: Katılma, önyükleme sırası, anlık görüntü (§9.4-3/4, MOB-SYN-008)
+
+**Files:** Create `sync/snapshot.rs`; Modify `sync/mod.rs`, `recovery.rs` (yedekten geri yükleme teklifi).
+- Senkron açılınca, vault'ta başka cihazın günlüğü varsa: en yeni `snapshot-<YYYY-MM>.json.gz` (yoksa boş) yüklenir, sonra tüm günlükler o anlık görüntünün HLC'sinden itibaren uygulanır; bu bitmeden çıkarım kuyruğu işlenmez (`sync_state.bootstrapped`).
+- Sıkıştırma: cihaz yalnız kendi 12 aydan eski dosyalarını `snapshot`'a katlar; tombstone ≥ 180 gün kalır. `.gz` için yeni crate gerekiyorsa (flate2 ~100 KB) indirmeden önce sorulur; alternatif düz `snapshot-<YYYY-MM>.json`.
+- [ ] Testler: `joining_device_applies_all_logs_before_first_extraction`, `snapshot_plus_tail_equals_full_replay`, `compaction_keeps_tombstones_180_days`.
+
+### Task 5.9: §9.5 dosya kuralları
+
+**Files:** Modify `vault.rs` (`vault_id`), `report.rs`, `jobs.rs`, `notes.rs` (bugünün notu), `recall/` (hafıza yazarı), `settings.rs` (`report_device`, `memory_device`).
+- `.pla/sync/` varken kopya tespiti devre dışı; `vault_id` yoksa yalnız oluşturan cihaz yazar, diğeri bekler ve uyarır.
+- Haftalık rapor ve hafıza dosyalarını yalnız seçili cihaz yazar (varsayılan: masaüstü varsa masaüstü).
+- `daily/` altında `*.sync-conflict*` kopyası görülürse birleştirme önerisi.
+- [ ] Testler her kural için bir tane; commit `feat(sync): one writer for each vault file`.
+
+### Task 5.10: Senkron döngüsü ve ayar ekranı
+
+**Files:** Create `sync/cycle.rs` (`pub fn run_once(…) -> SyncStatus`: flush → read_new → apply → advance_cursors → retry_pending); Modify Tauri komutları (masaüstü + Android), `apps/desktop/src/lib/settings/`, i18n TR/EN.
+- Ayarlar: "Bu vault'u diğer cihazlarla eşitle" anahtarı (açılınca katılma akışı), son eşitleme zamanı, atlanan satır uyarısı (bir kez), talep bekleme süresi, rapor cihazı. MOB-VLT-006 uyarısı senkron açıkken gösterilmez, "Eşitlemeyi aç" eylemi eklenir.
+- [ ] Testler: `run_once` uçtan uca iki cihaz; vitest ayar bileşeni mantığı.
+
+### Task 5.11: Özellik testleri (NFR-MOB-SYN-001)
+
+**Files:** Create `crates/pla-core/tests/sync_properties.rs`.
+- Kendi PRNG'miz (xorshift64*, tohum testte yazılır, hata olursa tohum basılır). 2–3 sahte cihaz; rastgele 10 000 işlem (ekle, düzenle, tamamla, ertele, sil, ret, not düzenle → blok değişir), rastgele senkron gecikmesi ve çevrimdışı dönemler; sonunda herkes her şeyi gördükten sonra tüm cihazların senkronlanan sütunları **aynı** ve kayıp güncelleme 0 (her cihazın son yazdığı alan değeri, daha büyük HLC'li bir yazma yoksa, sonuçta duruyor).
+- CI'da 10 000 işlem; yerelde `PLA_SYNC_PROP_ITERS` ile büyütülür.
+
+### Task 5.12: İki cihazla 1 hafta gerçek kullanım
+
+- Ayberk'e sorulur: masaüstü + telefon, ayrı deneme vault'u, Syncthing ya da Drive. Günlük not: çift görev, çift bildirim, kaçan güncelleme, `sync_pending`'de takılan kayıt sayısı. Bulgular bu plana ve spec §18 M5 satırına işlenir.
