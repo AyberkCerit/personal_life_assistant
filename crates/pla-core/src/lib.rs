@@ -29,6 +29,7 @@ pub mod report;
 pub mod routines;
 pub mod settings;
 pub mod summary;
+pub mod sync;
 pub mod tasks;
 pub mod util;
 pub mod vault;
