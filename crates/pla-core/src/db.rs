@@ -16,6 +16,9 @@ const PLA_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/pla/009_memory_entry.sql"),
     include_str!("../migrations/pla/010_memory_source.sql"),
     include_str!("../migrations/pla/011_queue_claim.sql"),
+    include_str!("../migrations/pla/012_sync.sql"),
+    include_str!("../migrations/pla/013_sync_claims.sql"),
+    include_str!("../migrations/pla/014_sync_completion.sql"),
 ];
 const CACHE_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/cache/001_init.sql"),

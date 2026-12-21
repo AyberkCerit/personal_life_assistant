@@ -85,6 +85,22 @@ pub fn take_due(conn: &mut Connection, now: DateTime<FixedOffset>) -> rusqlite::
     Ok(due)
 }
 
+/// A sync round before a rung alarm is shown or the alarms are set again (NFR-MOB-SYN-002: a
+/// reminder answered on another device is cancelled at the next alarm). A failure is logged and the
+/// reminders go on as they are: a late sync must never cost a reminder.
+pub fn sync_before_alarms(conn: &Connection, vault_root: &std::path::Path, device_id: &str, now: DateTime<FixedOffset>) {
+    if let Err(e) = pla_core::sync::cycle::run_once(conn, vault_root, device_id, now.timestamp_millis().max(0) as u64) {
+        crate::applog::error(&format!("sync before the alarms failed: {e}"));
+    }
+}
+
+/// `sync_before_alarms` on an open session, with this device's id.
+fn sync_session(session: &crate::commands::Session, now: DateTime<FixedOffset>) {
+    let Ok(root) = crate::commands::app_root() else { return };
+    let Ok(device) = pla_core::device::Device::load_or_create(&root) else { return };
+    sync_before_alarms(&session.db.lock().expect("db lock"), &session.vault.root, &device.id, now);
+}
+
 /// Done or Snooze from the notification, with the app closed (MOB-NTF-002).
 pub fn reminder_action(conn: &mut Connection, task_id: &str, action: ReminderAction, now: DateTime<FixedOffset>) -> Result<(), String> {
     let tx = write_tx(conn).map_err(ue)?;
@@ -144,6 +160,7 @@ pub fn gate_next_alarms(horizon: TimeDelta, now: DateTime<FixedOffset>) -> Resul
     open(now)?;
     let guard = session::shared().lock().expect("session lock");
     let session = guard.as_ref().ok_or("no_vault")?;
+    sync_session(session, now);
     let alarms = next_alarms(&mut session.db.lock().expect("db lock"), horizon, now).map_err(ue)?;
     session::emit("tasks-changed", ()); // a routine task may have come
     Ok(alarms)
@@ -167,6 +184,7 @@ pub fn gate_take_due(now: DateTime<FixedOffset>) -> Result<DueNow, String> {
         open(now)?;
         let guard = session::shared().lock().expect("session lock");
         let session = guard.as_ref().ok_or("no_vault")?;
+        sync_session(session, now);
         let due = take_due(&mut session.db.lock().expect("db lock"), now).map_err(ue)?;
         session::emit("tasks-changed", ());
         due
@@ -428,6 +446,37 @@ mod tests {
 
     fn routine_tasks(conn: &Connection) -> i64 {
         conn.query_row("SELECT COUNT(*) FROM task WHERE routine_id = 'r1'", [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_rung_alarm_for_a_task_completed_elsewhere_shows_nothing() {
+        // MOB-SYN-005, NFR-MOB-SYN-002: the alarm receiver syncs before it shows
+        let vault = tempfile::tempdir().unwrap();
+        let (_t, mut phone) = setup();
+        let (_u, desktop) = setup();
+        for c in [&phone, &desktop] {
+            pla_core::sync::outbox::set_enabled(c, true).unwrap();
+        }
+        let (p, d) = ("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+        let id = reminder(&desktop, "İlaç", "2026-12-09", "10:00");
+        sync_before_alarms(&desktop, vault.path(), d, at("2026-12-09T08:00:00+03:00"));
+        sync_before_alarms(&phone, vault.path(), p, at("2026-12-09T08:00:00+03:00"));
+        assert_eq!(upcoming(&phone, TimeDelta::hours(24), at("2026-12-09T08:00:00+03:00")).unwrap().len(), 1, "the phone set the alarm");
+        pla_core::tasks::set_done(&desktop, &id, true, at("2026-12-09T09:30:00+03:00")).unwrap();
+        sync_before_alarms(&desktop, vault.path(), d, at("2026-12-09T09:30:00+03:00"));
+        // The alarm rings before the phone's app ran again.
+        sync_before_alarms(&phone, vault.path(), p, at("2026-12-09T10:00:00+03:00"));
+        assert!(take_due(&mut phone, at("2026-12-09T10:00:00+03:00")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_failing_sync_does_not_cost_a_reminder() {
+        let (_t, mut conn) = setup();
+        pla_core::sync::outbox::set_enabled(&conn, true).unwrap();
+        reminder(&conn, "İlaç", "2026-12-09", "10:00");
+        let file = tempfile::NamedTempFile::new().unwrap(); // a file where the vault should be: writing the log fails
+        sync_before_alarms(&conn, file.path(), "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", at("2026-12-09T10:00:00+03:00"));
+        assert_eq!(take_due(&mut conn, at("2026-12-09T10:00:00+03:00")).unwrap().len(), 1);
     }
 
     #[test]

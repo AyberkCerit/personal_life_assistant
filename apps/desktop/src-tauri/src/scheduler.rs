@@ -140,7 +140,13 @@ pub struct Scheduler {
     /// Android: the phone's `AlarmManager` shows the reminders (MOB-NTF-007), this only tells it
     /// when they changed; the alarms it heard of last.
     alarm_manager: Option<Option<Vec<crate::headless::Alarm>>>,
+    /// When the last sync round ran (M5): at most one a minute (NFR-MOB-SYN-002).
+    last_sync: Option<DateTime<FixedOffset>>,
 }
+
+/// How often the scheduler runs a sync round while PLA is open (NFR-MOB-SYN-002: a reminder
+/// answered on another device is cancelled here within a minute).
+pub const SYNC_EVERY_SECS: i64 = 60;
 
 /// How far ahead the phone's alarms look; the day-change alarm asks again every day.
 pub const ALARM_HORIZON_HOURS: i64 = 48;
@@ -160,6 +166,7 @@ impl Scheduler {
             rolled: None,
             device: None,
             alarm_manager: None,
+            last_sync: None,
         }
     }
 
@@ -191,6 +198,12 @@ impl Scheduler {
         let Some(week) = due_week(now, &schedule) else { return };
         if dir.join(format!("{}.md", week.label())).exists() {
             return;
+        }
+        // With sync one device writes the report (spec §9.5); the others get it through the file sync.
+        if let Some(device) = &self.device {
+            if !pla_core::sync::writer::is_writer(&self.conn, &self.vault_root, device, now).unwrap_or(true) {
+                return;
+            }
         }
         let asked_lately = self.asked.is_some_and(|(w, at)| w == week && now - at < TimeDelta::minutes(ASK_REPORT_AGAIN_MINUTES));
         if asked_lately || self.probe.idle_seconds() < IDLE_FOR_REPORT_SECS {
@@ -225,6 +238,8 @@ impl Scheduler {
                 Err(e) => crate::applog::error(&format!("rolling routines failed: {e}")),
             }
         }
+        // Before the reminders: one answered on another device is not shown, and the phone's alarm for it goes.
+        self.sync(now);
         if let Some(heard) = &mut self.alarm_manager {
             match crate::headless::upcoming(&self.conn, TimeDelta::hours(ALARM_HORIZON_HOURS), now) {
                 Ok(next) if heard.as_ref() != Some(&next) => {
@@ -260,6 +275,20 @@ impl Scheduler {
         self.weekly_report(now);
     }
 
+    /// A sync round (M5) when sync is on and a minute passed since the last one.
+    fn sync(&mut self, now: DateTime<FixedOffset>) {
+        let Some(device) = &self.device else { return };
+        if self.last_sync.is_some_and(|last| now - last < TimeDelta::seconds(SYNC_EVERY_SECS)) {
+            return;
+        }
+        self.last_sync = Some(now);
+        match pla_core::sync::cycle::run_once(&self.conn, &self.vault_root, &device.id, now.timestamp_millis().max(0) as u64) {
+            Ok(report) if report.changed_data() => self.notifier.tasks_changed(),
+            Ok(_) => {}
+            Err(e) => crate::applog::error(&format!("sync failed: {e}")),
+        }
+    }
+
     /// The backup, then pruning. `false` when the backup is held (a restore offer waits): nothing ran.
     fn run_maintenance(&mut self, now: DateTime<FixedOffset>) -> bool {
         match maintain(&self.conn, &self.vault_root, self.device.as_ref(), now) {
@@ -272,6 +301,14 @@ impl Scheduler {
             }
         }
         self.notifier.backup_changed(); // nightly runs too (settings final review M9)
+                                        // With sync on: this device's log months older than a year fold into its snapshot.
+        if let Some(device) = &self.device {
+            if pla_core::sync::outbox::is_enabled(&self.conn).unwrap_or(false) {
+                if let Err(e) = pla_core::sync::compact::compact(&self.vault_root, &device.id, now.date_naive()) {
+                    crate::applog::error(&format!("compacting the sync log failed: {e}"));
+                }
+            }
+        }
         true
     }
 
@@ -537,6 +574,111 @@ mod tests {
         assert!(r.seen().is_empty());
         r.at("2026-10-12T09:00:00+03:00");
         assert_eq!(r.seen(), ["report 2026-W41"]);
+    }
+
+    /// A second device's pla.db with sync on, writing into the rig's vault.
+    fn other_device() -> (tempfile::TempDir, rusqlite::Connection) {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = open_databases(tmp.path()).unwrap().pla;
+        pla_core::sync::outbox::set_enabled(&conn, true).unwrap();
+        (tmp, conn)
+    }
+
+    const OTHER: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn synced(mut r: Rig) -> Rig {
+        pla_core::sync::outbox::set_enabled(&r.sched.conn, true).unwrap();
+        let device = pla_core::device::Device { id: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into(), name: "masaüstü".into(), platform: "linux".into() };
+        r.sched = std::mem::replace(
+            &mut r.sched,
+            Scheduler::new(
+                PathBuf::new(),
+                rusqlite::Connection::open_in_memory().unwrap(),
+                Box::new(Seen::default()),
+                Box::new(Probe(Arc::clone(&r.probe))),
+                Box::new(|| at("2026-10-06T08:00:00+03:00")),
+            ),
+        )
+        .with_device(device);
+        r
+    }
+
+    #[test]
+    fn with_sync_only_the_writer_device_asks_for_the_weekly_report() {
+        // spec §9.5: one device writes reports/weekly/
+        let mut r = synced(rig("2026-10-11T19:00:00+03:00"));
+        let dir = r.vault.join("reports").join("weekly");
+        r.sched = std::mem::replace(
+            &mut r.sched,
+            Scheduler::new(
+                PathBuf::new(),
+                rusqlite::Connection::open_in_memory().unwrap(),
+                Box::new(Seen::default()),
+                Box::new(Probe(Arc::clone(&r.probe))),
+                Box::new(|| at("2026-10-11T19:00:00+03:00")),
+            ),
+        )
+        .with_weekly_report(dir, Arc::new(Mutex::new(WeeklySchedule::default())));
+        r.probe.lock().unwrap().0 = 600;
+        let first = pla_core::device::Device { id: "0".repeat(32), name: "eski masaüstü".into(), platform: "windows".into() };
+        pla_core::device::write_heartbeat(&r.vault, &first, at("2026-10-11T18:00:00+03:00")).unwrap();
+        r.at("2026-10-11T20:01:00+03:00");
+        assert!(!r.seen().iter().any(|s| s.starts_with("report")), "the other desktop writes it");
+        std::fs::remove_dir_all(r.vault.join(".pla/devices")).unwrap();
+        r.at("2026-10-11T20:40:00+03:00");
+        assert!(r.seen().iter().any(|s| s.starts_with("report")), "alone again: this device writes it");
+    }
+
+    #[test]
+    fn a_reminder_completed_on_another_device_is_not_shown() {
+        // MOB-SYN-005, NFR-MOB-SYN-002
+        let mut r = synced(rig("2026-10-06T08:00:00+03:00"));
+        let (_t, other) = other_device();
+        let input = TaskInput { title: "İlaç".into(), date: Some("2026-10-06".into()), time: Some("09:00".into()), remind: Some(true), ..Default::default() };
+        let id = add_task(&other, &input, at("2026-10-06T08:00:00+03:00")).unwrap();
+        let ms = |s: &str| at(s).timestamp_millis() as u64;
+        pla_core::sync::cycle::run_once(&other, &r.vault, OTHER, ms("2026-10-06T08:00:00+03:00")).unwrap();
+        r.at("2026-10-06T08:00:00+03:00");
+        assert_eq!(r.seen(), vec!["changed"], "the other device's task came");
+        pla_core::tasks::set_done(&other, &id, true, at("2026-10-06T08:30:00+03:00")).unwrap();
+        pla_core::sync::cycle::run_once(&other, &r.vault, OTHER, ms("2026-10-06T08:30:00+03:00")).unwrap();
+        r.walk("2026-10-06T09:02:00+03:00");
+        assert_eq!(r.seen(), vec!["changed"], "the completion came within a minute and nothing was shown");
+    }
+
+    #[test]
+    fn the_phone_drops_the_alarm_of_a_task_completed_elsewhere() {
+        let mut r = synced(phone_rig("2026-10-06T08:00:00+03:00"));
+        let (_t, other) = other_device();
+        let input = TaskInput { title: "İlaç".into(), date: Some("2026-10-06".into()), time: Some("09:00".into()), remind: Some(true), ..Default::default() };
+        let id = add_task(&other, &input, at("2026-10-06T08:00:00+03:00")).unwrap();
+        let ms = |s: &str| at(s).timestamp_millis() as u64;
+        pla_core::sync::cycle::run_once(&other, &r.vault, OTHER, ms("2026-10-06T08:00:00+03:00")).unwrap();
+        r.at("2026-10-06T08:00:00+03:00");
+        assert_eq!(r.seen(), vec!["changed", "alarms 1"]);
+        pla_core::tasks::set_done(&other, &id, true, at("2026-10-06T08:30:00+03:00")).unwrap();
+        pla_core::sync::cycle::run_once(&other, &r.vault, OTHER, ms("2026-10-06T08:30:00+03:00")).unwrap();
+        r.at("2026-10-06T08:31:00+03:00");
+        assert_eq!(r.seen(), vec!["changed", "alarms 0"], "the phone is told to drop the alarm");
+    }
+
+    #[test]
+    fn sync_runs_at_most_once_a_minute_and_not_while_off() {
+        let mut r = rig("2026-10-06T08:00:00+03:00");
+        r.at("2026-10-06T08:00:00+03:00");
+        assert!(!r.vault.join(".pla").exists(), "no device, no sync");
+        let mut r = synced(r);
+        r.remind("İlaç", "2026-10-07", "09:00");
+        r.at("2026-10-06T08:00:10+03:00");
+        let log = r.vault.join(".pla/sync/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
+        assert!(log.exists(), "the local task was written to the log");
+        r.remind("Su", "2026-10-07", "10:00");
+        r.at("2026-10-06T08:00:40+03:00");
+        let lines =
+            |p: &std::path::Path| -> usize { std::fs::read_dir(p).unwrap().map(|f| std::fs::read_to_string(f.unwrap().path()).unwrap().lines().count()).sum() };
+        assert_eq!(lines(&log), 1, "not again within the minute");
+        r.at("2026-10-06T08:01:10+03:00");
+        assert_eq!(lines(&log), 2);
     }
 
     #[test]

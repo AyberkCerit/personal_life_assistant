@@ -361,6 +361,18 @@
     }
   }
 
+  async function syncFromBanner() {
+    answeringOtherDevice = true;
+    try {
+      await api.syncSet(true);
+      otherDevices = [];
+    } catch (e) {
+      error = failure(e);
+    } finally {
+      answeringOtherDevice = false;
+    }
+  }
+
   async function answerOtherDevice(notesOnly: boolean) {
     answeringOtherDevice = true;
     try {
@@ -657,7 +669,7 @@
     <div class="banners">
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
       {#if error}<ErrorBanner {error} />{/if}
-      {#if otherDevices.length > 0}<OtherDeviceBanner devices={otherDevices} busy={answeringOtherDevice} onAnswer={(n) => void answerOtherDevice(n)} />{/if}
+      {#if otherDevices.length > 0}<OtherDeviceBanner devices={otherDevices} busy={answeringOtherDevice} onAnswer={(n) => void answerOtherDevice(n)} onSync={() => void syncFromBanner()} />{/if}
       {#if alarmCard}<AlarmPermission ask={alarmCard} busy={answeringAlarm} onAllow={() => void answerAlarm(true)} onLater={() => void answerAlarm(false)} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
       {#if storageMode === "app"}<Banner kind="warning" icon={CircleAlert}>{t("mobile.appStorage.banner")}</Banner>{/if}

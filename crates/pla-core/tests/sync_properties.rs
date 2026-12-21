@@ -1,0 +1,266 @@
+//! NFR-MOB-SYN-001 (M5 plan Task 5.11): random operations on 2–3 devices, with clock skew, file
+//! sync that arrives late and devices that stay offline for a while. Once every device has seen
+//! every log, all devices hold the same synced data, and no update is lost: every field holds the
+//! value of the log entry with the greatest clock that wrote it, and a deleted row is gone everywhere.
+//!
+//! `PLA_SYNC_PROP_ITERS` (default 10 000 operations) and `PLA_SYNC_PROP_SEED` reproduce a run; the
+//! seed is printed first, so a failure can be run again.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::path::{Path, PathBuf};
+
+use chrono::{DateTime, FixedOffset, TimeZone};
+use pla_core::db::open_databases;
+use pla_core::sync::cycle::run_once;
+use pla_core::sync::hlc::Hlc;
+use pla_core::sync::log::{sync_dir, Entry};
+use pla_core::sync::outbox::{synced_columns, Op};
+use pla_core::tasks::{add_task, delete_task, edit_task, set_done, TaskInput};
+use rusqlite::Connection;
+use serde_json::Value;
+
+/// xorshift64*: small, and the same sequence everywhere for a seed.
+struct Rng(u64);
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 ^= self.0 >> 12;
+        self.0 ^= self.0 << 25;
+        self.0 ^= self.0 >> 27;
+        self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+    }
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+    fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+}
+
+struct Device {
+    id: String,
+    conn: Connection,
+    /// Each device sees its own copy of the vault; `carry` is the file sync tool.
+    vault: PathBuf,
+    skew_ms: i64,
+    offline_until: u64,
+    _dir: tempfile::TempDir,
+}
+
+impl Device {
+    fn now(&self, global_ms: u64) -> DateTime<FixedOffset> {
+        let ms = global_ms as i64 + self.skew_ms;
+        FixedOffset::east_opt(3 * 3600).unwrap().timestamp_millis_opt(ms).unwrap()
+    }
+    fn tasks(&self) -> Vec<String> {
+        let mut s = self.conn.prepare("SELECT task_id FROM task ORDER BY task_id").unwrap();
+        s.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
+    }
+    fn sync(&self, global_ms: u64) {
+        let ms = (global_ms as i64 + self.skew_ms) as u64;
+        run_once(&self.conn, &self.vault, &self.id, ms).unwrap();
+    }
+}
+
+/// The file sync tool: copies `from`'s log folder into `to`'s vault, whole files (as Syncthing does).
+fn carry(from: &Device, to: &Device) {
+    let src = sync_dir(&from.vault).join(&from.id);
+    let Ok(files) = std::fs::read_dir(&src) else { return };
+    let dst = sync_dir(&to.vault).join(&from.id);
+    std::fs::create_dir_all(&dst).unwrap();
+    for f in files {
+        let f = f.unwrap();
+        std::fs::copy(f.path(), dst.join(f.file_name())).unwrap();
+    }
+}
+
+fn env(name: &str) -> Option<u64> {
+    std::env::var(name).ok()?.parse().ok()
+}
+
+/// The synced columns of every task (but `block`: manual tasks have none), one map per device.
+fn snapshot(conn: &Connection) -> BTreeMap<String, Vec<Value>> {
+    let (_, cols) = synced_columns("task").unwrap();
+    let cols: Vec<&str> = cols.iter().copied().filter(|c| *c != "block").collect();
+    let sql = format!("SELECT task_id, {} FROM task", cols.iter().map(|c| format!("json_array({c})")).collect::<Vec<_>>().join(", "));
+    let mut s = conn.prepare(&sql).unwrap();
+    s.query_map([], |r| {
+        let id: String = r.get(0)?;
+        let vals: Vec<Value> = (1..=cols.len()).map(|i| serde_json::from_str::<Value>(&r.get::<_, String>(i).unwrap()).unwrap()).collect();
+        Ok((id, vals))
+    })
+    .unwrap()
+    .map(Result::unwrap)
+    .collect()
+}
+
+/// Every entry in every device's log, read from one vault that holds them all.
+fn all_entries(vault: &Path) -> Vec<Entry> {
+    let mut out = Vec::new();
+    for dev in std::fs::read_dir(sync_dir(vault)).unwrap() {
+        for f in std::fs::read_dir(dev.unwrap().path()).unwrap() {
+            let text = std::fs::read_to_string(f.unwrap().path()).unwrap();
+            out.extend(text.lines().filter_map(Entry::parse));
+        }
+    }
+    out
+}
+
+fn run(seed: u64, devices: usize, iters: u64) {
+    eprintln!("sync properties: seed {seed}, {devices} devices, {iters} operations");
+    let mut rng = Rng(seed.max(1));
+    let mut devs: Vec<Device> = (0..devices)
+        .map(|i| {
+            let dir = tempfile::tempdir().unwrap();
+            let conn = open_databases(&dir.path().join("data")).unwrap().pla;
+            pla_core::sync::join::enable(&conn).unwrap();
+            let vault = dir.path().join("vault");
+            std::fs::create_dir_all(&vault).unwrap();
+            let id = char::from(b'a' + i as u8).to_string().repeat(32);
+            let skew_ms = rng.below(10 * 60_000) as i64 - 5 * 60_000; // ±5 min
+            Device { id, conn, vault, skew_ms, offline_until: 0, _dir: dir }
+        })
+        .collect();
+    let mut global: u64 = 1_766_300_000_000;
+    let mut counter = 0u64;
+    for _ in 0..iters {
+        global += 1 + rng.below(90_000); // up to 1.5 min between operations
+        let d = rng.below(devices as u64) as usize;
+        let roll = rng.below(100);
+        counter += 1;
+        let now = devs[d].now(global);
+        let tasks = devs[d].tasks();
+        let pick = |rng: &mut Rng| (!tasks.is_empty()).then(|| tasks[rng.below(tasks.len() as u64) as usize].clone());
+        match roll {
+            0..=19 => {
+                let input = TaskInput { title: format!("iş {counter}"), date: rng.chance(50).then(|| "2026-12-24".into()), ..Default::default() };
+                add_task(&devs[d].conn, &input, now).unwrap();
+            }
+            20..=49 => {
+                if let Some(id) = pick(&mut rng) {
+                    let input = TaskInput {
+                        title: format!("düzenleme {counter}"),
+                        details: rng.chance(50).then(|| format!("ayrıntı {counter}")),
+                        date: rng.chance(50).then(|| format!("2026-12-{:02}", 1 + rng.below(28))),
+                        time: rng.chance(30).then(|| format!("{:02}:{:02}", rng.below(24), rng.below(60))),
+                        remind: None,
+                    };
+                    edit_task(&devs[d].conn, &id, &input, now).unwrap();
+                }
+            }
+            50..=62 => {
+                if let Some(id) = pick(&mut rng) {
+                    set_done(&devs[d].conn, &id, rng.chance(80), now).unwrap();
+                }
+            }
+            63..=66 => {
+                if let Some(id) = pick(&mut rng) {
+                    delete_task(&devs[d].conn, &id, now).unwrap();
+                }
+            }
+            67..=86 => {
+                if devs[d].offline_until <= global {
+                    devs[d].sync(global);
+                }
+            }
+            87..=96 => {
+                // the file sync tool brings one device's log to another, late
+                let to = rng.below(devices as u64) as usize;
+                if to != d && devs[to].offline_until <= global && devs[d].offline_until <= global {
+                    carry(&devs[d], &devs[to]);
+                }
+            }
+            _ => devs[d].offline_until = global + rng.below(6 * 3_600_000), // offline for up to 6 hours
+        }
+    }
+    // Everyone back online: rounds until every device has seen every log.
+    for dev in &mut devs {
+        dev.offline_until = 0;
+    }
+    for _ in 0..3 {
+        global += 60_000;
+        for d in &devs {
+            d.sync(global);
+        }
+        for a in &devs {
+            for b in &devs {
+                if a.id != b.id {
+                    carry(a, b);
+                }
+            }
+        }
+        for d in &devs {
+            d.sync(global);
+        }
+    }
+
+    // 1. Every device holds the same synced data.
+    let first = snapshot(&devs[0].conn);
+    for d in &devs[1..] {
+        let other = snapshot(&d.conn);
+        assert_eq!(first.len(), other.len(), "seed {seed}: device {} has another set of tasks", d.id);
+        let (_, cols) = synced_columns("task").unwrap();
+        let cols: Vec<&str> = cols.iter().copied().filter(|c| *c != "block").collect();
+        for (row, a) in &first {
+            let b = &other[row];
+            let diff: Vec<String> = cols.iter().zip(a.iter().zip(b)).filter(|(_, (x, y))| x != y).map(|(c, (x, y))| format!("{c}: {x} / {y}")).collect();
+            assert!(diff.is_empty(), "seed {seed}: device {} differs on {row}: {diff:?}", d.id);
+        }
+    }
+    // Nothing waits any more, nothing is left unsent.
+    for d in &devs {
+        let left: i64 = d.conn.query_row("SELECT (SELECT COUNT(*) FROM sync_outbox) + (SELECT COUNT(*) FROM sync_pending)", [], |r| r.get(0)).unwrap();
+        assert_eq!(left, 0, "seed {seed}: device {} has entries left", d.id);
+    }
+    // 2. No lost update: each plain field holds what the entry with the greatest clock wrote; a
+    // deleted row is gone. (status and completed_at follow the earliest-completion rule, not the clock.)
+    let entries = all_entries(&devs[0].vault);
+    let deleted: HashSet<&str> = entries.iter().filter(|e| e.tbl == "task" && e.op == Op::Delete).map(|e| e.row.as_str()).collect();
+    let mut newest: HashMap<(&str, &str), (&Hlc, &Value)> = HashMap::new();
+    for e in entries.iter().filter(|e| e.tbl == "task" && e.op == Op::Upsert) {
+        for (field, value) in &e.data {
+            let slot = newest.entry((e.row.as_str(), field.as_str())).or_insert((&e.hlc, value));
+            if e.hlc > *slot.0 {
+                *slot = (&e.hlc, value);
+            }
+        }
+    }
+    let (_, cols) = synced_columns("task").unwrap();
+    let cols: Vec<&str> = cols.iter().copied().filter(|c| *c != "block").collect();
+    let mut checked = 0;
+    for ((row, field), (_, value)) in &newest {
+        if deleted.contains(row) {
+            assert!(!first.contains_key(*row), "seed {seed}: deleted task {row} came back");
+            continue;
+        }
+        if !["title", "details", "date", "time"].contains(field) {
+            continue;
+        }
+        let at = cols.iter().position(|c| c == field).unwrap();
+        let held = &first.get(*row).unwrap_or_else(|| panic!("seed {seed}: task {row} lost"))[at][0]; // json_array(col)
+        assert_eq!(held, &value[0], "seed {seed}: {row}.{field} lost its newest write");
+        checked += 1;
+    }
+    assert!(checked > 0 || iters < 200, "seed {seed}: nothing was checked");
+    // 3. A device joining after every log was folded into snapshots gets the same data.
+    for d in &devs {
+        pla_core::sync::compact::compact(&devs[0].vault, &d.id, chrono::NaiveDate::from_ymd_opt(2030, 1, 1).unwrap()).unwrap();
+    }
+    let late_dir = tempfile::tempdir().unwrap();
+    let late = open_databases(late_dir.path()).unwrap().pla;
+    pla_core::sync::join::enable(&late).unwrap();
+    run_once(&late, &devs[0].vault, &"f".repeat(32), global + 60_000).unwrap();
+    assert!(snapshot(&late) == first, "seed {seed}: a device joining after compaction differs");
+    eprintln!("sync properties: {} tasks alike, {checked} fields checked, {} deleted", first.len(), deleted.len());
+}
+
+#[test]
+fn two_devices_converge_without_lost_updates() {
+    let seed = env("PLA_SYNC_PROP_SEED").unwrap_or(0x5EED_0002);
+    run(seed, 2, env("PLA_SYNC_PROP_ITERS").unwrap_or(10_000));
+}
+
+#[test]
+fn three_devices_converge_without_lost_updates() {
+    let seed = env("PLA_SYNC_PROP_SEED").map_or(0x5EED_0003, |s| s + 1);
+    run(seed, 3, env("PLA_SYNC_PROP_ITERS").unwrap_or(10_000));
+}

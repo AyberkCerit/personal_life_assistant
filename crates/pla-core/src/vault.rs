@@ -70,6 +70,9 @@ pub enum VaultError {
     InvalidFolder(String),
     #[error("invalid vault_id: {0:?}")]
     InvalidVaultId(String),
+    /// Another device syncs this vault and its `.pla/config` has not arrived yet (spec §9.5).
+    #[error("the vault's settings have not arrived from the other device yet")]
+    ConfigNotSynced,
     #[error(transparent)]
     Io(#[from] std::io::Error),
 }
@@ -92,6 +95,10 @@ pub fn open_vault(root: &Path) -> Result<Vault, VaultError> {
     };
 
     if config.vault_id.is_empty() {
+        // Only the device that made the vault writes its id; a second one would give it two (§9.5).
+        if has_sync_logs(root) {
+            return Err(VaultError::ConfigNotSynced);
+        }
         config.vault_id = new_vault_id();
         save_config(root, &config)?;
     } else if !is_valid_vault_id(&config.vault_id) {
@@ -378,7 +385,8 @@ pub fn resolve_data_dir(app_root: &Path, vault: &mut Vault) -> Result<PathBuf, V
     };
     match recorded {
         Some(other) if other == here => Ok(dir),
-        Some(other) if belongs_to(Path::new(&other), &vault.config.vault_id) => {
+        // With sync the same vault is in several folders on purpose: not a copy (§9.5).
+        Some(other) if !has_sync_logs(&vault.root) && belongs_to(Path::new(&other), &vault.config.vault_id) => {
             vault.config.vault_id = new_vault_id();
             save_config(&vault.root, &vault.config)?;
             let dir = data_dir(app_root, &vault.config.vault_id)?;
@@ -392,6 +400,13 @@ pub fn resolve_data_dir(app_root: &Path, vault: &mut Vault) -> Result<PathBuf, V
             Ok(dir)
         }
     }
+}
+
+/// Whether a PLA device writes a sync log in this vault (`.pla/sync/<device_id>/`).
+fn has_sync_logs(root: &Path) -> bool {
+    std::fs::read_dir(root.join(".pla").join("sync"))
+        .map(|dirs| dirs.filter_map(|d| d.ok()?.file_name().into_string().ok()).any(|name| crate::device::is_device_id(&name)))
+        .unwrap_or(false)
 }
 
 fn belongs_to(root: &Path, vault_id: &str) -> bool {
@@ -499,6 +514,34 @@ mod tests {
         assert!(on_disk.contains(&b.config.vault_id), "new id must be saved in the copy");
         let mut a_again = open_vault(&original).unwrap();
         assert_eq!(resolve_data_dir(app.path(), &mut a_again).unwrap(), a_dir, "original keeps its data");
+    }
+
+    #[test]
+    fn a_synced_vault_seen_in_two_folders_keeps_one_identity() {
+        // §9.5: with sync the same vault id in two folders is on purpose, not a copy
+        let app = tempfile::tempdir().unwrap();
+        let parent = tempfile::tempdir().unwrap();
+        let (original, second) = (parent.path().join("Kasa"), parent.path().join("Kasa2"));
+        std::fs::create_dir_all(&original).unwrap();
+        let mut a = open_vault(&original).unwrap();
+        resolve_data_dir(app.path(), &mut a).unwrap();
+        std::fs::create_dir_all(second.join(".pla/sync").join("a".repeat(32))).unwrap();
+        copy_config(&original, &second);
+        let mut b = open_vault(&second).unwrap();
+        resolve_data_dir(app.path(), &mut b).unwrap();
+        assert_eq!(b.config.vault_id, a.config.vault_id);
+    }
+
+    #[test]
+    fn a_synced_vault_without_its_config_waits_for_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(tmp.path().join(".pla/sync").join("a".repeat(32))).unwrap();
+        assert!(matches!(open_vault(tmp.path()), Err(VaultError::ConfigNotSynced)));
+        assert!(!tmp.path().join(".pla/config").exists(), "no second id written");
+        std::fs::create_dir_all(tmp.path().join(".pla/sync/not-a-device")).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(other.path().join(".pla/sync/not-a-device")).unwrap();
+        assert!(open_vault(other.path()).is_ok(), "only a device's log folder counts");
     }
 
     #[test]

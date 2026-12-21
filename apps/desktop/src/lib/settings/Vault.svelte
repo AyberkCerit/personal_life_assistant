@@ -14,6 +14,7 @@
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
   import Row from "./Row.svelte";
+  import Sync from "./Sync.svelte";
 
   // FR-SET-014: one vault at a time; switching closes this one and opens the chosen folder with
   // the same checks as the wizard.
@@ -81,6 +82,7 @@
   </div>
 {/if}
 {#if error}<ErrorBanner {error} />{/if}
+{#if current}<Sync />{/if}
 
 <style>
   .confirm { display: flex; flex-direction: column; gap: var(--space-2); padding: var(--space-3) 0; }

@@ -52,7 +52,8 @@ pub fn before_open(data_dir: &Path, vault_root: &Path, this_device: Option<&str>
     // the newest that passes the check (FR-BKP-006): a cut-off copy is never the one offered
     let folder = vault_root.join(".pla").join("backup");
     let offerable = |name: &String| match crate::jobs::backup_parts(name) {
-        Some((Some(device), _)) if Some(device) != this_device => !crate::device::recently_seen(vault_root, device, now),
+        // A device that syncs this vault is joined, not restored from (spec §9.4-3, M5).
+        Some((Some(device), _)) if Some(device) != this_device => !crate::device::recently_seen(vault_root, device, now) && !syncs(vault_root, device),
         _ => true,
     };
     let backup = crate::jobs::backups(vault_root).into_iter().filter(offerable).find(|name| intact(&folder.join(name)));
@@ -61,6 +62,13 @@ pub fn before_open(data_dir: &Path, vault_root: &Path, this_device: Option<&str>
         std::fs::write(data_dir.join(OFFER), serde_json::to_string(offer).expect("offer serializes"))?;
     }
     Ok(offer)
+}
+
+/// Whether the device with this short id writes a sync log in the vault.
+fn syncs(vault_root: &Path, short_id: &str) -> bool {
+    std::fs::read_dir(crate::sync::log::sync_dir(vault_root))
+        .map(|dirs| dirs.filter_map(|d| d.ok()?.file_name().into_string().ok()).any(|name| name.starts_with(short_id) && crate::device::is_device_id(&name)))
+        .unwrap_or(false)
 }
 
 fn waiting(data_dir: &Path) -> Option<RestoreOffer> {
@@ -288,6 +296,15 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let vault = vault_with_other_devices_backup(tmp.path(), Some("2026-11-01T10:00:00+03:00"));
         assert_eq!(before_open(&tmp.path().join("pc"), &vault, Some("ffff0000"), at("2026-12-09T10:00:00+03:00")).unwrap(), expected);
+    }
+
+    #[test]
+    fn a_backup_from_a_device_that_syncs_this_vault_is_not_offered() {
+        // M5: such a device's data comes through its log; restoring its backup would fork it
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = vault_with_other_devices_backup(tmp.path(), None);
+        std::fs::create_dir_all(vault.join(".pla/sync").join("0a1b2c3d".repeat(4))).unwrap();
+        assert_eq!(before_open(&tmp.path().join("pc"), &vault, Some("ffff0000"), at("2026-12-09T10:00:00+03:00")).unwrap(), None);
     }
 
     #[test]

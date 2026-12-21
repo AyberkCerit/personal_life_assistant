@@ -89,6 +89,16 @@ function mockParam(name: string): string | null {
   return new URLSearchParams(location.search).get(name);
 }
 let mockOtherDeviceAnswered = false;
+// M5 sync (sync_cmds.rs): off, a desktop in the vault, one daily conflict copy to merge
+let mockSync: import("./sync").SyncView = {
+  enabled: false,
+  last_sync_ms: null,
+  unseen_skipped_lines: 0,
+  waiting: 0,
+  writer: false,
+  other_devices: 1,
+  conflicts: [{ note: "daily/2026-12-09.md", copy: "daily/2026-12-09.sync-conflict-20261209-101010-ABCDEF1.md" }],
+};
 let mockAutostart = false;
 const mockPersona: { name: string; address: string; formality: "informal" | "formal" } = { name: "", address: "", formality: "informal" };
 let lastBackup: string | null = null;
@@ -506,6 +516,18 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       return (vault && !mockOtherDeviceAnswered
         ? [{ device_id: "0123456789abcdef0123456789abcdef", name: "MASAUSTU", platform: "windows", last_seen: "2026-12-09T22:00:00+03:00" }]
         : []) as T;
+    case "sync_status":
+      return mockSync as T;
+    case "sync_set":
+      mockSync = { ...mockSync, enabled: Boolean(args.enabled), last_sync_ms: args.enabled ? Date.now() : mockSync.last_sync_ms };
+      if (args.enabled) mockOtherDeviceAnswered = true;
+      return mockSync as T;
+    case "sync_skipped_seen":
+      mockSync = { ...mockSync, unseen_skipped_lines: 0 };
+      return mockSync as T;
+    case "sync_merge_conflict":
+      mockSync = { ...mockSync, conflicts: mockSync.conflicts.filter((c) => c.copy !== args.copy) };
+      return mockSync as T;
     case "set_autostart":
       mockAutostart = Boolean(args.enabled);
       emit("autostart-changed", mockAutostart);
