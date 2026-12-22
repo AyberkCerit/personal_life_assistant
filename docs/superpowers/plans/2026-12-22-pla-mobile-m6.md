@@ -112,7 +112,7 @@ Aynı anda en çok iki kol yürür: arayüz kolu (6.3 → 6.8 → 6.9; hepsi `Mo
 - [ ] **Step 4:** `cargo test --workspace`, `npm run check`, `npm test`, `node scripts/check-manifest.mjs` yeşil. Spec §12.6'ya MOB-BG-009, §12.8'e MOB-SYN-011 eklenir.
 - **Bilinen sınır:** ekran kapanınca PLA önde sayılmaz ve bildirimli servis yalnız düzenlenen not beklerken başlar. Yalnız telefon kullanan birinde rapor ve özet bu yüzden seyrek kalabilir; masaüstüyle senkronda raporu masaüstü yazar. 6.10'daki hafta boyunca kaç gün çalıştığı sayılır; yetmezse "Raporu şimdi yaz" düğmesi önerilir.
 - [ ] **Step 5:** Commit `fix(mobile): background AI waits for an idle, charging phone and one memory writer`.
-- [ ] **Step 6: Telefonda (Ayberk'e sorulur)** — pilde 10 dk açık bırak: model işi başlamaz; şarjda 1 dk dokunma: o günün işi bir kez başlar; dokununca durur.
+- [ ] **Step 6: Telefonda (Ayberk'e sorulur)** — pilde 10 dk açık bırak: model işi başlamaz; şarjda 1 dk dokunma: o günün işi bir kez başlar.
 
 ### Task 6.2: Embedding'i telefonda gerçekten kapat
 
