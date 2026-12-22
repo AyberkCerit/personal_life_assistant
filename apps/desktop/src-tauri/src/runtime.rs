@@ -79,7 +79,7 @@ impl ServiceSession {
     /// A reading: applies the policy to the permit and says whether the service is done.
     pub fn reading(&mut self, permit: &ModelPermit, s: &DeviceState, class: DeviceClass, prefs: Prefs, work: Work, now: Instant) -> RuntimeProgress {
         let Work { queued, busy } = work;
-        self.charging = Some(s.charging);
+        self.charging = self.started.map(|_| s.charging); // a reading may land just after the stop
         let elapsed = self.started.map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
         let paused = match self.policy.decide(s, class, prefs, elapsed) {
             Decision::Pause(reason) => Some(reason),
@@ -297,6 +297,8 @@ mod tests {
         assert_eq!(s.charging(), Some(false), "the latest reading counts");
         s.stopped(&p, StopReason::Done);
         assert_eq!(s.charging(), None, "an ended session's reading is old");
+        read(&mut s, &p, DeviceState { charging: true, ..COOL }, 1, t);
+        assert_eq!(s.charging(), None, "nor does one that lands after the stop count");
     }
 
     #[test]
