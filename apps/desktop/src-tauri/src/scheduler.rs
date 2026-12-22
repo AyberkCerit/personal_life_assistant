@@ -9,7 +9,9 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset, NaiveDate, TimeDelta};
-use pla_core::jobs::{backup, failures_today, maintenance_due, record_failure, record_success, DAILY, MAX_ATTEMPTS_PER_DAY, WEEKLY_REPORT};
+use pla_core::jobs::{
+    backup, failures_today, held, job_due, maintenance_due, record_failure, record_success, DAILY, DAILY_MODEL, MAX_ATTEMPTS_PER_DAY, WEEKLY_REPORT,
+};
 use pla_core::pipeline::write_tx;
 use pla_core::reminders::{complete, due_reminders, local_minute, mark_notified, mark_seen, snooze, unanswered, DueReminder};
 use pla_core::report::{due_week, Week, WeeklySchedule};
@@ -17,11 +19,13 @@ use pla_core::routines;
 use rusqlite::Connection;
 use serde::Serialize;
 
+use crate::permit::{self_started_work_ok, ModelPermit};
 use crate::platform::{Notifier, SystemProbe};
 
 const IDLE_FOR_MAINTENANCE_SECS: u64 = 300;
-/// FR-SCH-013: the weekly report waits while the user typed or moved the mouse in the last minute.
-const IDLE_FOR_REPORT_SECS: u64 = 60;
+/// FR-SCH-013: the weekly report waits while the user typed or moved the mouse in the last minute;
+/// on the phone all model work PLA starts by itself does (MOB-BG-009).
+pub(crate) const IDLE_FOR_REPORT_SECS: u64 = 60;
 /// A report asked for and not there yet (being written, or the model busy) is asked again after this.
 const ASK_REPORT_AGAIN_MINUTES: i64 = 30;
 /// A reminder older than this when it is first seen was missed (PLA closed, the PC asleep, a past
@@ -140,6 +144,8 @@ pub struct Scheduler {
     /// Android: the phone's `AlarmManager` shows the reminders (MOB-NTF-007), this only tells it
     /// when they changed; the alarms it heard of last.
     alarm_manager: Option<Option<Vec<crate::headless::Alarm>>>,
+    /// Android: when model work may run; `None` on the desktop.
+    permit: Option<Arc<ModelPermit>>,
     /// When the last sync round ran (M5): at most one a minute (NFR-MOB-SYN-002).
     last_sync: Option<DateTime<FixedOffset>>,
 }
@@ -166,14 +172,17 @@ impl Scheduler {
             rolled: None,
             device: None,
             alarm_manager: None,
+            permit: None,
             last_sync: None,
         }
     }
 
-    /// Leaves showing reminders to the phone's alarms: each tick only says when they changed
-    /// (`Notifier::alarms_changed`), so a reminder is never shown twice (MOB-NTF-007).
-    pub fn with_alarm_manager(mut self) -> Self {
+    /// The phone. Leaves showing reminders to its alarms: each tick only says when they changed
+    /// (`Notifier::alarms_changed`), so a reminder is never shown twice (MOB-NTF-007). Model work
+    /// starts by itself only as `permit` and the charger let it (MOB-BG-009).
+    pub fn with_alarm_manager(mut self, permit: Arc<ModelPermit>) -> Self {
         self.alarm_manager = Some(None);
+        self.permit = Some(permit);
         self
     }
 
@@ -206,15 +215,40 @@ impl Scheduler {
             }
         }
         let asked_lately = self.asked.is_some_and(|(w, at)| w == week && now - at < TimeDelta::minutes(ASK_REPORT_AGAIN_MINUTES));
-        if asked_lately || self.probe.idle_seconds() < IDLE_FOR_REPORT_SECS {
+        if asked_lately {
             return;
         }
-        if failures_today(&self.conn, WEEKLY_REPORT, now.date_naive()).unwrap_or(0) >= MAX_ATTEMPTS_PER_DAY {
+        if failures_today(&self.conn, WEEKLY_REPORT, now.date_naive()).unwrap_or(0) >= MAX_ATTEMPTS_PER_DAY || !self.may_start_model_work() {
             return;
         }
         // remembered only once it reached the worker: a start's first tick has no session yet (final review I7)
         if self.notifier.weekly_report(week) {
             self.asked = Some((week, now));
+        }
+    }
+
+    /// Whether model work nobody asked for may start: the user is away for a minute, and on the phone
+    /// also MOB-BG-009. The charger is asked about last: on the phone that waits for Kotlin.
+    fn may_start_model_work(&self) -> bool {
+        let idle = self.probe.idle_seconds();
+        let Some(permit) = &self.permit else { return idle >= IDLE_FOR_REPORT_SECS };
+        let ok = |charging| self_started_work_ok(charging, permit.allows(), permit.service_running(), idle);
+        ok(true) && ok(self.probe.on_ac_power())
+    }
+
+    /// The phone's daily model work, once a day under its own key: the backup may have run without a
+    /// model (WorkManager, MOB-BG-004), and this waits for its own conditions. Not while a restore
+    /// offer waits, like the backup.
+    fn daily_model_work(&self, now: DateTime<FixedOffset>) {
+        let due = self.permit.is_some() && job_due(&self.conn, DAILY_MODEL, now.date_naive()).unwrap_or(false);
+        if !due || held(&self.conn) || !self.may_start_model_work() {
+            return;
+        }
+        // done for the day once the worker has it, as on the desktop
+        if self.notifier.maintenance() {
+            if let Err(e) = record_success(&self.conn, DAILY_MODEL, now) {
+                crate::applog::error(&format!("recording the daily model work failed: {e}"));
+            }
         }
     }
 
@@ -268,10 +302,11 @@ impl Scheduler {
         if maintenance_due(&self.conn, now.date_naive()).unwrap_or(false) && self.probe.idle_seconds() >= IDLE_FOR_MAINTENANCE_SECS && self.probe.on_ac_power()
         {
             // a held backup is no maintenance: nothing ran, and the window opens once it is answered
-            if self.run_maintenance(now) {
+            if self.run_maintenance(now) && self.permit.is_none() {
                 self.notifier.maintenance();
             }
         }
+        self.daily_model_work(now);
         self.weekly_report(now);
     }
 
@@ -442,13 +477,14 @@ mod tests {
         Rig { _tmp: tmp, vault, sched, seen, clock, probe }
     }
 
-    /// The scheduler as the phone runs it (`with_alarm_manager`).
+    /// The scheduler as the phone runs it (`with_alarm_manager`), with PLA in front.
     fn phone_rig(start: &str) -> Rig {
         let mut r = rig(start);
         let conn = open_databases(&r._tmp.path().join(".data")).unwrap().pla;
         let c = Arc::clone(&r.clock);
         r.sched = Scheduler::new(r.vault.clone(), conn, Box::new(r.seen.clone()), Box::new(Probe(Arc::clone(&r.probe))), Box::new(move || *c.lock().unwrap()))
-            .with_alarm_manager();
+            .with_alarm_manager(Arc::new(ModelPermit::phone()));
+        r.permit().set_foreground(true);
         r
     }
 
@@ -472,6 +508,9 @@ mod tests {
         fn remind(&self, title: &str, date: &str, time: &str) -> String {
             let input = TaskInput { title: title.into(), date: Some(date.into()), time: Some(time.into()), remind: Some(true), ..Default::default() };
             add_task(&self.sched.conn, &input, at("2026-10-06T08:00:00+03:00")).unwrap()
+        }
+        fn permit(&self) -> &ModelPermit {
+            self.sched.permit.as_ref().unwrap()
         }
         fn seen(&self) -> Vec<String> {
             std::mem::take(&mut *self.seen.0.lock().unwrap())
@@ -894,8 +933,9 @@ mod tests {
         fn missed(&self, _: &[DueReminder]) {}
         fn problem(&self, _: &str) {}
         fn tasks_changed(&self) {}
-        fn maintenance(&self) {
+        fn maintenance(&self) -> bool {
             *self.0.lock().unwrap() += 1;
+            true
         }
     }
 
@@ -913,6 +953,132 @@ mod tests {
         std::fs::remove_file(r._tmp.path().join(".data").join("pla.restore-offer")).unwrap();
         r.walk("2026-10-06T22:04:00+03:00");
         assert_eq!(*windows.0.lock().unwrap(), 1, "answered: the night's maintenance runs once");
+    }
+
+    /// The phone's rig with the weekly report on, due since Sunday 20:00.
+    fn phone_with_report() -> Rig {
+        let mut r = phone_rig("2026-10-11T20:01:00+03:00");
+        r.sched.weekly = Some((r.vault.join("reports/weekly"), Arc::new(Mutex::new(WeeklySchedule::default()))));
+        r
+    }
+
+    fn reports(r: &Rig) -> usize {
+        r.seen().iter().filter(|s| s.starts_with("report")).count()
+    }
+
+    #[test]
+    fn the_phone_writes_the_weekly_report_only_while_charging() {
+        // MOB-BG-009
+        let mut r = phone_with_report();
+        *r.probe.lock().unwrap() = (600, false);
+        r.walk("2026-10-11T20:05:00+03:00");
+        assert_eq!(reports(&r), 0, "on battery");
+        *r.probe.lock().unwrap() = (600, true);
+        r.walk("2026-10-11T20:10:00+03:00");
+        assert_eq!(reports(&r), 1, "plugged in: asked for once");
+    }
+
+    #[test]
+    fn the_phones_report_needs_the_permit_and_a_quiet_minute_or_the_service() {
+        // MOB-BG-009
+        let mut r = phone_with_report();
+        *r.probe.lock().unwrap() = (600, true);
+        r.permit().set_foreground(false);
+        r.at("2026-10-11T20:01:00+03:00");
+        assert_eq!(reports(&r), 0, "behind, without the service");
+        r.permit().set_foreground(true);
+        *r.probe.lock().unwrap() = (10, true);
+        r.at("2026-10-11T20:01:30+03:00");
+        assert_eq!(reports(&r), 0, "the user is typing");
+        r.permit().set_service(true);
+        r.at("2026-10-11T20:02:00+03:00");
+        assert_eq!(reports(&r), 1, "the service carries it");
+    }
+
+    #[test]
+    fn the_desktop_report_does_not_ask_for_power() {
+        let mut r = rig("2026-10-11T20:01:00+03:00");
+        r.sched.weekly = Some((r.vault.join("reports/weekly"), Arc::new(Mutex::new(WeeklySchedule::default()))));
+        *r.probe.lock().unwrap() = (90, false);
+        r.at("2026-10-11T20:01:00+03:00");
+        assert_eq!(reports(&r), 1, "a laptop on battery writes it as before");
+    }
+
+    #[test]
+    fn the_phones_daily_model_work_waits_for_its_own_conditions() {
+        // MOB-BG-009: the backup of WorkManager (or of the start) does not use up the day's model work
+        let mut r = phone_rig("2026-10-06T09:00:00+03:00");
+        let windows = Windows::default();
+        r.sched.notifier = Box::new(windows.clone());
+        *r.probe.lock().unwrap() = (600, false);
+        let report = crate::headless::run_pending_jobs(&r.sched.conn, &r.vault, None, at("2026-10-06T09:00:00+03:00")).unwrap();
+        assert_eq!(report.maintenance, "done");
+        assert!(r.vault.join(".pla/backup/pla-2026-10-06.db").exists());
+        r.walk("2026-10-06T09:05:00+03:00");
+        assert_eq!(*windows.0.lock().unwrap(), 0, "on battery");
+        *r.probe.lock().unwrap() = (600, true);
+        r.walk("2026-10-06T09:10:00+03:00");
+        assert_eq!(*windows.0.lock().unwrap(), 1, "plugged in the same day: once");
+        r.at("2026-10-07T09:00:00+03:00");
+        r.walk("2026-10-07T09:05:00+03:00");
+        assert!(r.vault.join(".pla/backup/pla-2026-10-07.db").exists());
+        assert_eq!(*windows.0.lock().unwrap(), 2, "the next day's backup and model work: still once a day");
+    }
+
+    #[test]
+    fn the_phones_daily_model_work_waits_for_a_restore_offer() {
+        let mut r = phone_rig("2026-10-06T09:00:00+03:00");
+        let windows = Windows::default();
+        r.sched.notifier = Box::new(windows.clone());
+        let offer = r._tmp.path().join(".data").join("pla.restore-offer");
+        std::fs::write(&offer, r#"{"backup":null,"damaged":false}"#).unwrap();
+        *r.probe.lock().unwrap() = (600, true);
+        r.walk("2026-10-06T09:02:00+03:00");
+        assert_eq!(*windows.0.lock().unwrap(), 0, "the database may be replaced");
+        std::fs::remove_file(offer).unwrap();
+        r.walk("2026-10-06T09:04:00+03:00");
+        assert_eq!(*windows.0.lock().unwrap(), 1);
+    }
+
+    #[test]
+    fn daily_model_work_that_reached_no_worker_is_asked_for_again() {
+        // `Seen` has no worker behind it: its `maintenance` says so
+        let mut r = phone_rig("2026-10-06T09:00:00+03:00");
+        *r.probe.lock().unwrap() = (600, true);
+        r.at("2026-10-06T09:00:00+03:00");
+        let windows = Windows::default();
+        r.sched.notifier = Box::new(windows.clone());
+        r.at("2026-10-06T09:00:30+03:00");
+        assert_eq!(*windows.0.lock().unwrap(), 1);
+    }
+
+    /// Counts how often the phone was asked whether it charges.
+    struct Asked(u64, Arc<Mutex<usize>>);
+    impl SystemProbe for Asked {
+        fn idle_seconds(&self) -> u64 {
+            self.0
+        }
+        fn on_ac_power(&self) -> bool {
+            *self.1.lock().unwrap() += 1;
+            false
+        }
+    }
+
+    #[test]
+    fn the_phone_is_asked_for_its_charge_last() {
+        // the question crosses into Kotlin and waits; the scheduler ticks every 30 s
+        let mut r = phone_with_report();
+        let asked = Arc::new(Mutex::new(0));
+        r.sched.probe = Box::new(Asked(10, Arc::clone(&asked)));
+        r.at("2026-10-11T20:01:00+03:00");
+        assert_eq!(*asked.lock().unwrap(), 0, "the user is typing");
+        r.sched.probe = Box::new(Asked(90, Arc::clone(&asked)));
+        r.permit().set_foreground(false);
+        r.at("2026-10-11T20:01:30+03:00");
+        assert_eq!(*asked.lock().unwrap(), 0, "the permit is closed");
+        r.permit().set_foreground(true);
+        r.at("2026-10-11T20:02:00+03:00");
+        assert!(*asked.lock().unwrap() > 0);
     }
 
     #[test]

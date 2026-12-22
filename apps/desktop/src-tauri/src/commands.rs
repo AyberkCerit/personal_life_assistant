@@ -300,7 +300,7 @@ pub(crate) fn start_session(
     }
     // MOB-NTF-007: on the phone AlarmManager shows the reminders, the scheduler only follows them
     if cfg!(target_os = "android") {
-        scheduler = scheduler.with_alarm_manager();
+        scheduler = scheduler.with_alarm_manager(crate::permit::shared());
     }
     let pending = scheduler.pending();
     let scheduler = scheduler.spawn(std::time::Duration::from_secs(30));

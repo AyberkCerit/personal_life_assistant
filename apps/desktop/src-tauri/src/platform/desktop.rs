@@ -67,12 +67,19 @@ pub fn parse_power_supply_online(entries: &[(String, String)]) -> bool {
 }
 
 /// When the PLA window last saw the user (key, pointer or wheel), sent by the UI as `user_active`.
-/// Off Windows this is what idle time is measured from; Windows asks the OS and ignores it.
+/// Off Windows (and on the phone) this is what idle time is measured from; Windows asks the OS and
+/// ignores it.
 static LAST_ACTIVE: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
 
 /// The UI saw the user: off Windows, idle time starts again from now.
 pub fn mark_user_active() {
     *LAST_ACTIVE.lock().expect("last active lock") = Some(std::time::Instant::now());
+}
+
+/// Seconds since `mark_user_active`, counted from the first call when the UI has not reported yet.
+pub(super) fn seconds_since_active() -> u64 {
+    let mut last = LAST_ACTIVE.lock().expect("last active lock");
+    last.get_or_insert_with(std::time::Instant::now).elapsed().as_secs()
 }
 
 #[cfg(windows)]
@@ -109,8 +116,7 @@ impl SystemProbe for DesktopProbe {
     /// idle time: someone working in another program for five minutes counts as away, and the
     /// daily maintenance may run then (on mains power only).
     fn idle_seconds(&self) -> u64 {
-        let mut last = LAST_ACTIVE.lock().expect("last active lock");
-        last.get_or_insert_with(std::time::Instant::now).elapsed().as_secs()
+        seconds_since_active()
     }
 
     /// Linux: `/sys/class/power_supply` (see `parse_power_supply_online`); elsewhere assumed.

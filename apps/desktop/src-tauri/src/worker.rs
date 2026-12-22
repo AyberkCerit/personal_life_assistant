@@ -396,6 +396,7 @@ type ReportListener = Box<dyn Fn(pla_core::report::Week, &ReportOutcome) + Send>
 
 type Notify = Box<dyn Fn(&WorkerStatus) + Send>;
 type Clock = Box<dyn Fn() -> DateTime<FixedOffset> + Send>;
+type MemoryWriter = Box<dyn Fn(&Connection) -> bool + Send>;
 type ExtractorFactory = Box<dyn Fn(pla_core::llm::ServerConfig) -> Box<dyn Extractor + Send> + Send>;
 
 pub struct Worker {
@@ -434,6 +435,8 @@ pub struct Worker {
     resume_after_quiet: bool,
     /// Memory files PLA writes are its own: the watcher must not take them for the user's edits.
     self_writes: Option<Arc<crate::watcher::SelfWrites>>,
+    /// Whether this device writes the memory files; `None`: `writes_memory` answers.
+    memory_writer: Option<MemoryWriter>,
     /// The model file the extractor runs, when known: on the phone a missing one closes the permit.
     model_file: Option<std::path::PathBuf>,
     /// Hears that the phone should start its foreground service (`ModelPermit::wants_service`).
@@ -470,6 +473,7 @@ impl Worker {
             last_answer: None,
             resume_after_quiet: false,
             self_writes: None,
+            memory_writer: None,
             model_file: None,
             on_runtime_wanted: None,
             status: WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false },
@@ -520,6 +524,12 @@ impl Worker {
 
     pub fn with_self_writes(mut self, own: Arc<crate::watcher::SelfWrites>) -> Self {
         self.self_writes = Some(own);
+        self
+    }
+
+    /// Who writes the memory files, instead of the devices' own agreement (`writes_memory`).
+    pub fn with_memory_writer(mut self, writer: MemoryWriter) -> Self {
+        self.memory_writer = Some(writer);
         self
     }
 
@@ -994,6 +1004,9 @@ impl Worker {
     /// the next maintenance, as the notes stay unread).
     fn infer(&mut self, cache_path: &std::path::Path) {
         use pla_core::recall::infer;
+        if !self.writes_memory() {
+            return; // with sync one device keeps the memory files (MOB-SYN-011)
+        }
         if self.status.paused {
             return; // background AI paused (FR-SCH-014)
         }
@@ -1211,15 +1224,11 @@ impl Worker {
         }
     }
 
-    /// Whether this device writes the memory files: always without sync, else `sync::writer`.
     fn writes_memory(&self) -> bool {
-        if !pla_core::sync::outbox::is_enabled(&self.conn).unwrap_or(false) {
-            return true;
+        match &self.memory_writer {
+            Some(writer) => writer(&self.conn),
+            None => writes_memory(&self.conn, &self.vault.root, (self.clock)()),
         }
-        let Ok(device) = crate::commands::app_root().and_then(|root| pla_core::device::Device::load_or_create(&root).map_err(|e| e.to_string())) else {
-            return true;
-        };
-        pla_core::sync::writer::is_writer(&self.conn, &self.vault.root, &device, (self.clock)()).unwrap_or(true)
     }
 
     fn model_state(&self) -> ModelState {
@@ -1233,6 +1242,17 @@ impl Worker {
     fn publish(&self) {
         (self.notify)(&self.status);
     }
+}
+
+/// Whether this device writes the memory files: always without sync, else `sync::writer`.
+pub(crate) fn writes_memory(conn: &Connection, vault_root: &std::path::Path, now: DateTime<FixedOffset>) -> bool {
+    if !pla_core::sync::outbox::is_enabled(conn).unwrap_or(false) {
+        return true;
+    }
+    let Ok(device) = crate::commands::app_root().and_then(|root| pla_core::device::Device::load_or_create(&root).map_err(|e| e.to_string())) else {
+        return true;
+    };
+    pla_core::sync::writer::is_writer(conn, vault_root, &device, now).unwrap_or(true)
 }
 
 fn describe(conn: &Connection, item: &ItemRef) -> Option<AddedItem> {
@@ -1523,6 +1543,28 @@ mod tests {
         assert_eq!(sources, ["notes/butce.md", "notes/tez.md"], "a line only from the note that says it");
         assert!(lines.iter().all(|e| e.kind == pla_core::recall::Kind::Inferred));
         assert_eq!(task_count(&data), 0, "the inference never writes records");
+        handle.shutdown();
+    }
+
+    #[test]
+    fn a_device_that_is_not_the_writer_infers_nothing() {
+        // MOB-SYN-011: two devices writing the State file would leave a sync conflict copy
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let data = tmp.path().join(".data");
+        let dbs = open_databases(&data).unwrap();
+        let (rel, text) = ("notes/tez.md", "# Tez\n\nTezin ikinci bölümünü yazıyorum.");
+        std::fs::write(vault.root.join(rel), text).unwrap();
+        pla_core::index::index_note(&dbs.cache, rel, text, Local::now().timestamp_millis() - 86_400_000, text.len() as i64).unwrap();
+        let memory = vault.root.join("memory");
+        let files = || std::fs::read_dir(&memory).map_or(0, |d| d.count());
+        let before = files();
+        let calls = Arc::new(Mutex::new(0));
+        let handle = Worker::new(vault, dbs.pla, Some(Box::new(States(Arc::clone(&calls)))), Box::new(|_| {})).with_memory_writer(Box::new(|_| false)).spawn();
+        handle.send(Command::Infer { cache_path: data.join("cache.db") });
+        settle(&handle);
+        assert_eq!(*calls.lock().unwrap(), 0, "the model is not asked");
+        assert_eq!(files(), before, "no memory file is written");
         handle.shutdown();
     }
 

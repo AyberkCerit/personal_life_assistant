@@ -66,18 +66,23 @@ pub fn undo_item(state: State<AppState>, kind: String, id: String) -> Result<(),
         let guard = state.session.lock().expect("session lock");
         let Some(session) = guard.as_ref() else { return Err(crate::commands::NO_VAULT.into()) };
         let db = session.db.lock().expect("db lock");
-        return undo_memory(&session.vault, &db, &id, &state.self_writes).map_err(ue);
+        let writer = crate::worker::writes_memory(&db, &session.vault.root, now());
+        return undo_memory(&session.vault, &db, &id, &state.self_writes, writer);
     }
     with_db(&state, |db| undo(db, &kind, &id))
 }
 
-fn undo_memory(vault: &pla_core::vault::Vault, db: &Connection, id: &str, own: &crate::watcher::SelfWrites) -> Result<(), pla_core::recall::RecallError> {
+/// `not_writer` when another device writes the memory files (MOB-SYN-011): nothing is changed here.
+fn undo_memory(vault: &pla_core::vault::Vault, db: &Connection, id: &str, own: &crate::watcher::SelfWrites, writer: bool) -> Result<(), String> {
+    if !writer {
+        return Err(own_code("not_writer", "", ""));
+    }
     let wrote = |rel: &str| {
         if let Ok(text) = std::fs::read_to_string(vault.root.join(rel)) {
             own.record_text(rel, &text);
         }
     };
-    pla_core::recall::undo(vault, db, id, now(), crate::notify::ui_language(), &wrote).map(drop)
+    pla_core::recall::undo(vault, db, id, now(), crate::notify::ui_language(), &wrote).map(drop).map_err(ue)
 }
 
 fn undo(db: &mut Connection, kind: &str, id: &str) -> Result<(), tasks::TaskError> {
@@ -185,11 +190,15 @@ mod tests {
         let said = Proposal { text: "Kahveyi sütsüz içer.".into(), topic: "kahve".into(), role: Role::About, person: None, kind: Kind::Said, source: None };
         let id = apply(&vault, &db, &[Change::Add(said)], now(), lang, &|_| {}).unwrap()[0].id.clone();
         let own = crate::watcher::SelfWrites::new();
-        undo_memory(&vault, &db, &id, &own).unwrap();
+        let memory = tmp.path().join("memory");
+        let about = memory.join(Role::About.file_name(lang));
+        let before = std::fs::read_to_string(&about).unwrap();
+        assert_eq!(undo_memory(&vault, &db, &id, &own, false), Err("not_writer||".into()), "MOB-SYN-011: another device writes the memory");
+        assert_eq!(std::fs::read_to_string(&about).unwrap(), before);
+        undo_memory(&vault, &db, &id, &own, true).unwrap();
         let (state, reason): (String, String) =
             db.query_row("SELECT state, reason FROM memory_entry WHERE id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
         assert_eq!((state.as_str(), reason.as_str()), ("rejected", "undone"));
-        let memory = tmp.path().join("memory");
         let archive = std::fs::read_to_string(memory.join(Role::Archive.file_name(lang))).unwrap();
         let rejected = archive.split(&format!("## {}\n", if lang == pla_core::lang::Lang::Tr { "Reddedilenler" } else { "Rejected" })).nth(1).unwrap_or("");
         assert!(rejected.contains("Kahveyi sütsüz içer."), "{archive}");

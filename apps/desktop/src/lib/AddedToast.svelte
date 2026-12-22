@@ -2,7 +2,7 @@
   import { onMount } from "svelte";
   import { api, type AddedItem } from "./api";
   import { ToastQueue, toastLabel, type Toast } from "./toasts";
-  import { lang, t, type Key } from "./i18n";
+  import { failure, lang, splitError, t, type Failure, type Key } from "./i18n";
   import { APP_VERSION, canReport, reportMail } from "./report";
   import { KINDS, type MetricKind } from "./metrics";
   import { fade, fly } from "svelte/transition";
@@ -14,7 +14,8 @@
 
   const SHOW_MS = 10_000; // decision 4 (FR-EXT-015: at least 8 s)
   const MAX_VISIBLE = 3;
-  let { onChanged }: { onChanged: () => void } = $props();
+  /** `onRefused`: another device writes the memory, so Undo did nothing here (MOB-SYN-011). */
+  let { onChanged, onRefused }: { onChanged: () => void; onRefused: (e: Failure) => void } = $props();
   let shown = $state<Toast<AddedItem>[]>([]);
   let hidden = $state(0);
   const queue = new ToastQueue<AddedItem>(SHOW_MS, MAX_VISIBLE, undefined, undefined, () => {
@@ -26,6 +27,9 @@
     queue.dismiss(toast.key);
     try {
       await api.undoItem(toast.item.kind, toast.item.id);
+    } catch (e) {
+      if (splitError(String(e)).code !== "not_writer") throw e;
+      onRefused(failure(e, "toast"));
     } finally {
       onChanged();
     }

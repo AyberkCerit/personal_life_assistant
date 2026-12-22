@@ -42,6 +42,7 @@
   import TabBar from "./lib/mobile/TabBar.svelte";
   import MarkdownToolbar from "./lib/mobile/MarkdownToolbar.svelte";
   import { KeyboardWatch } from "./lib/keyboard";
+  import { ACTIVITY_EVENTS, activityReporter } from "./lib/activity";
   import type { MdAction } from "./lib/mdToolbar";
   import TodayTasks from "./lib/mobile/TodayTasks.svelte";
   import NotesTab from "./lib/mobile/NotesTab.svelte";
@@ -595,14 +596,21 @@
       history.replaceState(null, ""); // the base entry: back from here leaves the preview
       window.addEventListener("popstate", onPop);
     }
+    // The backend cannot see touches, so the page tells it: work PLA starts by itself waits for a
+    // minute untouched (MOB-BG-009). Coming to the front counts as a touch.
+    const userActive = () => void api.userActive().catch(() => {});
+    const active = activityReporter(userActive);
+    for (const name of ACTIVITY_EVENTS) window.addEventListener(name, active, { capture: true, passive: true });
     // The phone may end PLA at any time once it is in the background: what was typed is saved
     // then, and a new day or files changed meanwhile are picked up when it comes back.
     const visibility = () => {
+      if (document.visibilityState === "visible") userActive(); // before the model permit opens
       // the model runs on the phone only while PLA is in front or its service runs (İK-19)
       void api.runtimeForeground(document.visibilityState === "visible").catch(() => {});
       if (document.visibilityState === "hidden") void editor?.flush().catch((e) => (error = failure(e)));
       else if (vaultPath && lostVault === null) void resume();
     };
+    if (document.visibilityState === "visible") userActive();
     void api.runtimeForeground(document.visibilityState === "visible").catch(() => {});
     document.addEventListener("visibilitychange", visibility);
     const captures = () => document.visibilityState === "visible" && void takeCaptures();
@@ -627,6 +635,7 @@
       document.removeEventListener("visibilitychange", captures);
       window.visualViewport?.removeEventListener("resize", measureKeyboard);
       window.removeEventListener("resize", measureKeyboard);
+      for (const name of ACTIVITY_EVENTS) window.removeEventListener(name, active, { capture: true });
       void unTree.then((f) => f());
       void unTasks.then((f) => f());
       void unAdded.then((f) => f());
@@ -752,7 +761,7 @@
       {/if}
     </main>
     {#if !keyboard}<TabBar {tabs} active={screen.tab} {assistantName} onSelect={selectTab} />{/if}
-    <AddedToast onChanged={() => tasksVersion++} />
+    <AddedToast onChanged={() => tasksVersion++} onRefused={(e) => (error = e)} />
   </div>
 {/if}
 {#if quickOpen && !wizard}
