@@ -200,6 +200,8 @@ Yazar cihaz günlerce kapalı kalabilir; telefon söyleneni o sürede unutmuş g
 
 ### Task 6.6: Anlamsal arama ölçümü (kapı)
 
+> **Durum (2026-12-22):** (a) bitti, [PR 84](https://github.com/AyberkCerit/personal_life_assistant/pull/84). Anlamsal arama elenmedi: ortak kök taşımayan 20 soruda hibrit + bağ 20/20, kelime + bağ 0/20; günlük 20 soruda 20/20 ve 16/20; eski 22 vakada gerileme yok. (b) telefon ölçümü 5.12 bitince yapılır, 6.7 kararı onu bekler. Ayrıntı ve soru kelimelerini 5 harfe kesme fikri `research/retrieval-eval/RESULTS.md`'de (43142b8); o fikir uygulanmadan önce yeni, daha önce kullanılmamış sorularla doğrulanmalı.
+
 Kod yazmadan önce iki soru: telefonda ek değer var mı, telefon kaldırıyor mu. Ölçütler ölçümden önce sabitlenir.
 
 **Files:** Modify `crates/pla-core/tests/retrieval/vault.json` (yeni vakalar), `examples/retrieval_eval.rs` (kategori bazında özet); Create `research/mobile-spike/m6-embed.py`; sonuçlar `research/retrieval-eval/RESULTS.md` ve `research/mobile-spike/RESULTS.md`.
