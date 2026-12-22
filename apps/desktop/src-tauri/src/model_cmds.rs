@@ -200,7 +200,7 @@ pub fn model_download_start(app: AppHandle, state: State<AppState>, confirmed_me
                     crate::notify::model_ready(&done_app);
                 }
                 // owner decision A: the embedding model follows the language model
-                if crate::memory_cmds::model_file().is_none() {
+                if crate::memory_cmds::semantic_enabled() && crate::memory_cmds::model_file().is_none() {
                     let _ = crate::memory_cmds::start_download(&done_app);
                 }
             },

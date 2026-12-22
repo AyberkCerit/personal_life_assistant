@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SECTIONS, WEEKDAYS, attempt, backupDay, backupLine, describeError, longDay, offerText, reportLine, settingsError, trapIndex } from "./settings";
+import { SECTIONS, WEEKDAYS, attempt, backupDay, backupLine, describeError, longDay, memoryCardShown, offerText, reportLine, settingsError, trapIndex } from "./settings";
 import { errorText } from "./i18n";
 
 describe("settings screen", () => {
@@ -85,5 +85,23 @@ describe("restore (FR-BKP-004/005/008, FR-LOG-007)", () => {
     expect(offerText({ backup: "pla-2026-10-05.db", damaged: false })).toEqual({ key: "restore.missing", day: "2026-10-05", canRestore: true });
     expect(offerText({ backup: "pla-2026-10-05.db", damaged: true })).toEqual({ key: "restore.damaged", day: "2026-10-05", canRestore: true });
     expect(offerText({ backup: null, damaged: true })).toEqual({ key: "restore.damagedNone", day: "", canRestore: false });
+  });
+});
+
+describe("the search model's card", () => {
+  const on = { available: true };
+  it("is hidden where semantic search is off", () => {
+    expect(memoryCardShown({ available: false }, true, true)).toBe(false);
+    expect(memoryCardShown({ available: false }, false, true)).toBe(false);
+  });
+  it("otherwise shows as before: not without a status, not on a phone without its language model", () => {
+    expect(memoryCardShown(null, false, true)).toBe(false);
+    expect(memoryCardShown(on, false, false)).toBe(true);
+    expect(memoryCardShown(on, false, true)).toBe(true);
+    expect(memoryCardShown(on, true, true)).toBe(true);
+    expect(memoryCardShown(on, true, false)).toBe(false);
+  });
+  it("has its own words for a download refused while it is off", () => {
+    expect(settingsError("semantic_off||")).toMatchObject({ key: "settings.error.semantic_off" });
   });
 });

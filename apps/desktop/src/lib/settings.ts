@@ -11,7 +11,13 @@ export function trapIndex(current: number, count: number, shift: boolean): numbe
   return (current + (shift ? count - 1 : 1)) % count;
 }
 
-const OWN_CODES = ["not_removed", "not_found", "model_busy", "invalid_setting", "no_vault", "download_running", "missing", "vault_lost"];
+const OWN_CODES = ["not_removed", "not_found", "model_busy", "invalid_setting", "no_vault", "download_running", "semantic_off", "missing", "vault_lost"];
+
+/** Settings > AI shows the search model's card where semantic search runs; a phone without its
+ *  language model has no use for it yet (Task 3.2). */
+export function memoryCardShown(status: { available: boolean } | null, phone: boolean, modelInstalled: boolean): boolean {
+  return status !== null && status.available && !(phone && !modelInstalled);
+}
 
 /** Reads the commands' `<code>|<path>|<reason>` errors; folder errors share the wizard's texts. */
 export function settingsError(err: string): { key: Key; path: string; reason: string; reasonKey?: Key } {
