@@ -81,7 +81,7 @@ kullanımıyla gösterdi. `m6-phone` iki kez koşuldu, iki jsonl bayt bayt aynı
 
 40 yeni vaka ve gereken 28 not, arama kodunu ve yöntemini görmeyen bir alt agent'a yazdırıldı ve hiçbir
 sonuç görülmeden commit'lendi (`2e5f541`, `test(recall): freeze the phone retrieval cases`). Sonuçtan sonra
-ne vakalar ne arama değişti. Yanlış bir vaka bulunmadı.
+ne vakalar ne arama değişti. Açıkça yanlış bir vaka bulunmadı; üçü tartışmalı (Sınırlar'da), yine de sayıldı.
 
 - **Başka sözle** (`paraphrase`, 20: 14 TR, 6 EN): soru, cevabı tutan notla ortak kök taşımaz ("kalorifer" ↔
   "petek", "guarantee" ↔ "warranty").
@@ -102,8 +102,8 @@ yazılmıştı.
 Süre soru vektörünü içermez. Başka sözle vakaları dile göre: kelime modları TR 0/14, EN 0/6; hibrit
 modlar TR 14/14, EN 6/6.
 
-Cevabı olmayan sorularda bulunacak olgu yok, bu yüzden "geçti/kaldı" bir şey söylemez. Bu vakalarda gerileme,
-modelin boşuna daha çok metin okumasıdır: bulunan token ve kaynak not sayısı.
+Cevabı olmayan sorularda bulunacak olgu yok, bu yüzden "geçti/kaldı" bir şey söylemez. Onun yerine modelin
+ne kadar metin okuduğu yazıldı: bulunan token ve kaynak not sayısı.
 
 | Mod | `none` vakaları | Ort. bulunan token | Ort. kaynak not |
 | --- | --- | --- | --- |
@@ -137,16 +137,33 @@ Kayıp yok. İki modda da bulunamayan tek vaka eski `linked-iha-rapor` (iki adı
 anlatıldı). Başka sözle vakalarının ikisinde de kaçan yok; kelime + bağın kaçırdıkları iki türlü:
 
 - **Hiçbir not bulunmadı** (20 vakanın 10'u; örneğin `para-kalorifer`, `para-araba-tamir`,
-  `para-bread-oven`): dolgu kelimeleri dışında sorunun hiçbir kelimesi hiçbir notta yok, kaynak listesi boş. Tohum not olmayınca bağ
-  genişletmesi de çalışmaz.
+  `para-bread-oven`): dolgu kelimeleri dışında hiçbir notta sorunun bir kelimesiyle başlayan kelime yok, kaynak
+  listesi boş. Notta aynı kök geçse bile soru daha uzun çekimliyse tutmaz (`para-tez-ofis`: "ofiste" ↔ "Ofis").
+  Tohum not olmayınca bağ genişletmesi de çalışmaz.
 - **İlgisiz notlar bulundu** (kalan 10): ortak bir kelime yanlış notu getirdi. `para-hayvan` "birlikte"
   yüzünden Skywalker X8'i, `para-curuk` "hekim" yüzünden kan tahlilini, `para-kenara-para` "para" yüzünden
   halı saha notunu, `para-maas` "zaman" yüzünden günlükleri buldu.
 
 Günlük kategorideki 4 kazanç anlamla değil **ekle** ilgili. Kelime araması sorunun kelimesini önek olarak
 arar, soru notun kelimesinden uzun çekimliyse tutmaz: "sahibinin" ↔ "sahibi", "vitaminim" ↔ "vitamini",
-"internetin / taahhüdü" ↔ "internet / taahhüt", "asicste" ↔ "Asics'te". Bu tür kaçaklar bir model olmadan,
-kök bulmayla da kapanabilir; denenmedi.
+"internetin / taahhüdü" ↔ "internet / taahhüt", "asicste" ↔ "Asics'te".
+
+### Model olmadan ne kadarı kapanır (sonuçlardan sonra denendi)
+
+Bağımsız denetim, sorunun kelimelerini ilk 5 (ya da 4) harfe kesip aynı vakaları modelsiz koştu. Kelime + bağ:
+
+| Soru kelimesi | Bağlı | Doğrudan | Başka sözle | Günlük | `none`: token |
+| --- | --- | --- | --- | --- | --- |
+| tam (bugünkü kod) | 10/12 | 10/10 | 0/20 | 16/20 | 802 |
+| ilk 5 harf | 12/12 | 10/10 | 0/20 | 20/20 | 873 |
+| ilk 4 harf | 12/12 | 10/10 | 0/20 | 20/20 | 1108 |
+
+Kelime + bağ iki kesimde de hiçbir vaka kaybetmedi. Yani başka sözle dışındaki bütün kazançlara 334 MB'lık
+model olmadan da ulaşılıyor; bu vakalarda modelin kendi katkısı başka sözle sorulan 20 sorudur. Bağsız modlarda
+kayıp var: 5 harfte kelime 1, hibrit 2 bağlı vaka kaybetti.
+
+Bu deneme sonuçlar görüldükten sonra, aynı vakalarda ve geçici bir kopyada yapıldı; kodda yok. Kullanılacaksa
+önce yeni vakalarda ayrıca ölçülmeli.
 
 ## Karar ölçütünün ilk satırı
 
@@ -157,20 +174,24 @@ kök bulmayla da kapanabilir; denenmedi.
 | `paraphrase`'da en az 4 vaka fazla | 20 fazla (0/20 → 20/20) | geçti |
 | `plain`'de gerileme yok | 16/20 → 20/20, kayıp 0 | geçti |
 | eski 22 vakada gerileme yok | 20/22 → 21/22, kayıp 0 | geçti |
-| `none`'da gerileme yok | token 802 → 1599 (yaklaşık 2 kat), kaynak not 7,2 → 13,0; 6 vakanın 5'inde token arttı | **okumaya bağlı** |
+| `none`'da gerileme yok | token 802 → 1599 (yaklaşık 2 kat), kaynak not 7,2 → 13,0; 6 vakanın 5'inde token arttı | **tanıma bağlı** |
 
-`none` satırı iki türlü okunabiliyor ve karar buna bağlı:
+Plan, `none` vakaları için "gerileme"nin ne olduğunu tanımlamadı. Token ve kaynak not ölçüsünü, ölçütler
+sabitlendikten sonra, ölçüm görevini veren koordinatör ajan görev metninde belirledi; yani önceden kaydedilmiş bir ölçüt
+değil. İki okuma da mümkün ve karar buna bağlı:
 
-1. **Gerileme = boşuna okunan metin** (yukarıdaki tanım). Artış küçük değil, iki kat. Koşul tutmuyor, satır
-   geçmiyor: karar **"kaldır"**, telefon ölçümü (b) koşulmaz.
-2. **Gerileme = geçen bir vakanın kalması.** `none` vakası kalamaz, koşul kendiliğinden tutuyor. Satır geçer;
-   (b) hâlâ ölçülmelidir, tek başına "telefona koy" demek değildir.
+- **Gerileme = boşuna okunan metin.** Token iki katına çıktı, koşul tutmuyor, satır geçmiyor: karar
+  **"kaldır"**, telefon ölçümü (b) koşulmaz. Aynı ölçü öbür satırlara uygulansaydı `plain` (745 → 1649 token)
+  ve eski 22 vaka (1350 → 1521) da geçmezdi; onlar geçen vaka sayısıyla değerlendirildi.
+- **Gerileme = geçen bir vakanın kalması.** `none` vakası kalamaz, koşul kendiliğinden tutuyor, satır geçiyor.
+  (b) hâlâ ölçülmelidir; bu tek başına "telefona koy" demek değildir.
 
-Tanımlı ölçü token ve kaynak not olduğu için satırın düz okunuşu birincisidir. Buna karşı bilinmesi gereken:
-bu artış yeni değil. `none` vakaları yazıldığında da aynıydı (600 → 1349, `research/memory-eval/RESULTS.md`),
-yani birinci okumada hibrit arama bu satırı kalite ne olursa olsun geçemezdi. Nedeni de `none`'a özgü değil:
-vektör araması ne kadar uzak olursa olsun en yakın 20 parçayı getirir, bu yüzden hibrit her soruda yaklaşık 12
-not okutur (Günlük vakalarda da 745 → 1649 token). Fazla metnin yanlış cevaba yol açıp açmadığı ölçülmedi.
+Token artışı yeni değil: `none` vakaları yazıldığında da vardı (600 → 1349, `research/memory-eval/RESULTS.md`).
+Nedeni bugünkü kod: vektör araması, ne kadar uzak olursa olsun hep en yakın 20 parçayı getirir, bu yüzden
+hibrit hemen her soruda yaklaşık 12 not okutur. Bu, hibrit aramanın değişmez bir özelliği değil; bir uzaklık
+sınırı artışı azaltabilir. Ama temiz bir sınır zor görünüyor: `none` sorularında en yakın parçanın uzaklığı
+0,56–0,77, başka sözle vakalarında doğru notunki 0,45–0,71; aralıklar çakışıyor. Fazla metnin yanlış cevaba
+yol açıp açmadığı ölçülmedi.
 
 Hangi okumanın geçerli olduğuna Ayberk karar verir. O zamana kadar (b) koşulmaz.
 
@@ -178,11 +199,17 @@ Hangi okumanın geçerli olduğuna Ayberk karar verir. O zamana kadar (b) koşul
 
 - Vakaları ve notları bir yapay zekâ yazdı; gerçek bir vault'tan ve gerçek sorulardan gelmiyorlar.
 - Sayılar küçük: kategori başına 10–20 vaka, 6 `none`.
-- Başka sözle vakaları tanım gereği kelime aramasının bulamayacağı sorular. 0/20 beklenen sonuçtur ve gerçek
-  kullanımda bu tür soruların ne sıklıkta sorulduğunu söylemez.
-- 20/20 kolay bir vault'ta alındı: üretilmemiş 64 not ve birbirine benzeyen 300 günlük var, hibrit arama ise
-  12 parça getiriyor. Doğru not, hibrit + bağın başka sözle vakalarında 9 kez birinci, 8 kez ikinci, 3 kez 4–6. sıradaydı.
-  2 000 notluk bir vault'ta daha çok rakip olur, oran düşebilir.
+- Başka sözle vakaları kelime aramasının bulamayacağı biçimde yazıldı: `para-maas` dışında hiçbirinde soru,
+  notuyla ilk 4 harfi aynı olan bir kelime paylaşmıyor. 0/20 beklenen sonuçtur; "en az 4 fazla" koşulu da
+  gerçekte "hibrit 20 vakanın en az 4'ünü buluyor mu" diye sordu. Bu tür soruların gerçek kullanımda ne sıklıkta
+  sorulduğu bilinmiyor.
+- Üç başka sözle vakası tartışmalı: `para-maas` ("zaman" ↔ "zamanlı" ortak kök), `para-gram` ("gram" ↔ "g")
+  ve `para-evlilik` ("kız kardeşim" ↔ "ablam"). Hepsi sayıldı; onlarsız sonuç 0/17 → 17/17, `plain` aynı.
+- Vault küçük: üretilmemiş 64 not ve birbirine benzeyen 300 günlük. 20/20 yine de çok parça okunmasından gelmiyor:
+  yalnız vektör sıralamasında doğru not başka sözle vakalarının 19'unda birinci, birinde ikinci. Denetim 183
+  not daha ekleyince başka sözle ve günlük 20/20 kaldı. 2 000 notluk bir vault ölçülmedi.
+- İki katlık okuma maliyeti vault'un boyuna bağlı: aynı 183 notla `none` 1468 → 1768 token oldu (1,2 kat), çünkü
+  kelime araması da daha çok ilgisiz not buldu.
 - Ölçülen, olgunun bağlama girmesidir; modelin doğru cevap vermesi değil. Telefonda fazladan ~750 token'ın
   okunma süresi de ölçülmedi.
 - Bağlı notlar yalnız eski 12 vakada sınanıyor. 40 yeni vakada bağ hiçbir modda sonuç değiştirmedi.
