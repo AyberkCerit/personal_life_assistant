@@ -7,8 +7,8 @@
 //! With PLA_LLAMA_SERVER and PLA_EMBED_MODEL set (EmbeddingGemma) it measures the hybrid search too;
 //! without them, keywords alone.
 //! Results: `research/retrieval-eval/results/<label>.jsonl`, and a summary per category. A `none`
-//! case has no fact to find, so it never fails: there a regression means more to read for nothing
-//! (found tokens, source notes), and those cases have a table of their own.
+//! case has no fact to find, so it never fails; those cases have a table of their own, with how much
+//! the model is given to read (found tokens, source notes).
 
 #[path = "memory_fixture/mod.rs"]
 mod memory_fixture;
@@ -58,6 +58,9 @@ fn score<'a>(rows: impl Iterator<Item = &'a Row<'a>>) -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(flag) = std::env::args().skip(1).find(|a| a.starts_with('-') && a != "--no-memory" && !a.starts_with("--fixture=")) {
+        return Err(format!("unknown flag {flag}; usage: retrieval_eval <label> [--no-memory] [--fixture=<vault.json>]").into());
+    }
     let with_memory = !std::env::args().any(|a| a == "--no-memory");
     let label = std::env::args().skip(1).find(|a| !a.starts_with("--")).unwrap_or_else(|| "run".into());
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
