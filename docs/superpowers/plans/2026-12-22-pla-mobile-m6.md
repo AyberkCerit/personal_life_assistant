@@ -160,7 +160,7 @@ Spec §1.3 ve §7.3'ün söylediği durum koda gelir; 6.6 kararı bunu açar ya 
 ### Task 6.4: Telefon öğrensin, yazar cihaz yazsın (MOB-MEM-001)
 
 **Files:**
-- Create: `crates/pla-core/migrations/pla/015_memory_inbox.sql`, `crates/pla-core/src/recall/inbox.rs`
+- Create: `crates/pla-core/migrations/pla/016_memory_inbox.sql`, `crates/pla-core/src/recall/inbox.rs`
 - Modify: `db.rs` (migration listesi), `sync/outbox.rs` (`SYNCED_TABLES`, `synced_columns`), `recall/mod.rs`, `recall/apply.rs` (`Proposal`, `Change`: `Serialize, Deserialize`), `recall/format.rs` (`Kind`, `Role`: aynı), `recall/extract.rs` (`guard`), `device.rs` (`Heartbeat`), `sync/writer.rs`, `worker.rs` (`MODEL_IDLE_AFTER`, `queue_remember`, `remember_queued`, `tick`), `tests/sync_properties.rs`
 
 **Şema:** `memory_inbox(proposal_id TEXT PRIMARY KEY, changes_json TEXT NOT NULL, created_at TEXT NOT NULL)`; 012'deki biçimde üç outbox trigger'ı (`every_synced_table_has_three_triggers` testi üçünü ister; satır normalde güncellenmez). `synced_columns("memory_inbox")` = `("proposal_id", &["changes_json", "created_at"])`. Uygulayıcıda özel durum yok: genel `upsert` ve `delete` yolu yeter, silme M5'teki gibi kalıcıdır. Aynı migration senkronlanmayan `memory_turn(turn_id TEXT PRIMARY KEY, previous_id TEXT, queued_at TEXT NOT NULL)` tablosunu da açar: hafıza adımını bekleyen konuşma turları. Metin kopyalanmaz, `qa_turn`'den okunur; en çok 20 satır (`REMEMBER_BACKLOG`).

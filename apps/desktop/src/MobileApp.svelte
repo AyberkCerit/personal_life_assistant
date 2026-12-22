@@ -599,7 +599,7 @@
     // The backend cannot see touches, so the page tells it: work PLA starts by itself waits for a
     // minute untouched (MOB-BG-009). Coming to the front counts as a touch.
     const userActive = () => void api.userActive().catch(() => {});
-    const active = activityReporter(userActive);
+    const active = activityReporter(userActive, Date.now, 5_000);
     for (const name of ACTIVITY_EVENTS) window.addEventListener(name, active, { capture: true, passive: true });
     // The phone may end PLA at any time once it is in the background: what was typed is saved
     // then, and a new day or files changed meanwhile are picked up when it comes back.
