@@ -3,7 +3,7 @@
 //! it did not do (user test 2026-12-23). `Message::read` decides once what the message is; every
 //! check asks it. Narrow on purpose: when a sentence is not clearly one of these, the model decides.
 
-use crate::index::loose_words;
+use crate::index::{key_words, loose, loose_words};
 
 /// Whether `w` is one of the words of `list`.
 pub(super) fn one_of(w: &str, list: &str) -> bool {
@@ -16,24 +16,198 @@ pub(super) fn begins(w: &str, list: &str) -> bool {
 }
 
 /// The words of each clause, folded without Turkish letters ("Görevlerimi, sil" typed any way). The
-/// object and the verb of a request stand in one clause; "ve"/"and" starts another ("görevlerimi
-/// planla ve odamı temizle" deletes nothing).
+/// object and the verb of a request stand in one clause; "ve"/"and" and "ama"/"but" start another
+/// ("görevlerimi planla ve odamı temizle" deletes nothing), and so does a Turkish verb, which ends
+/// its own ("raporu bitirdim faturayı ödeyeceğim").
 fn clauses(text: &str) -> Vec<Vec<String>> {
+    const STAYS: &str = "mi mu miydi muydu olarak diye dedi ki say sayilir sayilmaz degil sandim sanirim saniyordum sanmistim galiba ya de da";
     let mut out = vec![Vec::new()];
     for part in text.split([',', ';', '.', ':', '!', '?', '(', ')', '\n']) {
         out.push(Vec::new());
-        for w in loose_words(part) {
+        let mut ended = false;
+        for w in key_words(part) {
+            // folded "şu" would be the "su" of "Su iç"
+            let w = if w == "şu" { "o".to_owned() } else { loose(&w) };
             let clause = out.last_mut().expect("one is there");
             // the "ve" of "I've" joins nothing
-            if w == "and" || w == "ve" && !clause.last().is_some_and(|p: &String| one_of(p, "i we you they")) {
+            if one_of(&w, "and ama fakat but") || w == "ve" && !clause.last().is_some_and(|p: &String| one_of(p, "i we you they")) {
                 out.push(Vec::new());
-            } else {
-                clause.push(w);
+                ended = false;
+                continue;
             }
+            if ended && !one_of(&w, STAYS) {
+                out.push(Vec::new());
+                ended = false;
+            }
+            ended |= w == "bitti" || !w.ends_with("ed") && past_stem(&w).is_some() || w.ends_with("yorum") || is_planned(&w);
+            out.last_mut().expect("one is there").push(w);
         }
     }
     out.retain(|c| !c.is_empty());
     out
+}
+
+/// Common English past forms whose task is written in the present ("paid" → "Pay the rent").
+pub(super) const IRREGULAR: [(&str, &str); 8] =
+    [("paid", "pay"), ("bought", "buy"), ("sent", "send"), ("went", "go"), ("did", "do"), ("made", "make"), ("took", "take"), ("got", "get")];
+
+/// A first person past ("ödedim") or an English past form ("called", "paid").
+pub(super) fn in_the_past(word: &str) -> bool {
+    past_stem(word).is_some() || IRREGULAR.iter().any(|(past, _)| *past == word)
+}
+
+/// The stem of a past verb, folded ("odedim" → "ode"), "called" → "call".
+pub(super) fn past_stem(word: &str) -> Option<&str> {
+    ["dim", "dum", "tim", "tum", "ed"].iter().find_map(|e| word.strip_suffix(e)).filter(|stem| stem.chars().count() >= 2)
+}
+
+/// The stem of a Turkish verb that says something is not done ("ödemedim", "ödemeden" → "ode").
+fn undone_stem(word: &str) -> Option<&str> {
+    const ENDINGS: [&str; 22] = [
+        "medim", "madim", "medik", "madik", "medin", "madin", "medi", "madi", "mediler", "madilar", "memisim", "mamisim", "memis", "mamis", "miyorum",
+        "muyorum", "miyor", "muyor", "meden", "madan", "mez", "maz",
+    ];
+    ENDINGS.iter().find_map(|e| word.strip_suffix(e)).filter(|stem| stem.chars().count() >= if word.ends_with('z') { 3 } else { 2 })
+}
+
+/// "ödeyeceğim", "ödemeliyim": still to be done.
+fn is_planned(w: &str) -> bool {
+    w.contains("acag") || w.contains("eceg") || w.ends_with("meliyim") || w.ends_with("maliyim")
+}
+
+/// Whether a clause says that something is not done, or not yet: "I haven't paid the rent", "aradım
+/// sayılmaz", "neredeyse bitirdim", "ödemem lazım". "I forgot to tick it off" does not.
+fn is_open(c: &[String]) -> bool {
+    const NOT_DONE: &str = "degil neredeyse yarisi yarisini sandim saniyordum sanmistim yerine lazim gerek gerekiyor gerekli \
+                            not never t havent hasnt hadnt didnt isnt arent wasnt nearly almost neither without thought wish should if \
+                            will ll going need must";
+    let next = |i: usize| c.get(i + 1).map_or("", String::as_str);
+    let marks = c.iter().any(|w| begins(w, "isaretle tamamla") || one_of(w, "mark tick check"));
+    c.iter().enumerate().any(|(i, w)| {
+        one_of(w, NOT_DONE)
+            || undone_stem(w).is_some()
+            || is_planned(w)
+            || one_of(w, "unuttum forgot") && !marks
+            || one_of(w, "half instead") && one_of(next(i), "of the my")
+            || one_of(w, "have has got") && next(i) == "to"
+            || w == "before" && next(i).ends_with("ing")
+    })
+}
+
+/// Words that name no task: "tamam, o görevi bugün hallettim" says only that one is done.
+const NAMELESS: &str =
+    "tamam tamamdir evet bunu onu sunu bunlari onlari isi isini bugun bugunku simdi demin once yeni artik ben lutfen olarak nihayet sonunda olan \
+                        bir icin yaptim hafta ay gun kac tane iki uc bu da de ki mi mu ne ve ya \
+                        please the that this its one have just now with already and for thanks today finally yes okay did off \
+                        is it am to my of on in me as so ok do ll you can could would";
+
+/// The words that can name a task: no "görevi", no "bunu", no "tamamladım".
+fn own(words: &[String]) -> impl Iterator<Item = String> + '_ {
+    words.iter().filter(|w| w.chars().count() >= 2 && !one_of(w, NAMELESS) && !is_item(w) && !is_finishing(w)).cloned()
+}
+
+/// Every word of a message that can name a task.
+pub(super) fn own_words(text: &str) -> Vec<String> {
+    own(&clauses(text).concat()).collect()
+}
+
+/// What one clause of a message says was done.
+#[derive(Debug, Default)]
+pub(super) struct Did {
+    /// The words that can name it.
+    pub own: Vec<String>,
+    /// It says that something is finished, or asks to mark it so.
+    pub finishes: bool,
+}
+
+/// What the clauses say was done, and the words of what they leave open ("faturayı ödemedim", "will
+/// pay the rent"). A clause without a verb goes with the one beside it ("raporu ve faturayı
+/// hallettim"), a verb alone with the clause before ("raporu teslim ettim, tamamla").
+fn done_and_open(clauses: &[Vec<String>], finishes: &[bool]) -> (Vec<Did>, Vec<String>) {
+    #[derive(Clone, Copy, PartialEq)]
+    enum Part {
+        Did,
+        Open,
+        /// Says something else ("rapor görevim vardı", "the report is ready").
+        Says,
+        Bare,
+    }
+    let parts: Vec<Part> = clauses
+        .iter()
+        .zip(finishes)
+        .map(|(c, finishes)| {
+            let asks = (0..c.len()).find_map(|i| verb(c, i).filter(|(_, _, form)| *form == Form::Asks)).map(|(act, _, _)| act);
+            match asks {
+                Some(Act::Complete) => Part::Did,
+                Some(_) => Part::Open,
+                None if (0..c.len()).any(|i| wants_to_keep(c, i)) || is_open(c) => Part::Open,
+                None if *finishes || c.iter().any(|w| is_finishing(w) || in_the_past(w)) => Part::Did,
+                None if c.iter().any(|w| is_finite(w)) => Part::Says,
+                None => Part::Bare,
+            }
+        })
+        .collect();
+    let mut did: Vec<Did> = Vec::new();
+    let mut open = Vec::new();
+    // "I finished the report but not all of it"
+    let partly = |(c, part): (&Vec<String>, &Part)| {
+        *part == Part::Open
+            && !c.iter().any(|w| is_item(w))
+            && c.iter().any(|w| one_of(w, "hepsi hepsini tamami tamamini tamamen tam all completely fully entirely"))
+    };
+    if clauses.iter().zip(&parts).any(partly) {
+        return (did, own(&clauses.concat()).collect());
+    }
+    let mut waiting: Vec<String> = Vec::new(); // bare names, for the clause after them
+    let mut before = Part::Bare; // the last clause that was not bare
+    for (i, c) in clauses.iter().enumerate() {
+        let mut names: Vec<String> = own(c).collect();
+        match parts[i] {
+            Part::Bare => {
+                waiting.append(&mut names);
+                continue;
+            }
+            Part::Did => {
+                if names.is_empty() && i > 0 {
+                    match parts[i - 1] {
+                        Part::Says => names.extend(own(&clauses[i - 1])),
+                        Part::Did if finishes[i] => {
+                            did.last_mut().expect("the clause before").finishes = true;
+                            before = Part::Did;
+                            continue;
+                        }
+                        _ => {}
+                    }
+                }
+                // after something left open it is not clear whose names they are
+                if before != Part::Open {
+                    names.append(&mut waiting);
+                }
+                did.push(Did { own: names, finishes: finishes[i] });
+            }
+            Part::Open => {
+                for w in &names {
+                    // "ödemedim", "ödeyemedim" as the verb that would say it is done
+                    if let Some(stem) = undone_stem(w) {
+                        let able = stem.trim_end_matches(['e', 'a']).trim_end_matches('y');
+                        open.extend([format!("{stem}dim"), format!("{able}dim")]);
+                    }
+                }
+                open.append(&mut names);
+                open.append(&mut waiting);
+            }
+            Part::Says => {}
+        }
+        waiting.clear();
+        before = parts[i];
+    }
+    // "I paid the rent and the report"
+    match before {
+        Part::Did => did.last_mut().expect("the clause before").own.append(&mut waiting),
+        Part::Open => open.append(&mut waiting),
+        _ => {}
+    }
+    (did, open)
 }
 
 /// Whether a (folded) word names something PLA keeps: a task, a reminder, a note, a record, a
@@ -228,6 +402,10 @@ pub(super) struct Message<'a> {
     pub complete_all: bool,
     /// Says that something is finished, or asks to mark it so.
     pub finishes: bool,
+    /// What it says was done, clause by clause.
+    pub did: Vec<Did>,
+    /// The words of what it says is not done, or still to do.
+    pub open: Vec<String>,
     said: Vec<(Act, Form)>,
 }
 
@@ -251,20 +429,24 @@ impl<'a> Message<'a> {
             let l = loose_words(label);
             l.len() <= 3 && l.last().is_some_and(|w| one_of(w, "gorev hatirlatma hatirlatici not task todo reminder note"))
         });
-        let mut m = Message { text, kind: Kind::Report, item, keep: labelled, delete: false, complete_all: false, finishes: false, said: Vec::new() };
+        let (did, open, said) = (Vec::new(), Vec::new(), Vec::new());
+        let mut m = Message { text, kind: Kind::Report, item, keep: labelled, delete: false, complete_all: false, finishes: false, did, open, said };
+        let mut finished = Vec::new();
         for c in &clauses {
+            let not_done = !asks && is_open(c);
+            let mut finishes = false;
             for i in (0..c.len()).filter(|&i| !wants_to_see(c, i)) {
                 m.keep |= wants_to_keep(c, i);
-                let Some((act, verb, form)) = verb(c, i) else { continue };
+                let Some((act, verb, form)) = verb(c, i).filter(|(_, _, form)| *form == Form::Asks || !not_done) else { continue };
                 m.said.push((act, form));
                 match (act, form) {
                     (Act::Delete, Form::Asks) => m.delete |= deletes_an_item(c, i),
                     (Act::Complete, Form::Asks) => {
                         m.complete_all |= marks_done(c, verb) && whole(c);
-                        m.finishes |= marks_done(c, verb) && names_one(c, verb);
+                        finishes |= marks_done(c, verb) && names_one(c, verb);
                     }
                     (Act::Complete, Form::Own | Form::Passive) => {
-                        m.finishes |= is_told(c, i, verb);
+                        finishes |= is_told(c, i, verb);
                         let of_tasks = c.iter().any(|w| is_item(w)) || words.len() <= 3;
                         m.complete_all |= !asks && !long_ago && is_told(c, i, verb) && of_tasks && whole(c) && !(form == Form::Passive && everything(c));
                     }
@@ -276,13 +458,16 @@ impl<'a> Message<'a> {
             if begins(last(1), "say") && begins(last(2), "bit tamamlan yapil") {
                 m.said.push((Act::Complete, Form::Asks));
                 m.complete_all |= whole(c);
-                m.finishes = true;
+                finishes = true;
             }
             // "hepsi tamam", "bütün görevlerimi yaptım"
             let of_tasks = c.iter().any(|w| is_item(w));
             m.complete_all |= !asks && whole(c) && (last(1) == "tamam" && c.len() <= 3 || last(1) == "yaptim" && of_tasks);
-            m.finishes |= last(1) == "yaptim" && item;
+            finishes |= last(1) == "yaptim" && item;
+            finished.push(finishes);
         }
+        m.finishes = finished.contains(&true);
+        (m.did, m.open) = done_and_open(&clauses, &finished);
         let favour = !sees && asks_a_favour(&words);
         m.kind = match () {
             _ if favour || m.keep || m.said.iter().any(|(_, f)| *f == Form::Asks) => Kind::Request,
@@ -370,11 +555,11 @@ fn names_one(c: &[String], verb: &str) -> bool {
 }
 
 /// Whether "bitti", "I finished" at `i` tells that something is finished: no question, not "I'm done
-/// for today" or "neredeyse bitirdim". "kapattım" is about a task only beside one.
+/// for today". "kapattım" is about a task only beside one.
 fn is_told(c: &[String], i: usize, verb: &str) -> bool {
     let next = c.get(i + 1).map_or("", String::as_str);
     !one_of(next, "mi mu miydi muydu olarak for")
-        && !c.iter().any(|w| one_of(w, ASKING) || one_of(w, "neredeyse yarisi yarisini saniyordum sanmistim nearly half"))
+        && !c.iter().any(|w| one_of(w, ASKING))
         && (!one_of(verb, "kapat isaretle check") || c.iter().any(|w| is_item(w)))
 }
 
@@ -433,20 +618,21 @@ fn asks_a_favour(w: &[String]) -> bool {
     w.windows(2).any(|p| does(&p[0]) && one_of(&p[1], "misin misiniz musun musunuz") || one_of(&p[0], "can could would will") && p[1] == "you")
 }
 
+/// Whether a word is a verb that tells something, by its ending.
+fn is_finite(w: &str) -> bool {
+    const ENDINGS: [&str; 20] =
+        ["dim", "dum", "tim", "tum", "dik", "duk", "tik", "tuk", "di", "du", "ti", "tu", "yor", "yorum", "gim", "giz", "cak", "cek", "yim", "yum"];
+    one_of(w, "var yok lazim gerek i is are am was were have has had need will must should got be")
+        || w.len() >= 4 && !one_of(w, "simdi kendi") && ENDINGS.iter().any(|e| w.ends_with(e))
+}
+
 /// Whether the message has a noun of PLA's and no verb: "görevlerim", "completed tasks this week". A
 /// number makes it a plan ("yarın 9'da alarm").
 fn only_names(text: &str, words: &[String], said: &[(Act, Form)]) -> bool {
-    let verb = |w: &str| {
-        one_of(w, "var yok lazim gerek i is are am was were have has had need will must should got be")
-            || w.len() >= 4
-                && ["dim", "dum", "tim", "tum", "dik", "duk", "tik", "tuk", "di", "du", "ti", "tu", "yor", "yorum", "gim", "giz", "cak", "cek", "yim", "yum"]
-                    .iter()
-                    .any(|e| w.ends_with(e))
-    };
     said.is_empty()
         && !text.contains(|c: char| c.is_ascii_digit())
         && words.iter().any(|w| is_item(w) || begins(w, "durum ozet program"))
-        && !words.iter().any(|w| verb(w))
+        && !words.iter().any(|w| is_finite(w))
 }
 
 /// B-03: a change `answer` says was made. `sentence` is where, `word` how.

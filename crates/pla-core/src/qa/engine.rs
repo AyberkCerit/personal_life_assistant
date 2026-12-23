@@ -7,7 +7,7 @@ use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
 use super::context::{self, Context, ANSWER_TOKENS};
-use super::intent::{self, one_of, Act, Claim, Form, Kind, Message};
+use super::intent::{self, in_the_past, one_of, past_stem, Act, Claim, Did, Form, Kind, Message, IRREGULAR};
 use super::period;
 use super::tools::{self, Decision, ToolEnv};
 use super::{ChatModel, ToolRecord, Turn};
@@ -568,27 +568,34 @@ fn found_task<'a>(done: &'a [ToolRecord], id: &str) -> Option<&'a Value> {
     done.iter().filter(|r| r.ok && r.tool == "query_tasks").flat_map(|r| r.result["tasks"].as_array().into_iter().flatten()).find(|t| t["task_id"] == id)
 }
 
-/// Common English past forms whose task is written in the present ("paid" → "Pay the rent").
-const IRREGULAR: [(&str, &str); 8] =
-    [("paid", "pay"), ("bought", "buy"), ("sent", "send"), ("went", "go"), ("did", "do"), ("made", "make"), ("took", "take"), ("got", "get")];
-
 /// Whether the user says they did `title`: it shares a word with the message, which says "tamamla /
 /// bitti / done" or puts the task's verb in the past ("ödedim" ~ "Fatura öde", "aradım" ~ "Annemi
 /// ara", "called" ~ "Call the bank"); or the message is that verb alone. "unuttum" or "aldım" next to
 /// an unrelated task does not count (final review C1, I2), nor does "tamamla" (B-03).
 fn says_done(m: &Message, title: &str) -> bool {
-    let own = own_words(m.text);
-    let its_verb = own.iter().any(|w| is_its_verb(w, title));
-    let named = own.iter().any(|w| !in_the_past(w) && names(w, title));
-    let verb_alone = own.iter().all(|w| in_the_past(w));
-    m.tells() && (named && (m.finishes || its_verb) || verb_alone && its_verb)
+    m.tells() && m.did.iter().any(|did| does(did, title))
+}
+
+/// The same for one clause: the name and the end of it stand together ("babamı aradım, sunumu
+/// bitirdim" is not about "Babamı ziyaret et").
+fn does(did: &Did, title: &str) -> bool {
+    let its_verb = did.own.iter().any(|w| is_its_verb(w, title));
+    let named = did.own.iter().any(|w| !in_the_past(w) && names(w, title));
+    named && (did.finishes || its_verb) || its_verb && did.own.iter().all(|w| in_the_past(w))
+}
+
+/// Whether the message says that `title` is not done, or still to do, by a word that names nothing
+/// it says is done: "raporu bitirdim ama göndermedim" leaves "Raporu gönder" open.
+fn leaves_open(m: &Message, title: &str) -> bool {
+    let done = |w: &str| m.did.iter().flat_map(|did| &did.own).any(|d| tools::same_word(d, w));
+    m.open.iter().any(|w| !done(w) && (names(w, title) || is_its_verb(w, title)))
 }
 
 /// B-11: a task the user says they did is an open one. The model looked for it in the completed list,
 /// or with words that find nothing ("o görevi bitirdim"); then the open tasks are searched for the
 /// one the message means (`done`). A search that finds it stays.
 fn with_open_tasks(env: &ToolEnv<'_>, tool: &str, mut args: Value, m: &Message, done: &[String]) -> Value {
-    if tool != "query_tasks" || !m.tells() || !(m.finishes || own_words(m.text).iter().any(|w| in_the_past(w))) {
+    if tool != "query_tasks" || !m.tells() || !(m.finishes || m.did.iter().flat_map(|did| &did.own).any(|w| in_the_past(w))) {
         return args;
     }
     if args["list"] == "completed" {
@@ -628,27 +635,29 @@ fn with_period(tool: &str, mut args: Value, question: &str, today: chrono::Naive
 /// The ids of the open tasks the user says they did. A message that names none ("bunu tamamla") means
 /// the one the message before was about, else the only one there is: of all open tasks, not of those
 /// the model searched for. A task that fits the message no better than another is not chosen, the
-/// model picked one of them at random (B-03).
+/// model picked one of them at random (B-03). One the message leaves open is never meant.
 fn meant(m: &Message, turns: &[Turn], open: &[TaskView]) -> Vec<String> {
     let ids = |tasks: &[&TaskView]| tasks.iter().map(|t| t.task_id.clone()).collect();
     if m.complete_all {
         return Vec::new();
     }
-    if own_words(m.text).is_empty() {
+    let open_too = open.len();
+    let open: Vec<&TaskView> = open.iter().filter(|t| !leaves_open(m, &t.title)).collect();
+    if m.did.iter().all(|did| did.own.is_empty()) {
         let before = turns.last().map(|t| format!("{} {}", t.question, t.answer)).unwrap_or_default();
-        let named: Vec<&TaskView> = open.iter().filter(|t| tools::title_matches(&before, &t.title)).collect();
-        return match (named.as_slice(), open) {
+        let named: Vec<&TaskView> = open.iter().copied().filter(|t| tools::title_matches(&before, &t.title)).collect();
+        return match (named.as_slice(), open.as_slice()) {
             _ if !m.finishes => Vec::new(),
             ([one], _) => ids(&[one]),
             // "bunu" is not the only task left when the message before was about something else
-            ([], [only]) if turns.is_empty() || !points_back(m.text) => ids(&[only]),
+            ([], [only]) if open_too == 1 && (turns.is_empty() || !points_back(m.text)) => ids(&[only]),
             _ => Vec::new(),
         };
     }
-    let said: Vec<(&TaskView, Vec<String>)> = open
+    let said: Vec<(&TaskView, Vec<&String>)> = open
         .iter()
         .filter(|t| says_done(m, &t.title))
-        .map(|t| (t, own_words(m.text).into_iter().filter(|w| names(w, &t.title) || is_its_verb(w, &t.title)).collect()))
+        .map(|t| (*t, m.did.iter().flat_map(|did| &did.own).filter(|w| names(w, &t.title) || is_its_verb(w, &t.title)).collect()))
         .collect();
     // "raporu ve faturayı hallettim" means both, "raporu tamamla" neither of two reports; of two
     // tasks with one title the first (the earlier day) is meant
@@ -660,22 +669,6 @@ fn meant(m: &Message, turns: &[Turn], open: &[TaskView]) -> Vec<String> {
         })
     };
     ids(&(0..said.len()).filter(|&i| !better(i)).map(|i| said[i].0).collect::<Vec<_>>())
-}
-
-/// Words of a report that name no task: "tamam, o görevi bugün hallettim" says only that one is done.
-const NAMELESS: &str = "tamam evet bunu onu sunu bunlari onlari isi isini bugun bugunku simdi demin once yeni artik ben lutfen olarak nihayet sonunda olan \
-                        bir icin yaptim hafta ay gun kac tane iki uc bu da de ki mi mu ne ve ya \
-                        please the that this its one have just now with already and for thanks today finally yes okay did off \
-                        is it am to my of on in me as so ok do ll";
-
-/// The (folded) words of the message that can name a task: no "görevi", no "bunu", no "tamamladım".
-fn own_words(text: &str) -> Vec<String> {
-    crate::index::key_words(text)
-        .iter()
-        .filter(|w| *w != "şu") // folded it would be the "su" of "Su iç"
-        .map(|w| crate::index::loose(w))
-        .filter(|w| w.chars().count() >= 2 && !one_of(w, NAMELESS) && !intent::is_item(w) && !intent::is_finishing(w))
-        .collect()
 }
 
 /// Whether `word` is one of the title's words, by its stem ("raporu" ~ "Rapor yaz"). Up to three
@@ -691,16 +684,6 @@ fn names(word: &str, title: &str) -> bool {
             tools::same_word(word, t)
         }
     })
-}
-
-/// A first person past ("ödedim") or an English past form ("called", "paid").
-fn in_the_past(word: &str) -> bool {
-    past_stem(word).is_some() || IRREGULAR.iter().any(|(past, _)| *past == word)
-}
-
-/// The stem of a past verb, folded ("odedim" → "ode"), "called" → "call".
-fn past_stem(word: &str) -> Option<&str> {
-    ["dim", "dum", "tim", "tum", "ed"].iter().find_map(|e| word.strip_suffix(e)).filter(|stem| stem.chars().count() >= 2)
 }
 
 /// Whether `word` is the title's own verb in the past: "ödedim" ~ "Fatura öde", "aradım" ~ "Annemi
@@ -910,7 +893,7 @@ fn listed_as_done(sentence: &str, env: &ToolEnv<'_>, shown: &[ToolRecord]) -> bo
 /// speaks of it too ("rapor görevi bitti mi?") one word of the title is enough.
 fn still_open(sentence: &str, m: &Message, env: &ToolEnv<'_>) -> bool {
     let open = tools::open_tasks(env);
-    let asked = own_words(m.text);
+    let asked = intent::own_words(m.text);
     !open.is_empty() && intent::whole(&crate::index::loose_words(sentence))
         || open.iter().any(|t| tools::title_matches(sentence, &t.title) || m.says(Act::Complete) && asked.iter().any(|w| names(w, &t.title)))
 }
@@ -2791,6 +2774,72 @@ Deniz:
         }
         ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&ids[1])], "Tamamladım."), "bunu tamamla", &about, &Persona::default());
         assert!(!done_titles(&e).contains(&"Market alışverişi".to_owned()));
+    }
+
+    #[test]
+    fn a_task_the_user_did_not_do_stays_open() {
+        // review 2, critical 1: "I haven't paid the rent yet" completed "Pay the rent". What the model
+        // calls and what the fallback adds are both tried.
+        let done_after = |open: &str, q: &str| {
+            let titles: Vec<&str> = each(open).collect();
+            let runs = (0..=titles.len()).map(|n| {
+                let e = env();
+                let ids: Vec<String> = titles.iter().map(|t| open_task(&e, t, "2026-10-06")).collect();
+                let calls: Vec<String> = ids.iter().skip(n).take(1).map(|id| call_complete(id)).collect();
+                let script: Vec<&str> = std::iter::once(QUERY_ALL).chain(calls.iter().map(String::as_str)).collect();
+                ask(&e, &mut scripted(if calls.is_empty() { &[] } else { &script }, "Tamam."), q, &[], &Persona::default());
+                done_titles(&e)
+            });
+            let mut done: Vec<String> = runs.flatten().collect();
+            done.sort();
+            done.dedup();
+            done
+        };
+        for (open, table) in [
+            (
+                "Pay the rent",
+                "I haven't paid the rent yet | I haven’t paid the rent | I havent paid the rent | I never paid the rent | I didn't pay the rent
+                 I forgot to pay the rent | I almost paid the rent | I have not paid the rent | I finished work but I haven't paid the rent
+                 the rent is not paid, I finished work | I should have paid the rent
+                 I wish I had paid the rent | I finished work before paying the rent",
+            ),
+            ("Call the bank", "I haven't called the bank yet | I called my mom but not the bank"),
+            ("Babamı ara", "Babamı aradım sayılmaz | babamı aramadım | babamı aramayı unuttum | babamı henüz arayamadım, işi bitirdim"),
+            (
+                "Fatura öde",
+                "faturayı ödemedim | faturayı hallettim ama ödemedim | faturayı hallettim ama ödeyemedim | faturayı ödemedim, bunu bitirdim
+                 faturayı ödemeden işi bitirdim | fatura görevi bitmedi, diğerini bitirdim | faturayı ödedim sanmıştım",
+            ),
+            ("Rapor yaz | Fatura öde", "raporu ve faturayı ödemedim, işi bitirdim | raporu bitirdim ama hepsini değil"),
+            ("Babamı ziyaret et", "babamı aradım, sunumu bitirdim"),
+        ] {
+            for q in each(table) {
+                assert_eq!(done_after(open, q), [""; 0], "{q}");
+            }
+        }
+        // what the other clause says is done all the same
+        for (open, q, done) in [
+            ("Rapor yaz | Fatura öde", "raporu bitirdim ama faturayı ödemedim", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "faturayı ödedim fakat raporu bitirmedim", "Fatura öde"),
+            ("Rapor yaz | Fatura öde", "fatura değil, raporu bitirdim", "Rapor yaz"),
+            ("Rapor yaz | Raporu gönder", "raporu bitirdim ama göndermedim", "Rapor yaz"),
+            ("Write the report | Pay the rent", "I finished the report but I haven't paid the rent", "Write the report"),
+            ("Write the report | Pay the rent", "I paid the rent, not the report", "Pay the rent"),
+            // a plan and what is left are not done either
+            ("Rapor yaz | Fatura öde", "raporu bitirdim, faturayı yarın ödeyeceğim", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporu bitirdim faturayı yarın öderim, ödemem lazım", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporu bitirdim, fatura kaldı", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporu bitirdim, sırada fatura var", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporu bitirdim, faturayı hatırlat", "Rapor yaz"),
+            ("Write the report | Pay the rent", "I finished the report and will pay the rent tomorrow", "Write the report"),
+            // the name in one clause, the end of it in the next
+            ("Rapor yaz | Fatura öde", "bugün rapor görevim vardı, onu bitirdim", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporu teslim ettim, tamamla", "Rapor yaz"),
+            ("Write the report | Pay the rent", "the report is ready, mark it done", "Write the report"),
+            ("Go to the gym", "I forgot to tick off the gym task, can you mark it done?", "Go to the gym"),
+        ] {
+            assert_eq!(done_after(open, q), [done], "{q}");
+        }
     }
 
     #[test]
