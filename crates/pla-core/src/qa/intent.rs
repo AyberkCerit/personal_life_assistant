@@ -2,6 +2,8 @@
 //! the small model that keep it from doing or saying what nobody asked (user test 2026-12-23). They are narrow on purpose, in
 //! Turkish and English: when a sentence is not clearly one of these, the model decides as before.
 
+use chrono::{Datelike, Duration, NaiveDate};
+
 use super::engine::asks;
 use crate::index::loose_words;
 
@@ -461,6 +463,97 @@ pub(super) fn only_names(text: &str) -> bool {
     w.len() <= 3 && !text.chars().any(|c| c.is_ascii_digit()) && !w.iter().any(verb) && !asks_to_keep(text)
 }
 
+/// A calendar period a message names, up to today.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Period {
+    Yesterday,
+    Today,
+    ThisWeek,
+    LastWeek,
+    ThisMonth,
+    LastMonth,
+}
+
+impl Period {
+    /// First and last day. A week starts on Monday (ISO).
+    pub(super) fn days(self, today: NaiveDate) -> (NaiveDate, NaiveDate) {
+        let monday = today - Duration::days(today.weekday().num_days_from_monday().into());
+        let first = today - Duration::days(today.day0().into());
+        let last_month = first - Duration::days(1);
+        match self {
+            Period::Yesterday => (today - Duration::days(1), today - Duration::days(1)),
+            Period::Today => (today, today),
+            Period::ThisWeek => (monday, today),
+            Period::LastWeek => (monday - Duration::days(7), monday - Duration::days(1)),
+            Period::ThisMonth => (first, today),
+            Period::LastMonth => (last_month - Duration::days(last_month.day0().into()), last_month),
+        }
+    }
+
+    pub(super) fn name(self, lang: &str) -> &'static str {
+        let (tr, en) = match self {
+            Period::Yesterday => ("dün", "yesterday"),
+            Period::Today => ("bugün", "today"),
+            Period::ThisWeek => ("bu hafta", "this week"),
+            Period::LastWeek => ("geçen hafta", "last week"),
+            Period::ThisMonth => ("bu ay", "this month"),
+            Period::LastMonth => ("geçen ay", "last month"),
+        };
+        if lang == "en" {
+            en
+        } else {
+            tr
+        }
+    }
+}
+
+/// The periods named in the words, each with how many of them it takes. "Dün gece" is a night whose
+/// sleep is written on either day, "geçen hafta sonu" two days of a week, and "the last week" the
+/// last seven days: none of them is one of these.
+fn periods(w: &[String]) -> Vec<(usize, usize, Period)> {
+    let at = |i: usize| w.get(i).map_or("", String::as_str);
+    (0..w.len())
+        .filter_map(|i| {
+            let (next, then) = (at(i + 1), at(i + 2));
+            let week = next.starts_with("hafta") && !next.starts_with("haftalik") && !then.starts_with("sonu");
+            let month = one_of(next, &["ay", "ayki", "ayin", "ayda", "aya"]);
+            let past = |i: usize| i.checked_sub(1).is_some_and(|p| one_of(at(p), &["the", "past"]));
+            match at(i) {
+                "dun" | "dunku" | "yesterday" if !next.starts_with("gece") && next != "night" => Some((i, 1, Period::Yesterday)),
+                "bugun" | "bugunku" | "today" => Some((i, 1, Period::Today)),
+                "bu" if week => Some((i, 2, Period::ThisWeek)),
+                "gecen" | "gectigimiz" if week => Some((i, 2, Period::LastWeek)),
+                "bu" if month => Some((i, 2, Period::ThisMonth)),
+                "gecen" | "gectigimiz" if month => Some((i, 2, Period::LastMonth)),
+                "this" if next == "week" => Some((i, 2, Period::ThisWeek)),
+                "this" if next == "month" => Some((i, 2, Period::ThisMonth)),
+                "last" if next == "week" && !past(i) => Some((i, 2, Period::LastWeek)),
+                "last" if next == "month" && !past(i) => Some((i, 2, Period::LastMonth)),
+                _ => None,
+            }
+        })
+        .collect()
+}
+
+/// B-08: the calendar period the message names. Two of them ("geçen haftaya göre bu hafta") are the
+/// model's to query one by one.
+pub(super) fn period(text: &str) -> Option<Period> {
+    let named = periods(&loose_words(text));
+    let (_, _, first) = *named.first()?;
+    named.iter().all(|(_, _, p)| *p == first).then_some(first)
+}
+
+/// Whether the message is only a period, as a follow-up is: "peki geçen hafta?", "and last month?".
+pub(super) fn only_a_period(text: &str) -> bool {
+    const AROUND: [&str; 24] = [
+        "peki", "ya", "ve", "e", "ee", "tamam", "nasil", "nasildi", "ne", "kadar", "kac", "kacti", "icin", "da", "de", "ok", "and", "what", "how", "about",
+        "for", "was", "it", "then",
+    ];
+    let w = loose_words(text);
+    let named = periods(&w);
+    !named.is_empty() && (0..w.len()).all(|i| one_of(&w[i], &AROUND) || named.iter().any(|(at, n, _)| (*at..at + n).contains(&i)))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -675,6 +768,47 @@ mod tests {
         assert!(only_names("görevlerim") && only_names("proje durumu"));
         for q in ["130 kiloyum", "annemi arayacağım", "raporu bitirdim", "yarın annemi hatırlat", "görev ekle"] {
             assert!(!only_names(q), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_calendar_period_is_read_from_the_message() {
+        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
+        for (q, today, from, to) in [
+            ("geçen hafta kaç saat uyudum?", "2026-10-06", "2026-09-28", "2026-10-04"),
+            ("Gecen haftaki uykum", "2026-10-05", "2026-09-28", "2026-10-04"),
+            ("how did I sleep last week?", "2026-10-11", "2026-09-28", "2026-10-04"),
+            ("bu hafta kaç adım attım", "2026-10-09", "2026-10-05", "2026-10-09"),
+            ("steps this week", "2026-10-05", "2026-10-05", "2026-10-05"),
+            ("geçen ay ortalama kilom", "2026-03-31", "2026-02-01", "2026-02-28"),
+            ("last month's water", "2027-01-15", "2026-12-01", "2026-12-31"),
+            ("bu ay ne kadar su içtim", "2026-10-09", "2026-10-01", "2026-10-09"),
+            ("dün kaç adım attım?", "2026-10-01", "2026-09-30", "2026-09-30"),
+            ("bugün ne kadar su içtim", "2026-10-09", "2026-10-09", "2026-10-09"),
+        ] {
+            assert_eq!(period(q).map(|p| p.days(d(today))), Some((d(from), d(to))), "{q}");
+        }
+        for q in [
+            "son 7 günde kaç saat uyudum?",
+            "last 7 days",
+            "over the last week",
+            "in the last month",
+            "dün gece kaç saat uyudum?",
+            "how long did I sleep last night?",
+            "geçen hafta sonu kaç adım attım?",
+            "bu hafta geçen haftaya göre nasıl uyudum?",
+            "dün ve bugün ne kadar su içtim",
+            "bugüne kadar kaç adım attım",
+            "haftaya kaç işim var",
+            "kaç kiloyum?",
+        ] {
+            assert_eq!(period(q), None, "{q}");
+        }
+        for q in ["Peki geçen hafta?", "ya geçen ay", "bu hafta ne kadar?", "and last month?", "what about yesterday?"] {
+            assert!(only_a_period(q), "{q}");
+        }
+        for q in ["peki geçen hafta ne yaptım?", "peki son 3 günde?", "geçen hafta toplantı nasıldı", "peki"] {
+            assert!(!only_a_period(q), "{q}");
         }
     }
 }

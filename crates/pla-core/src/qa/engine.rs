@@ -606,6 +606,20 @@ fn with_open_tasks(env: &ToolEnv<'_>, tool: &str, mut args: Value, question: &st
     }
 }
 
+/// B-08: a calendar period the message names is that period, whatever `days` the model chose ("geçen
+/// hafta" is Monday to Sunday, not the last 7 days). "son 7 gün" stays the model's `days`.
+fn with_period(tool: &str, mut args: Value, question: &str, today: chrono::NaiveDate, lang: &str) -> Value {
+    if tool == "query_metrics" {
+        if let Some(period) = intent::period(question) {
+            let (from, to) = period.days(today);
+            args["from"] = json!(from.to_string());
+            args["to"] = json!(to.to_string());
+            args["period"] = json!(period.name(lang));
+        }
+    }
+    args
+}
+
 /// The titles of the open tasks the message names: most of the title's words are in it.
 fn named_open(env: &ToolEnv<'_>, question: &str) -> Vec<String> {
     let mut titles = tools::open_titles(env);
@@ -755,8 +769,8 @@ fn asks_about_health(question: &str) -> bool {
 }
 
 /// What the code does when the model only answers but the user's words leave no doubt (the eval's
-/// remaining misses, narrowly): a task the user says they did is looked up and completed (with its
-/// Undo); "sen karar ver" right after asking for a note writes that note. Never after another write
+/// remaining misses, narrowly): a follow-up about another period repeats the query; a task the user says
+/// they did is looked up and completed (with its Undo); "sen karar ver" right after asking for a note writes that note. Never after another write
 /// in this question (final review C2).
 fn fallback(env: &ToolEnv<'_>, question: &str, turns: &[Turn], done: &[ToolRecord]) -> Option<(String, Value)> {
     if done.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str())) {
@@ -764,6 +778,12 @@ fn fallback(env: &ToolEnv<'_>, question: &str, turns: &[Turn], done: &[ToolRecor
     }
     if asks_about_health(question) && !done.iter().any(|r| r.ok && r.tool == "query_metrics") {
         return Some(("query_metrics".into(), json!({ "kind": "all", "days": 7 })));
+    }
+    // "peki geçen hafta?" after a question about measurements: the same query for that period (B-08)
+    if intent::only_a_period(question) && !done.iter().any(|r| r.ok && READS.contains(&r.tool.as_str())) {
+        if let Some(earlier) = turns.last().and_then(|t| t.tools.iter().rev().find(|r| r.ok && r.tool == "query_metrics")) {
+            return Some(("query_metrics".into(), json!({ "kind": earlier.args["kind"], "days": earlier.args["days"] })));
+        }
     }
     if done.iter().any(|r| r.ok && r.tool == "query_tasks") {
         // the one open task the user says they did, even when the search found others (real window)
@@ -1060,6 +1080,7 @@ fn answer_as(
         // what the message says about where to look goes before what the model chose
         let aimed = |(tool, args): (String, Value)| {
             let args = with_open_tasks(env, &tool, args, question);
+            let args = with_period(&tool, args, question, env.now.date_naive(), lang);
             (tool, args)
         };
         let call = match tools::parse_decision(&raw) {
@@ -2381,6 +2402,41 @@ Deniz:
         }
         // the same words for a new request are a claim again
         assert_ne!(said(&[], "Babanızı aramayı da ekledim.", "cuma da babamı arayacağım", &[added], &plain), "Babanızı aramayı da ekledim.");
+    }
+
+    #[test]
+    fn a_named_week_or_month_is_that_period() {
+        // user test 2026-12-23, B-08: "Peki geçen hafta?" was answered with the last 7 days (7.0, not 5)
+        let e = env();
+        let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
+        for (date, hours) in [("2026-09-29", 4.0), ("2026-10-02", 6.0), ("2026-10-05", 9.0), ("2026-10-06", 9.0)] {
+            tools::run(&tool_env, "log_metric", &json!({ "kind": "sleep", "date": date, "value": hours, "unit": "h" })).unwrap();
+        }
+        let query = r#"{"tool":"query_metrics","args":{"kind":"sleep","days":7}}"#;
+        let plain = Persona::default();
+        // Tuesday 2026-10-06: the week before is Monday 28 September to Sunday 4 October
+        let a = ask(&e, &mut scripted(&[query], "Ortalama 5 saat."), "geçen hafta ortalama kaç saat uyudum?", &[], &plain);
+        let r = &a.tools[0].result;
+        assert_eq!((r["from"].as_str(), r["to"].as_str(), r["period"].as_str()), (Some("2026-09-28"), Some("2026-10-04"), Some("geçen hafta")));
+        assert_eq!((r["average"].clone(), r["days_with_values"].clone(), a.tools[0].args["days"].clone()), (json!(5.0), json!(2), json!(7)));
+        // a follow-up the model answers without a query repeats the last one for the new period
+        let earlier = Turn { tools: a.tools.clone(), ..turn("bu hafta ortalama kaç saat uyudum?") };
+        let mut model = scripted(&[], "Geçen hafta ortalaman 5 saat.");
+        let a = ask(&e, &mut model, "Peki geçen hafta?", std::slice::from_ref(&earlier), &plain);
+        assert_eq!((a.tools.len(), a.tools[0].tool.as_str(), a.tools[0].result["average"].clone()), (1, "query_metrics", json!(5.0)));
+        assert!(model.bodies.last().unwrap()["messages"].to_string().contains("geçen hafta"), "the answer can name the period");
+        let a = ask(&e, &mut scripted(&[], "9 hours."), "and this week?", std::slice::from_ref(&earlier), &plain);
+        assert_eq!((a.tools[0].result["from"].as_str(), a.tools[0].result["average"].clone()), (Some("2026-10-05"), json!(9.0)));
+        assert_eq!(a.tools[0].result["period"], "this week");
+        // the same call again is the same call, and every measurement at once has the period too
+        let all = r#"{"tool":"query_metrics","args":{"kind":"all","days":30}}"#;
+        let a = ask(&e, &mut scripted(&[all, all], "İyi."), "geçen hafta sağlığım nasıldı?", &[], &plain);
+        assert_eq!((a.tools.len(), a.tools[0].result["measurements"][0]["average"].clone()), (1, json!(5.0)));
+        // the last 7 days are the model's days; a follow-up about something else repeats nothing
+        let a = ask(&e, &mut scripted(&[query], "8 saat."), "son 7 günde kaç saat uyudum?", &[], &plain);
+        assert_eq!((a.tools[0].result["from"].as_str(), a.tools[0].args.get("from")), (Some("2026-09-30"), None));
+        let a = ask(&e, &mut scripted(&[], "Notlarında yok."), "peki geçen hafta toplantıda ne konuştuk?", &[earlier], &plain);
+        assert!(a.tools.is_empty(), "{:?}", a.tools);
     }
 
     #[test]

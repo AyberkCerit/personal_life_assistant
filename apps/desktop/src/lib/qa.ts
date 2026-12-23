@@ -103,6 +103,7 @@ export function toolLine(r: ToolRecord): { key: Key; values: Record<string, stri
     case "query_tasks":
       return { key: "qa.tool.tasks", values: { n: s(res.count) } };
     default:
+      if (res.period) return { key: "qa.tool.metricsPeriod", values: { kind: kindName(s(res.kind)), period: s(res.period) } };
       return { key: "qa.tool.metrics", values: { kind: kindName(s(res.kind)), days: s(r.args.days) } };
   }
 }

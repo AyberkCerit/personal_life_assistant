@@ -59,6 +59,11 @@ describe("assistant panel helpers", () => {
     const offer = { tool: "suggest_note", args: {}, ok: true, result: { suggested: true, title: "Ders notu", body: "x" }, error: null, undo: null };
     expect(toolLine(offer)).toEqual({ key: "qa.tool.suggest", values: { title: "Ders notu" } });
     expect(toolLine({ ...offer, result: { ...offer.result, saved: "notes/Ders notu.md" } }).key).toBe("qa.tool.suggestSaved");
+    // B-08: a week or month the user named is not "7 days"
+    const metrics = { tool: "query_metrics", args: { kind: "sleep", days: 7 }, ok: true, result: { kind: "sleep" }, error: null, undo: null };
+    expect(toolLine(metrics)).toEqual({ key: "qa.tool.metrics", values: { kind: t("metrics.kind.sleep"), days: "7" } });
+    const lastWeek = toolLine({ ...metrics, result: { kind: "sleep", period: "geçen hafta" } });
+    expect(lastWeek).toEqual({ key: "qa.tool.metricsPeriod", values: { kind: t("metrics.kind.sleep"), period: "geçen hafta" } });
     expect(qaError("no_model")).toBe("qa.error.no_model");
     expect(qaError("weird")).toBe("qa.error.model");
   });

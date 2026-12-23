@@ -215,16 +215,27 @@ fn unknown_keys(args: &Value, allowed: &[&str]) -> Result<(), String> {
 /// `query_metrics` with kind `all`: each measurement with values in the period, its latest value and
 /// its average. "sağlık durumum nasıl" names no measure; the model looked in the notes and found
 /// nothing while the cards showed every value (the owner's screenshot).
-fn overview(env: &ToolEnv<'_>, days: i64) -> Result<Value, String> {
-    let today = env.now.date_naive();
+fn overview(env: &ToolEnv<'_>, from: NaiveDate, to: NaiveDate) -> Result<Value, String> {
     let mut found = Vec::new();
     for kind in MetricKind::ALL {
-        let s = metrics::summary(env.pla, kind, days, today).map_err(|e| e.to_string())?;
+        let s = metrics::summary(env.pla, kind, (to - from).num_days() + 1, to).map_err(|e| e.to_string())?;
         let Some(latest) = s.days.last() else { continue };
         found.push(json!({ "kind": kind.as_str(), "unit": kind.canonical_unit().as_str(), "latest": { "date": latest.date, "value": latest.value },
                            "days_with_values": s.days.len(), "average": s.average, "min": s.min, "max": s.max }));
     }
-    Ok(json!({ "kind": "all", "from": (today - Duration::days(days - 1)).to_string(), "to": today.to_string(), "measurements": found }))
+    Ok(json!({ "kind": "all", "from": from.to_string(), "to": to.to_string(), "measurements": found }))
+}
+
+/// The days `query_metrics` reads: `from` to `to` (SRS C.4; the engine sets them for a period the
+/// user named, B-08), else the last `days` up to today.
+fn metric_days(args: &Value, today: NaiveDate) -> Result<(NaiveDate, NaiveDate), String> {
+    let days = args["days"].as_i64().filter(|d| (1..=365).contains(d)).ok_or("days must be a whole number from 1 to 365")?;
+    let day = |key: &str| Ok::<_, String>(date(args, key)?.and_then(|d| NaiveDate::parse_from_str(&d, "%Y-%m-%d").ok()));
+    match (day("from")?, day("to")?) {
+        (None, None) => Ok((today - Duration::days(days - 1), today)),
+        (Some(from), Some(to)) if from <= to && to <= today && (to - from).num_days() < 366 => Ok((from, to)),
+        _ => Err("from and to must be two days in order, up to today".into()),
+    }
 }
 
 /// FR-QA-004/005/016: checks `args`, then runs the tool. `Err` is a refusal the model hears once.
@@ -278,21 +289,23 @@ pub fn run(env: &ToolEnv<'_>, tool: &str, args: &Value) -> Result<ToolRecord, St
             Ok(done(out, None))
         }
         "query_metrics" => {
-            unknown_keys(args, &["kind", "days"])?;
-            let days = args["days"].as_i64().filter(|d| (1..=365).contains(d)).ok_or("days must be a whole number from 1 to 365")?;
-            if args["kind"] == "all" {
-                return Ok(done(overview(env, days)?, None));
+            unknown_keys(args, &["kind", "days", "from", "to", "period"])?;
+            let (from, to) = metric_days(args, today)?;
+            let mut out = if args["kind"] == "all" {
+                overview(env, from, to)?
+            } else {
+                let kind = kind(args)?;
+                let s = metrics::summary(env.pla, kind, (to - from).num_days() + 1, to).map_err(|e| e.to_string())?;
+                let total: f64 = s.days.iter().map(|d| d.value).sum();
+                let unit = kind.canonical_unit().as_str();
+                let values: Vec<Value> = s.days.iter().map(|d| json!({ "date": d.date, "value": d.value })).collect();
+                json!({ "kind": args["kind"], "unit": unit, "from": from.to_string(), "to": to.to_string(),
+                        "days_with_values": values.len(), "total": total, "average": s.average, "min": s.min, "max": s.max, "values": values })
+            };
+            if let Some(name) = text(args, "period", 20)? {
+                out["period"] = Value::String(name);
             }
-            let kind = kind(args)?;
-            let s = metrics::summary(env.pla, kind, days, today).map_err(|e| e.to_string())?;
-            let total: f64 = s.days.iter().map(|d| d.value).sum();
-            let unit = kind.canonical_unit().as_str();
-            let values: Vec<Value> = s.days.iter().map(|d| json!({ "date": d.date, "value": d.value })).collect();
-            Ok(done(
-                json!({ "kind": args["kind"], "unit": unit, "from": (today - Duration::days(days - 1)).to_string(), "to": today.to_string(),
-                        "days_with_values": values.len(), "total": total, "average": s.average, "min": s.min, "max": s.max, "values": values }),
-                None,
-            ))
+            Ok(done(out, None))
         }
         "add_task" => {
             unknown_keys(args, &["title", "date", "time", "remind"])?;
@@ -468,6 +481,27 @@ mod tests {
         super::super::undo(&pla, rec.undo.as_ref().unwrap(), now()).unwrap();
         let q = run(&env, "query_metrics", &json!({ "kind": "sleep", "days": 7 })).unwrap();
         assert_eq!(q.result["total"], json!(7.0));
+    }
+
+    #[test]
+    fn measurements_of_a_period_that_is_over() {
+        // user test 2026-12-23, B-08; SRS C.4: from/to
+        let (_t, vault, pla, cache) = env_parts();
+        let env = ToolEnv { vault: &vault, pla: &pla, cache: &cache, now: now(), validation: ValidationSettings::default() };
+        for (date, hours) in [("2026-09-27", 1.0), ("2026-09-28", 4.0), ("2026-10-04", 6.0), ("2026-10-05", 9.0)] {
+            run(&env, "log_metric", &json!({ "kind": "sleep", "date": date, "value": hours })).unwrap();
+        }
+        let q = run(&env, "query_metrics", &json!({ "kind": "sleep", "days": 7, "from": "2026-09-28", "to": "2026-10-04", "period": "geçen hafta" })).unwrap();
+        assert_eq!((q.result["average"].clone(), q.result["total"].clone(), q.result["period"].clone()), (json!(5.0), json!(10.0), json!("geçen hafta")));
+        let q = run(&env, "query_metrics", &json!({ "kind": "all", "days": 7, "from": "2026-09-28", "to": "2026-10-04" })).unwrap();
+        assert_eq!(q.result["measurements"][0]["latest"], json!({ "date": "2026-10-04", "value": 6.0 }));
+        assert_eq!((q.result["from"].clone(), q.result["to"].clone()), (json!("2026-09-28"), json!("2026-10-04")));
+        for bad in [json!({ "from": "2026-09-28" }), json!({ "from": "2026-10-04", "to": "2026-09-28" }), json!({ "from": "2026-10-04", "to": "2026-10-07" })] {
+            let mut args = json!({ "kind": "sleep", "days": 7 });
+            args.as_object_mut().unwrap().extend(bad.as_object().unwrap().clone());
+            assert!(run(&env, "query_metrics", &args).unwrap_err().contains("up to today"), "{args}");
+        }
+        assert!(!decision_schema().to_string().contains("\"from\""), "the model's grammar is as it was");
     }
 
     #[test]
