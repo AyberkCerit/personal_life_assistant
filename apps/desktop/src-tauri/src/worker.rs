@@ -408,6 +408,9 @@ pub enum ReportOutcome {
     Written(String),
     /// It was there already (FR-SCH-010).
     Exists,
+    /// The vault had nothing by the end of that week (`report::had_begun`), or the index has not
+    /// read it yet: the scheduler asks again later; no failure.
+    NothingYet,
     /// Paused, asked a question or closing: the scheduler asks again later; no failure.
     Busy,
     /// Writing failed; `attempts` today (a second one is shown to the user, FR-SCH-015).
@@ -986,6 +989,11 @@ impl Worker {
             Ok(c) => c,
             Err(e) => return fail(&self.conn, ue(e)),
         };
+        match report::had_begun(&self.conn, &cache, &self.vault.config.folders, week) {
+            Ok(true) => {}
+            Ok(false) => return ReportOutcome::NothingYet,
+            Err(e) => return fail(&self.conn, ue(e)),
+        }
         self.interrupt.store(false, Ordering::SeqCst);
         self.status.busy = true;
         self.told.send(&self.status);
@@ -2076,6 +2084,8 @@ mod tests {
         let vault = open_vault(tmp.path()).unwrap();
         let data = tmp.path().join(".data");
         let dbs = open_databases(&data).unwrap();
+        let tuesday = chrono::DateTime::parse_from_rfc3339("2026-10-06T09:00:00+03:00").unwrap().timestamp_millis();
+        pla_core::index::index_note(&dbs.cache, "notes/a.md", "# A", tuesday, 10).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let tx = Mutex::new(tx);
         let handle = Worker::new(vault, dbs.pla, None, Box::new(|_| {}))
@@ -2084,6 +2094,11 @@ mod tests {
                 let _ = tx.lock().unwrap().send((week.label(), outcome.clone()));
             }))
             .spawn();
+        // the week before the vault's first note has no report (user test)
+        let before = pla_core::report::Week::parse("2026-W40").unwrap();
+        handle.send(Command::WeeklyReport { week: before, cache_path: data.join("cache.db"), lang: "tr".into() });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), ("2026-W40".to_owned(), ReportOutcome::NothingYet));
+        assert!(!tmp.path().join("reports/weekly/2026-W40.md").exists());
         let week = pla_core::report::Week::parse("2026-W41").unwrap();
         let ask = || Command::WeeklyReport { week, cache_path: data.join("cache.db"), lang: "tr".into() };
         handle.send(ask());
