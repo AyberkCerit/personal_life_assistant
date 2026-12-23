@@ -17,7 +17,7 @@
   import { fold } from "./lib/media";
   import type { Folders, TreeActions } from "./lib/tree";
   import { TabHistory, fromState, sourceTarget, toState, type MobileTab, type Screen } from "./lib/mobileNav";
-  import { assistantOn, editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
+  import { assistantOn, backStep, editorPath, keepsBackEntry, leaveNote, tabsFor, topWindow, type ShellWindow } from "./lib/mobileShell";
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
@@ -84,6 +84,7 @@
   let quickMetric = $state<{ record: MetricRecord | null } | null>(null);
   let quickOpen = $state(false);
   let treeDialog = $state(false);
+  let treeMenu = $state(false);
   let settingsOpen = $state(false);
   let settingsSection = $state<Section>("general");
   let settingsRefocus = $state<string | null>(null);
@@ -116,12 +117,29 @@
         : t(`mobile.tab.${screen.tab}` as Key),
   );
 
+  // what lies over the screen now; the tree's flags count only while the tree is there
+  const onTop = $derived(
+    wizard
+      ? null
+      : topWindow({
+          restore: restoreOffer !== null && vaultPath !== null,
+          settings: settingsOpen,
+          metric: quickMetric !== null,
+          quickOpen,
+          tree: treeDialog && notesTab !== undefined,
+          menu: treeMenu && notesTab !== undefined,
+          links: showLinks && notePath !== null,
+        }),
+  );
+  const backDoes = $derived(backStep(onTop, screen));
+
   /**
    * Back (MOB-UI-006). In the app, Android's back gesture comes as Tauri's back-button event, which
-   * PLA takes only while there is a step back; on Today's root nobody listens and the system leaves
-   * the app as usual. (The web view's own history is not used: Android's WebView skipped the
-   * entries the shell added, so back left the app from inside a tab.) A browser preview with the
-   * mock backend uses the page history instead, keeping one entry to go back to.
+   * PLA takes only while it has something to do: a window to close or a step back. On Today's root
+   * with nothing open nobody listens and the system leaves the app as usual. (The web view's own
+   * history is not used: Android's WebView skipped the entries the shell added, so back left the
+   * app from inside a tab.) A browser preview with the mock backend uses the page history instead,
+   * keeping one entry to go back to.
    */
   let backListener: PluginListener | null = null;
   let backWanted = false;
@@ -138,25 +156,31 @@
     }
   }
 
+  /** The preview's page history holds the entry to go back to. */
+  let backEntry = false;
   /** A popstate the shell caused itself (dropping its back entry), not the user's back gesture. */
   let ownPop = false;
 
-  /** Shows a screen and keeps the back handling in step with it. */
-  function apply(next: Screen) {
-    const had = keepsBackEntry(screen);
-    const wants = keepsBackEntry(next);
-    screen = next;
-    showLinks = false;
-    if (inTauri) {
-      void listenForBack(wants);
-      return;
-    }
-    if (!had && wants) history.pushState(toState(next), "");
-    else if (had && wants) history.replaceState(toState(next), "");
-    else if (had && !wants) {
+  function keepBack(wanted: boolean) {
+    if (inTauri) void listenForBack(wanted);
+    else if (wanted && backEntry) history.replaceState(toState(screen), "");
+    else if (wanted) {
+      backEntry = true;
+      history.pushState(toState(screen), "");
+    } else if (backEntry) {
+      backEntry = false;
       ownPop = true;
       history.back();
     }
+  }
+
+  // in step with the screen and with the windows that open and close over it
+  $effect(() => keepBack(backDoes !== "leave"));
+
+  /** Shows a screen; the back handling follows it. */
+  function apply(next: Screen) {
+    screen = next;
+    showLinks = false;
   }
 
   /** Every move saves the open note first; a note that cannot be saved keeps the screen. */
@@ -199,26 +223,34 @@
 
   /** The top bar's back arrow: the same step as the system gesture. */
   function goBack() {
-    if (!keepsBackEntry(screen)) return;
+    if (backDoes === "leave") return;
     if (inTauri) void stepBack();
     else history.back(); // popstate takes the step
   }
 
-  /** One step back; false when it could not be taken (the open note could not be saved). */
-  async function stepBack(): Promise<boolean> {
+  /** Closes a window as its own Esc does. */
+  function closeWindow(w: ShellWindow) {
+    if (w === "settings") closeSettings();
+    else if (w === "metric") quickMetric = null;
+    else if (w === "quickOpen") quickOpen = false;
+    else if (w === "links") showLinks = false;
+    else if (w === "tree" || w === "menu") notesTab?.closeWindow();
+  }
+
+  /** One step back; none is taken when the open note could not be saved. */
+  async function stepBack(): Promise<void> {
+    if (backDoes === "stay") return;
+    if (onTop) return closeWindow(onTop);
     const before = screen;
     const saved = nav.snapshot();
     const r = nav.back();
-    if (r === "exit") return true;
+    if (r === "exit") return;
     if (editorPath(r, todayPath) !== editorPath(before, todayPath) && !(await leaveNote(editor?.close, (err) => (error = failure(err))))) {
       nav.rollback(saved);
-      return false;
+      return;
     }
     atEnd = false;
-    showLinks = false;
-    screen = r;
-    if (inTauri) void listenForBack(keepsBackEntry(r));
-    return true;
+    apply(r);
   }
 
   async function onPop() {
@@ -226,11 +258,9 @@
       ownPop = false;
       return;
     }
-    const before = screen;
-    const moved = await stepBack();
-    // the page is now on the base entry: arm the next back unless this is Today's root
-    const now = moved ? screen : before;
-    if (keepsBackEntry(now)) history.pushState(toState(now), "");
+    backEntry = false; // the page is now on the base entry
+    await stepBack();
+    keepBack(backDoes !== "leave"); // also when nothing changed (a note that could not be saved)
   }
 
   /** MOB-CAP-002: today's note at its end, keyboard open. */
@@ -468,6 +498,11 @@
   function openSettings() {
     if (wizard || anyWindowOpen()) return;
     settingsOpen = true;
+  }
+
+  function closeSettings() {
+    settingsOpen = false;
+    void readAssistant(); // the model or the assistant's name may have changed there
   }
 
   async function settingsLanguage(l: Lang) {
@@ -725,6 +760,7 @@
           vault={vaultPath ?? ""}
           actions={treeActions}
           bind:windowOpen={treeDialog}
+          bind:menuOpen={treeMenu}
           onOpen={(p, line) => void openNote(p, line)}
         />
       {:else if screen.tab === "tasks"}
@@ -780,10 +816,7 @@
   <Settings
     bind:section={settingsSection}
     bind:refocus={settingsRefocus}
-    onClose={() => {
-      settingsOpen = false;
-      void readAssistant(); // the model or the assistant's name may have changed there
-    }}
+    onClose={closeSettings}
     onLanguage={settingsLanguage}
     onTheme={settingsTheme}
     onSwitchVault={settingsSwitchVault}

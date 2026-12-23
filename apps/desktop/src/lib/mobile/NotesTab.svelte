@@ -14,6 +14,7 @@
     vault,
     actions,
     windowOpen = $bindable(false),
+    menuOpen = $bindable(false),
     onOpen,
   }: {
     entries: TreeEntry[];
@@ -22,11 +23,17 @@
     vault: string;
     actions: TreeActions;
     windowOpen?: boolean;
+    menuOpen?: boolean;
     onOpen: (path: string, line: string | null) => void;
   } = $props();
 
   let searching = $state(false);
   let search: ReturnType<typeof SearchPanel> | undefined = $state();
+  let tree: ReturnType<typeof FileTree> | undefined = $state();
+
+  export function closeWindow() {
+    tree?.closeWindow();
+  }
 
   export function showTag(tag: string) {
     searching = true;
@@ -41,7 +48,7 @@
     <button class="search" onclick={() => (searching = true)}>
       <SearchIcon size={18} aria-hidden="true" />{t("search.title")}
     </button>
-    <FileTree {entries} selected={null} {inbox} {folders} {vault} onOpen={(p) => onOpen(p, null)} {actions} bind:windowOpen />
+    <FileTree bind:this={tree} {entries} selected={null} {inbox} {folders} {vault} onOpen={(p) => onOpen(p, null)} {actions} bind:windowOpen bind:menuOpen />
   {/if}
 </div>
 

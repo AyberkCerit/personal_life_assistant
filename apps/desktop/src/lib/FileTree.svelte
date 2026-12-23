@@ -19,6 +19,7 @@
     onOpen,
     actions,
     windowOpen = $bindable(false),
+    menuOpen = $bindable(false),
     vault = "",
     folders = null,
   }: {
@@ -29,6 +30,8 @@
     actions: TreeActions;
     /** Whether a tree dialog is open: the app opens no other window over it. */
     windowOpen?: boolean;
+    /** Whether the right-click (long press) menu is open. */
+    menuOpen?: boolean;
     /** The vault's folder: its open folders are remembered apart from another vault's. */
     vault?: string;
     /** The vault's own folders (FR-I18N-004): named in the interface language, kept on disk. */
@@ -122,7 +125,14 @@
   });
   $effect(() => {
     windowOpen = dialog !== null;
+    menuOpen = menu !== null;
   });
+
+  /** The phone's back: closes the dialog or the menu, as Esc does. */
+  export function closeWindow() {
+    dialog = null;
+    menu = null;
+  }
 
   async function submit(e: SubmitEvent) {
     e.preventDefault();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assistantOn, editorPath, keepsBackEntry, leaveNote, tabsFor } from "./mobileShell";
+import { assistantOn, backStep, editorPath, keepsBackEntry, leaveNote, tabsFor, topWindow, type ShellWindow } from "./mobileShell";
 
 describe("tabsFor", () => {
   it("shows four tabs while the assistant is off", () => {
@@ -54,6 +54,40 @@ describe("keepsBackEntry", () => {
     expect(keepsBackEntry({ tab: "today", note: null })).toBe(false);
     expect(keepsBackEntry({ tab: "today", note: "a.md" })).toBe(true);
     expect(keepsBackEntry({ tab: "notes", note: null })).toBe(true);
+  });
+});
+
+describe("back with a window open (user test Y5, MOB-UI-006)", () => {
+  const today = { tab: "today", note: null } as const;
+  const open = (...windows: ShellWindow[]) =>
+    topWindow(Object.fromEntries((["restore", "settings", "metric", "quickOpen", "tree", "menu", "links"] as const).map((w) => [w, windows.includes(w)])) as Record<ShellWindow, boolean>);
+
+  it("closes the window instead of leaving PLA from Today's root", () => {
+    for (const w of ["settings", "metric", "quickOpen", "tree", "menu", "links"] as const) {
+      expect(open(w)).toBe(w);
+      expect(backStep(open(w), today)).toBe("close");
+    }
+  });
+
+  it("closes the window before it moves in the tab's history", () => {
+    expect(backStep(open("tree"), { tab: "notes", note: null })).toBe("close");
+    expect(backStep(open("links"), { tab: "tasks", note: "a.md" })).toBe("close");
+    expect(backStep(open(), { tab: "tasks", note: "a.md" })).toBe("navigate");
+  });
+
+  it("closes the topmost window first", () => {
+    expect(open("links", "settings")).toBe("settings");
+    expect(open("menu", "tree")).toBe("tree");
+  });
+
+  it("keeps the restore question, which must be answered, and stays in PLA", () => {
+    expect(open("settings", "restore")).toBe("restore");
+    expect(backStep("restore", today)).toBe("stay");
+  });
+
+  it("leaves PLA only from Today's root with nothing open", () => {
+    expect(open()).toBeNull();
+    expect(backStep(null, today)).toBe("leave");
   });
 });
 

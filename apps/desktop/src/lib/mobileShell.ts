@@ -36,6 +36,26 @@ export function keepsBackEntry(screen: Pick<Screen, "tab" | "note">): boolean {
   return !(screen.tab === "today" && screen.note === null);
 }
 
+/** What can lie over the phone's screen: a window, the tree's menu or the open note's backlinks. */
+export type ShellWindow = "restore" | "settings" | "metric" | "quickOpen" | "tree" | "menu" | "links";
+
+/** Topmost first, as they are drawn. */
+const WINDOWS: readonly ShellWindow[] = ["restore", "settings", "metric", "quickOpen", "tree", "menu", "links"];
+
+export function topWindow(open: Record<ShellWindow, boolean>): ShellWindow | null {
+  return WINDOWS.find((w) => open[w]) ?? null;
+}
+
+/**
+ * What back does now (MOB-UI-006): it closes the topmost window as Esc does on the desktop, then
+ * moves in the tab history, and only then leaves PLA. The restore question must be answered: it
+ * takes the back and stays, as it does with Esc.
+ */
+export function backStep(top: ShellWindow | null, screen: Pick<Screen, "tab" | "note">): "close" | "stay" | "navigate" | "leave" {
+  if (top) return top === "restore" ? "stay" : "close";
+  return keepsBackEntry(screen) ? "navigate" : "leave";
+}
+
 /**
  * Saves the open note before the screen changes. A note that cannot be saved stays on screen and
  * the reason is reported: text is never dropped (as on desktop, FR-EDT-004).
