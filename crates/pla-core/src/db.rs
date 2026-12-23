@@ -20,6 +20,7 @@ const PLA_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/pla/013_sync_claims.sql"),
     include_str!("../migrations/pla/014_sync_completion.sql"),
     include_str!("../migrations/pla/015_daily_model_job.sql"),
+    include_str!("../migrations/pla/016_memory_inbox.sql"),
 ];
 const CACHE_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/cache/001_init.sql"),
@@ -185,7 +186,20 @@ mod tests {
         let dir = tmp.path().join("vaults").join("0123456789abcdef0123456789abcdef");
         let dbs = open_databases(&dir).unwrap();
         let pla = tables(&dbs.pla);
-        for t in ["block", "task", "metric_record", "rejection", "review_item", "job_run", "qa_turn", "memory_entry", "memory_source", "schema_version"] {
+        for t in [
+            "block",
+            "task",
+            "metric_record",
+            "rejection",
+            "review_item",
+            "job_run",
+            "qa_turn",
+            "memory_entry",
+            "memory_source",
+            "memory_inbox",
+            "memory_turn",
+            "schema_version",
+        ] {
             assert!(pla.contains(&t.to_string()), "pla.db missing {t}");
         }
         let cache = tables(&dbs.cache);

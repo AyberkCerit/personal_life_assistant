@@ -1,12 +1,12 @@
-//! The outbox: SQLite triggers (migration 012) record every change to a synced column of `task`,
-//! `metric_record`, `routine` and `rejection` while sync is on, so no module has to remember to log
+//! The outbox: SQLite triggers (migrations 012 and 016) record every change to a synced column of
+//! `task`, `metric_record`, `routine`, `rejection` and `memory_inbox` while sync is on, so no module has to remember to log
 //! its writes (spec §9.4-5). Applying another device's entries runs muted, so it is not logged back.
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{Map, Value};
 
 /// The tables whose rows travel between devices.
-pub const SYNCED_TABLES: [&str; 4] = ["task", "metric_record", "routine", "rejection"];
+pub const SYNCED_TABLES: [&str; 5] = ["task", "metric_record", "routine", "rejection", "memory_inbox"];
 
 /// A synced table's key column and the columns that travel (as migration 012's triggers record
 /// them; `block` stands for `block_id` and carries the block's signature). Columns read from a log
@@ -37,6 +37,7 @@ pub fn synced_columns(tbl: &str) -> Option<(&'static str, &'static [&'static str
         "metric_record" => Some(("metric_id", &["type", "value_json", "unit", "date", "origin", "block", "item_signature", "user_modified", "created_at"])),
         "routine" => Some(("routine_id", &["title", "days_json", "paused", "origin", "block", "item_signature", "user_modified", "created_at", "updated_at"])),
         "rejection" => Some(("rejection_id", &["block", "item_signature", "rejected_at"])),
+        "memory_inbox" => Some(("proposal_id", &["changes_json", "created_at"])),
         _ => None,
     }
 }
