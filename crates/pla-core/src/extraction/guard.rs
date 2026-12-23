@@ -370,7 +370,7 @@ pub(super) fn sentences_whole(text: &str) -> Vec<&str> {
 
 /// The sentence of `block` an item titled `title` comes from: the one sharing the most word stems
 /// (five letters: "spora" ~ "Spor"); the whole block when none shares one.
-fn sentence_of<'a>(block: &'a str, title: &str) -> &'a str {
+pub(super) fn sentence_of<'a>(block: &'a str, title: &str) -> &'a str {
     let stems = |s: &str| words(s).into_iter().map(|w| w.chars().take(5).collect::<String>()).collect::<std::collections::BTreeSet<_>>();
     let wanted = stems(title);
     let shared = |s: &&str| stems(s).iter().filter(|w| wanted.iter().any(|t| t.starts_with(w.as_str()) || w.starts_with(t.as_str()))).count();

@@ -2,7 +2,7 @@
 //! ten tasks under one another became five without a word (user test finding Y10). A block whose
 //! answer is full or cut off is read again in smaller pieces.
 
-use super::guard::{guard, sentences_whole, Source};
+use super::guard::{guard, sentence_of, sentences_whole, Source};
 use super::{max_items, parse_extraction, ItemType, RawExtraction, RawItem, RawWhen};
 use crate::llm::LlmError;
 
@@ -48,7 +48,7 @@ pub fn extract_block(source: &Source<'_>, ask: &mut dyn FnMut(&str) -> Result<St
             found.add(read(&line.join(joint), source, ask)?.0);
         }
     }
-    Ok(found.not_less_than(whole))
+    Ok(found.completed_from(whole, source.block))
 }
 
 impl Found {
@@ -65,24 +65,31 @@ impl Found {
         self.unreadable.extend(piece.unreadable);
     }
 
-    /// What the pieces gave, without losing what `whole`, the answer for the whole block, had: the day
-    /// of a task whose own line shows none ("Yarın yapılacaklar" above the list), or items.
-    fn not_less_than(mut self, mut whole: Found) -> Found {
-        let undated = |i: &&mut RawItem| i.kind != ItemType::Metric && i.when.as_ref().is_none_or(|w| *w == RawWhen::default());
-        for dated in whole.extraction.items.iter().filter(|i| i.kind != ItemType::Metric) {
-            if let Some(item) = self.extraction.items.iter_mut().filter(undated).find(|i| title_key(i) == title_key(dated)) {
-                (item.kind, item.when) = (dated.kind, dated.when.clone());
+    /// What the pieces gave, and what only `whole`, the answer for the whole `block`, had: the day of a
+    /// task whose own line shows none ("Yarın yapılacaklar" above the list), a task of a line no piece
+    /// gave one for, a measurement of a kind no piece gave.
+    fn completed_from(mut self, whole: Found, block: &str) -> Found {
+        if self.extraction.items.is_empty() {
+            self.unreadable.truncate(1); // one is enough to look at in Review
+        }
+        let line = |i: &RawItem| sentence_of(block, i.title.as_deref().unwrap_or_default());
+        let kind = |i: &RawItem| i.metric.as_ref().and_then(|m| m.kind);
+        let items = &mut self.extraction.items;
+        for had in whole.extraction.items {
+            if had.kind == ItemType::Metric {
+                if !items.iter().any(|i| kind(i) == kind(&had)) {
+                    items.push(had);
+                }
+                continue;
+            }
+            let undated = |i: &RawItem| i.when.as_ref().is_none_or(|w| *w == RawWhen::default());
+            if let Some(same) = items.iter_mut().find(|i| i.kind != ItemType::Metric && undated(i) && title_key(i) == title_key(&had)) {
+                (same.kind, same.when) = (had.kind, had.when);
+            } else if !items.iter().any(|i| i.kind != ItemType::Metric && line(i) == line(&had)) {
+                items.push(had);
             }
         }
-        let (got, had) = (self.extraction.items.len(), whole.extraction.items.len());
-        if got > had || got == had && self.unreadable.is_empty() {
-            return self;
-        }
-        // one unreadable answer is enough to look at in Review
-        if whole.unreadable.is_empty() {
-            whole.unreadable.extend(self.unreadable.into_iter().next());
-        }
-        whole
+        self
     }
 }
 
@@ -251,9 +258,17 @@ mod tests {
 
     #[test]
     fn nothing_the_pieces_gave_is_dropped() {
+        // the real model left out one line of a piece it had read in the whole block
+        let forgetful = |text: &str| tasks(&text.lines().filter(|l| *l != "İş 4" || text.lines().count() > 4).collect::<Vec<_>>().join("\n"));
+        let (found, _) = read_with(&numbered(7), &forgetful);
+        assert_eq!(titles(&found), ["İş 1", "İş 2", "İş 3", "İş 5", "İş 6", "İş 7", "İş 4"]);
+        // the same line in other words is not a second task
+        let reworded = |text: &str| if text.lines().count() > 4 { tasks(text) } else { tasks(text).replace("Fatura", "Faturayı") };
+        let (found, _) = read_with(&format!("Fatura öde\n{}", numbered(6)), &reworded);
+        assert_eq!(found.extraction.items.len(), 7, "{:?}", titles(&found));
         let water = r#"{"items":[{"type":"metric","metric":{"kind":"water","value":2,"unit":"glass"}}]}"#;
         let (found, _) = read_with(&numbered(6), &|text| if text.lines().count() > 4 { tasks(text) } else { water.into() });
-        assert_eq!(found.extraction.items.len(), 5, "pieces that give less than the block did are not used");
+        assert_eq!(found.extraction.items.len(), 2 + 5, "what only the whole block gave stays");
         let meeting = |text: &str| {
             let day = if text.contains("İş 1") { 1 } else { 3 };
             format!(
