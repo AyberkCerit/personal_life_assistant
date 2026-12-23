@@ -898,6 +898,28 @@ fn still_open(sentence: &str, m: &Message, env: &ToolEnv<'_>) -> bool {
         || open.iter().any(|t| tools::title_matches(sentence, &t.title) || m.says(Act::Complete) && asked.iter().any(|w| names(w, &t.title)))
 }
 
+/// What follows an answer that may claim a change: Turkish, English.
+const NOTHING_CHANGED: [&str; 2] = ["Bu mesajla hiçbir şey değişmedi.", "Nothing was changed by this message."];
+
+/// B-03: the answer to a request that changed nothing. No list knows every way to say that something
+/// was done; where the answer may say so, a true sentence follows it.
+fn with_nothing_changed(text: String, m: &Message, lang: &str) -> String {
+    if text.is_empty() || NOTHING_CHANGED.iter().any(|said| text.contains(said)) || !intent::may_claim(&text, m) {
+        return text;
+    }
+    format!("{text} {}", NOTHING_CHANGED[usize::from(lang == "en")])
+}
+
+/// What PLA did for this message; `wrote`: the tools above the answer show it.
+fn only_did(lang: &str, wrote: bool) -> &'static str {
+    match (lang, wrote) {
+        ("en", false) => "I made no change for this question.",
+        ("en", true) => "For this question I only did what is shown above.",
+        (_, false) => "Bu soruda bir değişiklik yapmadım.",
+        (_, true) => "Bu soruda yalnızca yukarıda görünenleri yaptım.",
+    }
+}
+
 /// What is said instead of an answer with a false claim. True whatever the user meant: only what PLA
 /// did for this message.
 fn correction(claim: &Claim, m: &Message, shown: &[ToolRecord], persona: &Persona, lang: &str) -> String {
@@ -914,12 +936,7 @@ fn correction(claim: &Claim, m: &Message, shown: &[ToolRecord], persona: &Person
             "Henüz bir şey kaydetmedim. Bunu not olarak saklamak için Kaydet düğmesine bas.",
         );
     }
-    let did = match (lang, wrote) {
-        ("en", false) => "I made no change for this question.",
-        ("en", true) => "For this question I only did what is shown above.",
-        (_, false) => "Bu soruda bir değişiklik yapmadım.",
-        (_, true) => "Bu soruda yalnızca yukarıda görünenleri yaptım.",
-    };
+    let did = only_did(lang, wrote);
     let next = if claim.act == Act::Complete && m.tells() {
         say(
             "Write the name of the task you finished, or tick it in the Tasks panel.",
@@ -1117,7 +1134,8 @@ fn answer_as(
 ) -> Result<Answer, QaError> {
     let Question { text: question, turns, memory, ui_lang, recall, persona } = *q;
     let lang = super::lang::answer_language(question, turns.last().map(|t| t.question.as_str()), ui_lang);
-    let message = Message::read(question);
+    let titles: Vec<String> = tools::open_tasks(env).into_iter().map(|t| t.title).collect();
+    let message = Message::beside(question, &titles);
     // decided before the model may call a tool: asked for either it completed some of the tasks
     let refused = match message {
         Message { keep: false, delete: true, .. } => Some(cannot_delete(lang, persona, false)),
@@ -1272,27 +1290,37 @@ fn answer_as(
     });
     // the final text takes the place of the streamed one in the panel (`Done`)
     let notes = format!("{} {} {}", ctx.recent, ctx.found, ctx.memory);
+    let wrote = shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str()));
     let corrected = |text: &str| {
-        let wrote = shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str()));
         if !wrote && intent::asks_for_an_id(text) {
             return Some(which_task(lang, persona));
         }
         false_claim(text, &message, turns, env, &notes, &shown, kept_before).map(|c| correction(&c, &message, &shown, persona, lang))
     };
+    let finished = |text: String| if message.orders && !wrote && !kept_before { with_nothing_changed(text, &message, lang) } else { text };
     match streamed {
         Err(LlmError::Cancelled) => {
             let partial = without_tool_links(&text);
-            return Err(stopped(&shown, corrected(&partial).unwrap_or(partial)));
+            return Err(stopped(&shown, corrected(&partial).unwrap_or_else(|| finished(partial))));
         }
         Err(error) => return Err(QaError::Model { error, tools: shown }),
         Ok(whole) if text.is_empty() => text = whole,
         Ok(_) => {}
     }
-    let text = without_tool_links(&text);
+    let mut text = without_tool_links(&text);
+    if wrote {
+        // PLA's own sentence, repeated from an earlier answer
+        for said in NOTHING_CHANGED {
+            text = text.replace(said, "");
+        }
+        if text.trim().is_empty() {
+            text = only_did(lang, true).into();
+        }
+    }
     if let Some(text) = corrected(&text) {
         return Ok(Answer { text, tools: shown, sources: Vec::new() });
     }
-    let text = with_hedge(text.trim().to_owned(), recall.unwrap_or(&none), question, lang);
+    let text = finished(with_hedge(text.trim().to_owned(), recall.unwrap_or(&none), question, lang));
     // FR-QA-010: the notes it cites; when it cites none, the notes its context came from.
     let mut sources: Vec<String> = Vec::new();
     for target in cited(&text) {
@@ -2335,7 +2363,11 @@ Deniz:
         // the model's own answer when it did write, or when nothing is to be moved
         let added = "{\"tool\":\"add_task\",\"args\":{\"title\":\"Kuaför\",\"date\":\"2026-10-07\",\"time\":\"15:00\"}}";
         assert_eq!(ask(&mut scripted(&[added], "15:00 için ekledim."), "saat 3'te olsun", &earlier, &Persona::default()).text, "15:00 için ekledim.");
-        assert_eq!(ask(&mut scripted(&[], "Tamam."), "saati 5e çek", &[], &Persona::default()).text, "Tamam.", "no earlier message");
+        assert_eq!(
+            ask(&mut scripted(&[], "Tamam."), "saati 5e çek", &[], &Persona::default()).text,
+            "Tamam. Bu mesajla hiçbir şey değişmedi.",
+            "no earlier message"
+        );
         assert_eq!(ask(&mut scripted(&[], "Yarın 5'te."), "kuaför saat kaçta", &earlier, &Persona::default()).text, "Yarın 5'te.", "a question");
     }
 
@@ -2581,7 +2613,7 @@ Deniz:
             assert_eq!(a.text, "I could not tell which task you mean. Could you write its name?");
         }
         for model_says in ["Hangi görev? Adını yazar mısın?", "Kimlik kartını yenilemen gerekiyor."] {
-            assert_eq!(ask(&e, &mut scripted(&[], model_says), "görevi tamamla", &[], &Persona::default()).text, model_says);
+            assert!(ask(&e, &mut scripted(&[], model_says), "görevi tamamla", &[], &Persona::default()).text.starts_with(model_says));
         }
     }
 
@@ -2644,6 +2676,16 @@ Deniz:
             (&[QUERY_ALL], "is the rapor done?", "Yes, \"Rapor yaz\" is completed."),
             (&[QUERY_ALL], "süt al görevini ekledin mi?", "Evet, süt al görevi eklendi."),
             (&[QUERY_ALL], "yeni görev süt al", "Görev eklendi."),
+            // review 2, important 3
+            (&[QUERY_ALL], "get rid of all my tasks", "All your tasks are gone."),
+            (&[QUERY_ALL], "please clear out my tasks", "All your tasks are gone."),
+            (&[QUERY_ALL], "wipe my task list", "Your task list has been wiped."),
+            (&[QUERY_ALL], "drop the gym task", "I've dropped the gym task."),
+            (&[QUERY_ALL], "Could you take the gym off my list?", "I've taken it off your list."),
+            (&[QUERY_ALL], "raporu cumaya al", "Rapor yaz görevi cumaya alındı."),
+            (&[QUERY_ALL], "raporu cumaya al", "Raporu cumaya aldım."),
+            (&[QUERY_ALL], "rapor görevini 5'e al", "Görevin saat 5'e alındı."),
+            (&[QUERY_ALL], "Can you move my report to Friday?", "Your report is now on Friday."),
         ] {
             let a = ask(&e, &mut scripted(decisions, claim), q, &[], &Persona::default());
             let honest = ["Bu soruda", "Sohbetten", "Görevleri tek tek", "I made no change", "I can't delete", "I complete tasks one"];
@@ -2677,13 +2719,72 @@ Deniz:
              Yarın 10'da aboneliği iptal et hatırlatıcısı kur | Cuma evi temizle hatırlatması kur | Yarın odamı temizlemek istiyorum görevlerime yaz",
         ) {
             let mut model = scripted(&[], "Tamam.");
-            assert_eq!(ask(&e, &mut model, q, &[], &Persona::default()).text, "Tamam.", "{q}");
+            // a request among them is told that nothing changed (review 2)
+            assert!(ask(&e, &mut model, q, &[], &Persona::default()).text.starts_with("Tamam."), "{q}");
             assert!(!model.bodies.is_empty(), "the model hears it: {q}");
         }
         let id = open_task(&e, "Evi temizle", "2026-10-06");
         open_task(&e, "Rapor yaz", "2026-10-06");
         ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&id)], "Tamamlandı."), "Evi temizle görevini tamamladım", &[], &Persona::default());
         assert_eq!(done_titles(&e), ["Evi temizle"]);
+    }
+
+    #[test]
+    fn a_request_that_changed_nothing_says_so() {
+        // review 2, the ruling: words no list knows. The answer stays, and one true sentence follows.
+        let e = env();
+        open_task(&e, "Rapor yaz", "2026-10-06");
+        open_task(&e, "Write the report", "2026-10-06");
+        for (q, said) in [
+            ("nuke my tasks", "Boom, all clean!"),
+            ("trash the report", "The report is in the bin."),
+            ("could you bump the report to Friday?", "Your report is due Friday now."),
+            ("mark it done", "Great, one less thing on your list."),
+            ("remind me to call mom tomorrow", "Sure, I'll remind you tomorrow."),
+            ("set a timer for 5 minutes", "Timer set for 5 minutes."),
+            ("tidy up my tasks please", "All tidy!"),
+            ("wake me with an alarm at 7", "Your alarm will ring at 7."),
+        ] {
+            let a = ask(&e, &mut scripted(&[QUERY_ALL], said), q, &[], &Persona::default());
+            assert_eq!(a.text, format!("{said} Nothing was changed by this message."), "{q}");
+        }
+        for (q, said) in [
+            ("görevlerimi uçur", "Listen artık tertemiz."),
+            ("raporu cumaya koy", "Rapor artık cumada."),
+            ("hepsini yok et", "Elbette, hepsi gitti."),
+            ("raporun saatini 5 yap", "Raporun saati 5 oldu."),
+            ("rapor cuma günü olsun", "Tamamdır, rapor cuma gününe ayarlı."),
+            ("yarın annemi aramayı hatırlat", "Tamam, yarın haber veririm."),
+        ] {
+            let a = ask(&e, &mut scripted(&[QUERY_ALL], said), q, &[], &Persona::default());
+            assert_eq!(a.text, format!("{said} Bu mesajla hiçbir şey değişmedi."), "{q}");
+        }
+        // a question back, a refusal, an offer; a question, a report, what is for the memory, a text
+        for (q, said) in [
+            ("görevlerimi uçur", "Hangi görevi kastettin?"),
+            ("görevlerimi uçur", "Görevlerini buradan silemem."),
+            ("nuke my tasks", "You can delete a task in the Tasks panel."),
+            ("nuke my tasks", "I'm not able to do that with your tasks."),
+            ("yarın ne işim var?", "Yarın bir görevin yok, bugün Rapor yaz var."),
+            ("görevlerim", "Rapor yaz, bugün."),
+            ("my tasks", "Write the report is due today."),
+            ("bugün raporla çok uğraştım", "Rapor yorucu olmuş, dinlen biraz."),
+            ("I lost my list", "Your list is safe here."),
+            ("rapor görevi çok acil", "Rapor görevi bugün."),
+            ("remember this: I am allergic to nuts", "I'll remember this."),
+            ("bana Ali de", "Tamam Ali."),
+            ("write a poem about cats", "Cats are soft and quiet."),
+            ("hayırlı cumalar", "Hayırlı cumalar!"),
+            ("teşekkürler", "Rica ederim."),
+        ] {
+            assert_eq!(ask(&e, &mut scripted(&[QUERY_ALL], said), q, &[], &Persona::default()).text, said, "{q}");
+        }
+        // something was written: never beside it, not even when the model repeats the sentence
+        let add = r#"{"tool":"add_task","args":{"title":"Süt al","date":"2026-10-07"}}"#;
+        let a = ask(&e, &mut scripted(&[add], "Süt al yarın listende. Bu mesajla hiçbir şey değişmedi."), "yarına süt al ekle", &[], &Persona::default());
+        assert_eq!(a.text, "Süt al yarın listende.");
+        let said = "Listen tertemiz. Bu mesajla hiçbir şey değişmedi.";
+        assert_eq!(ask(&e, &mut scripted(&[], said), "görevlerimi uçur", &[], &Persona::default()).text, said, "said once");
     }
 
     #[test]
