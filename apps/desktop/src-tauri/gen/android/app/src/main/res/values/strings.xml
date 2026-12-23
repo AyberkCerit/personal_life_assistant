@@ -3,4 +3,8 @@
     <string name="main_activity_title">"PLA"</string>
     <string name="shortcut_today">"Today"</string>
     <string name="shortcut_new">"New note"</string>
+    <string name="widget_description">"Today's tasks, to tick off without opening PLA"</string>
+    <string name="widget_failed">"Open PLA"</string>
+    <string name="widget_refresh">"Refresh"</string>
+    <string name="widget_add">"Write in today's note"</string>
 </resources>

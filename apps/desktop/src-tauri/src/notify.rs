@@ -43,6 +43,16 @@ pub struct Strings {
     /// `{n}` is the number of notes waiting.
     pub runtime_queued: &'static str,
     pub runtime_stop: &'static str,
+    /// The phone's "Today" widget (mobile M6 Task 6.3); its failure text is in `res/values`, as it
+    /// is shown when PLA cannot be asked.
+    pub widget_title: &'static str,
+    pub widget_empty: &'static str,
+    pub widget_notes_only: &'static str,
+    /// `{n}` is the number of open tasks that did not fit.
+    pub widget_more: &'static str,
+    /// A task's state, read by a screen reader (a done one says `done`).
+    pub widget_todo: &'static str,
+    pub widget_overdue: &'static str,
 }
 
 const TR: Strings = Strings {
@@ -73,6 +83,12 @@ const TR: Strings = Strings {
     runtime_title: "PLA notları işliyor",
     runtime_queued: "Sırada {n} not",
     runtime_stop: "Durdur",
+    widget_title: "Bugün",
+    widget_empty: "Bugün için görev yok.",
+    widget_notes_only: "Bu cihazda yalnız notlar açık.",
+    widget_more: "+{n} daha",
+    widget_todo: "Yapılacak",
+    widget_overdue: "Gecikmiş",
 };
 
 const EN: Strings = Strings {
@@ -103,6 +119,12 @@ const EN: Strings = Strings {
     runtime_title: "PLA is reading your notes",
     runtime_queued: "{n} notes waiting",
     runtime_stop: "Stop",
+    widget_title: "Today",
+    widget_empty: "No tasks for today.",
+    widget_notes_only: "Notes only on this device.",
+    widget_more: "+{n} more",
+    widget_todo: "To do",
+    widget_overdue: "Overdue",
 };
 
 /// The language chosen in PLA: 0 = follow Windows, 1 = Turkish, 2 = English (FR-SET-003/012).

@@ -22,6 +22,11 @@ describe("captureSteps", () => {
     expect(captureSteps([{ kind: "today" }, { kind: "new" }]).show).toBe("new");
     expect(captureSteps([{ kind: "new" }, { kind: "share", text: "x" }]).show).toBe("today");
   });
+
+  it("opens the quick capture from the widget's plus (MOB-CAP-002)", () => {
+    expect(captureSteps([{ kind: "capture" }]).show).toBe("capture");
+    expect(captureSteps([{ kind: "share", text: "x" }, { kind: "capture" }]).show).toBe("capture");
+  });
 });
 
 describe("newNoteTitle", () => {

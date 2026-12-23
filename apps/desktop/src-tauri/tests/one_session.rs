@@ -1,5 +1,6 @@
 //! MOB-PLT-007, -008 (mobile plan Task 2.14): the phone's entry points at the same moment (the
-//! alarm's receiver, a Done from the notification, a background worker, the rearm after a change)
+//! alarm's receiver, a Done from the notification, a background worker, the rearm after a change,
+//! the Today widget drawn and tapped)
 //! share one session: no task is made twice, no reminder is shown twice, and no model starts.
 //!
 //! Its own test binary, since it sets `APPDATA` for the whole process, as Android's `setup` does.
@@ -8,7 +9,9 @@ use std::path::Path;
 use std::sync::{Arc, Barrier};
 
 use chrono::{DateTime, Datelike, FixedOffset, Local, NaiveDate, TimeDelta, TimeZone};
-use pla_desktop_lib::headless::{gate_next_alarms, gate_reminder_action, gate_run_pending_jobs, gate_take_due, ReminderAction};
+use pla_desktop_lib::headless::{
+    gate_next_alarms, gate_reminder_action, gate_run_pending_jobs, gate_take_due, gate_widget_set_task, gate_widget_today, ReminderAction,
+};
 use pla_desktop_lib::session;
 use pla_desktop_lib::worker::ModelState;
 
@@ -67,15 +70,16 @@ fn concurrent_entry_points_share_one_session() {
             .collect()
     };
 
-    // the day-change alarm, a boot rearm, the reminder alarm twice, a Done, a worker: all at once
+    // the day-change alarm, a boot rearm, the reminder alarm twice, a Done, a worker, the widget
+    // drawn and the same Done from it: all at once
     let nine = at(day, 9, 0, 10);
-    let barrier = Arc::new(Barrier::new(8));
+    let barrier = Arc::new(Barrier::new(12));
     let mut threads = Vec::new();
-    for i in 0..8 {
+    for i in 0..12 {
         let (barrier, done_id) = (Arc::clone(&barrier), ids[2].clone());
         threads.push(std::thread::spawn(move || -> Vec<String> {
             barrier.wait();
-            match i % 4 {
+            match i % 6 {
                 0 => {
                     gate_next_alarms(TimeDelta::hours(48), morning).unwrap();
                     Vec::new()
@@ -83,6 +87,14 @@ fn concurrent_entry_points_share_one_session() {
                 1 => gate_take_due(nine).unwrap().reminders.into_iter().map(|r| r.task_id).collect(),
                 2 => {
                     gate_run_pending_jobs(nine).unwrap();
+                    Vec::new()
+                }
+                3 => {
+                    gate_widget_today(5, nine).unwrap();
+                    Vec::new()
+                }
+                4 => {
+                    gate_widget_set_task(&done_id, true, nine).unwrap();
                     Vec::new()
                 }
                 _ => {
@@ -96,6 +108,11 @@ fn concurrent_entry_points_share_one_session() {
     let mut shown: Vec<String> = threads.into_iter().flat_map(|t| t.join().unwrap()).collect();
     // the next alarm: whatever the burst left (a routine task rolled after both rang) comes now
     shown.extend(gate_take_due(nine).unwrap().reminders.into_iter().map(|r| r.task_id));
+    let widget = gate_widget_today(5, nine).unwrap().today;
+    let mut open: Vec<&str> = widget.tasks.iter().filter(|t| !t.done).map(|t| t.title.as_str()).collect();
+    open.sort_unstable();
+    assert_eq!(open, vec!["Spor", "Su", "İlaç"], "each open task once on the widget");
+    assert_eq!(widget.tasks.last().map(|t| (t.task_id.as_str(), t.done)), Some((ids[2].as_str(), true)));
 
     let guard = session::shared().lock().unwrap();
     let s = guard.as_ref().unwrap();

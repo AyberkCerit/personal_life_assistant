@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The Today widget: tokens.css, dark theme. -->
+    <color name="widget_surface">#FF1A1D22</color>
+    <color name="widget_text">#FFD2D6DE</color>
+    <color name="widget_text_muted">#FF9199A7</color>
+    <color name="widget_border_strong">#FF727988</color>
+    <color name="widget_accent">#FF5FBEA1</color>
+    <color name="widget_danger">#FFEC8F9A</color>
+</resources>

@@ -63,6 +63,10 @@ Lucide only, imported one icon at a time (`import Bell from "@lucide/svelte/icon
 | `EmptyState` | any empty list or pane: icon, title, optional hint |
 | `Logo` | the P monogram |
 
+## Android widget
+
+The Today widget is drawn by the launcher, not the web view: its colours are the tokens' values copied into `gen/android/app/src/main/res/values{,-night}/colors.xml` (`widget_*`), its icons Lucide paths in `res/drawable/ic_widget_*.xml`. Change a token and these change with it.
+
 ## Don't
 
 - Hard-code colours, sizes in `px` for text, or new shadows on flat surfaces.

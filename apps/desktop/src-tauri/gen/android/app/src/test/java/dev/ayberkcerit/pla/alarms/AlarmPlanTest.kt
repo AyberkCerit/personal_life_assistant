@@ -3,8 +3,10 @@ package dev.ayberkcerit.pla.alarms
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class AlarmPlanTest {
@@ -20,6 +22,14 @@ class AlarmPlanTest {
   fun inexact_window_is_used_without_permission() {
     assertEquals(AlarmMode.WINDOW, AlarmPlan.mode(canExact = false))
     assertEquals(AlarmMode.EXACT, AlarmPlan.mode(canExact = true))
+  }
+
+  @Test
+  fun android_11_has_exact_alarms_without_being_asked() {
+    // the permission and the call that asks for it came with API 31; minSdk is 30
+    assertTrue(AlarmPlan.canExact(30) { throw NoSuchMethodError("canScheduleExactAlarms") })
+    assertTrue(AlarmPlan.canExact(31) { true })
+    assertFalse(AlarmPlan.canExact(31) { false })
   }
 
   @Test
