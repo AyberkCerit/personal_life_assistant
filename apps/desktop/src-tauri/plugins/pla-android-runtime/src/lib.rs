@@ -4,7 +4,8 @@
 //! package `dev.ayberkcerit.pla.runtime`), since it talks to Rust through `Headless`; the Kotlin
 //! side here is `android/src/main/java/RuntimePlugin.kt`. On other platforms it does nothing.
 //! It also hands a `mailto:` draft to the user's mail app (Task 3.9): the WebView itself cannot,
-//! and reads whether the network is metered for the model download (Task 3.2).
+//! and reads whether the network is metered for the model download (Task 3.2)
+//! and whether the phone charges (M6 Task 6.1).
 
 use serde::{Deserialize, Serialize};
 use tauri::plugin::{Builder, TauriPlugin};
@@ -21,6 +22,13 @@ struct MailArgs<'a> {
 pub struct NetworkStatus {
     pub connected: bool,
     pub metered: bool,
+}
+
+/// The battery (mobile M6 Task 6.1): work PLA starts by itself waits for the charger (MOB-BG-009).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+pub struct PowerStatus {
+    pub charging: bool,
+    pub battery_pct: u8,
 }
 
 /// Whether a mail app took the draft.
@@ -40,7 +48,7 @@ pub use android::RuntimeService;
 
 #[cfg(target_os = "android")]
 mod android {
-    use super::{MailOpen, NetworkStatus, ServiceStart};
+    use super::{MailOpen, NetworkStatus, PowerStatus, ServiceStart};
     use tauri::plugin::PluginHandle;
     use tauri::Runtime;
 
@@ -57,6 +65,11 @@ mod android {
         /// `ConnectivityManager`'s active network (MOB-MDL-003).
         pub fn network_status(&self) -> Result<NetworkStatus, String> {
             self.0.run_mobile_plugin("networkStatus", ()).map_err(|e| e.to_string())
+        }
+
+        /// Whether a charger is connected, and the battery level (MOB-BG-009).
+        pub fn power_status(&self) -> Result<PowerStatus, String> {
+            self.0.run_mobile_plugin("powerStatus", ()).map_err(|e| e.to_string())
         }
 
         /// Opens a `mailto:` draft in the user's mail app; `opened: false` when there is none.

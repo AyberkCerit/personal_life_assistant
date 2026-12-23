@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::runtime_policy::PauseReason;
+use crate::scheduler::IDLE_FOR_REPORT_SECS;
 
 #[derive(Debug, Default)]
 pub struct ModelPermit {
@@ -90,6 +91,13 @@ impl ModelPermit {
     }
 }
 
+/// Whether the phone may start model work nobody asked for (day summaries, memory inference, the
+/// weekly report; MOB-BG-009): it charges, the permit `allows` model work, and either the foreground
+/// `service` runs or PLA is in front untouched for a minute.
+pub fn self_started_work_ok(charging: bool, allows: bool, service: bool, idle_seconds: u64) -> bool {
+    charging && allows && (service || idle_seconds >= IDLE_FOR_REPORT_SECS)
+}
+
 /// The process's one permit, shared by the worker and the phone's entry points.
 pub fn shared() -> Arc<ModelPermit> {
     static PERMIT: OnceLock<Arc<ModelPermit>> = OnceLock::new();
@@ -152,5 +160,21 @@ mod tests {
         assert!(!p.wants_service_at(true, t + LEFT_FRONT_GRACE), "too late: the note waits for the next time in front");
         p.set_foreground_at(false, t + Duration::from_secs(1));
         assert!(!p.wants_service_at(true, t + Duration::from_secs(1)), "a second 'behind' is no new leaving");
+    }
+
+    #[test]
+    fn self_started_work_needs_charge_permit_and_quiet() {
+        // MOB-BG-009: (charging, permit, service, idle seconds)
+        for (charging, allows, service, idle, ok) in [
+            (true, true, false, 60, true),
+            (true, true, true, 0, true),
+            (true, true, false, 59, false),
+            (false, true, false, 600, false),
+            (false, true, true, 600, false),
+            (true, false, false, 600, false),
+            (true, false, true, 600, false),
+        ] {
+            assert_eq!(self_started_work_ok(charging, allows, service, idle), ok, "{charging} {allows} {service} {idle}");
+        }
     }
 }

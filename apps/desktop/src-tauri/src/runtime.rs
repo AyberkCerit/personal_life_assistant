@@ -62,6 +62,8 @@ pub struct Work {
 pub struct ServiceSession {
     started: Option<Instant>,
     policy: Policy,
+    /// Whether the phone charged at this session's latest reading.
+    charging: Option<bool>,
 }
 
 impl ServiceSession {
@@ -69,6 +71,7 @@ impl ServiceSession {
     pub fn started(&mut self, permit: &ModelPermit, now: Instant) {
         self.started = Some(now);
         self.policy = Policy::default();
+        self.charging = None;
         clear_session_blocks(permit);
         permit.set_service(true);
     }
@@ -76,6 +79,7 @@ impl ServiceSession {
     /// A reading: applies the policy to the permit and says whether the service is done.
     pub fn reading(&mut self, permit: &ModelPermit, s: &DeviceState, class: DeviceClass, prefs: Prefs, work: Work, now: Instant) -> RuntimeProgress {
         let Work { queued, busy } = work;
+        self.charging = self.started.map(|_| s.charging); // a reading may land just after the stop
         let elapsed = self.started.map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
         let paused = match self.policy.decide(s, class, prefs, elapsed) {
             Decision::Pause(reason) => Some(reason),
@@ -88,9 +92,15 @@ impl ServiceSession {
         RuntimeProgress { queued_notes: queued, busy, paused, finished: paused.is_some() || (queued == 0 && !busy) }
     }
 
+    /// The running service's latest word on the charger; `None` without a service or a reading yet.
+    pub fn charging(&self) -> Option<bool> {
+        self.charging
+    }
+
     /// The service is going away: the permit no longer counts on it.
     pub fn stopped(&mut self, permit: &ModelPermit, why: StopReason) {
         self.started = None;
+        self.charging = None;
         permit.set_service(false);
         clear_session_blocks(permit);
         if why == StopReason::User {
@@ -129,9 +139,29 @@ pub fn start_service() {
     }
 }
 
+/// Whether the phone charges (`PhoneProbe`): the running service read it a few seconds ago and may
+/// have no window; otherwise the plugin is asked, which waits for Kotlin. When neither answers the
+/// phone counts as not charging, so nothing starts by itself (MOB-BG-009).
+pub fn phone_charging() -> bool {
+    let read = shared().lock().expect("runtime lock").charging(); // unlocked before Kotlin is asked
+    read.or_else(ask_plugin_charging).unwrap_or(false)
+}
+
+#[cfg(target_os = "android")]
+fn ask_plugin_charging() -> Option<bool> {
+    use tauri::Manager;
+    let service = crate::session::ui()?.try_state::<pla_android_runtime::RuntimeService<tauri::Wry>>()?;
+    service.power_status().ok().map(|p| p.charging)
+}
+
+#[cfg(not(target_os = "android"))]
+fn ask_plugin_charging() -> Option<bool> {
+    None
+}
+
 /// The process's one service session.
 pub fn shared() -> &'static Mutex<ServiceSession> {
-    static SESSION: Mutex<ServiceSession> = Mutex::new(ServiceSession { started: None, policy: Policy::new() });
+    static SESSION: Mutex<ServiceSession> = Mutex::new(ServiceSession { started: None, policy: Policy::new(), charging: None });
     &SESSION
 }
 
@@ -252,5 +282,28 @@ mod tests {
         assert_eq!(StopReason::parse("timeout"), Some(StopReason::Timeout));
         assert_eq!(StopReason::parse("done"), Some(StopReason::Done));
         assert_eq!(StopReason::parse("?"), None);
+    }
+
+    #[test]
+    fn the_running_service_says_whether_the_phone_charges() {
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        let t = Instant::now();
+        s.started(&p, t);
+        assert_eq!(s.charging(), None, "no reading yet");
+        read(&mut s, &p, DeviceState { charging: true, ..COOL }, 1, t);
+        assert_eq!(s.charging(), Some(true));
+        read(&mut s, &p, COOL, 1, t);
+        assert_eq!(s.charging(), Some(false), "the latest reading counts");
+        s.stopped(&p, StopReason::Done);
+        assert_eq!(s.charging(), None, "an ended session's reading is old");
+        read(&mut s, &p, DeviceState { charging: true, ..COOL }, 1, t);
+        assert_eq!(s.charging(), None, "nor does one that lands after the stop count");
+    }
+
+    #[test]
+    fn a_phone_nobody_can_ask_is_not_charging() {
+        // no service session and no window in the tests, as in a headless process
+        assert!(!phone_charging());
     }
 }

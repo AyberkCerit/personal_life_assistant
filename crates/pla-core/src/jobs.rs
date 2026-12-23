@@ -9,6 +9,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 pub const DAILY: &str = "daily_maintenance";
 /// FR-SCH-007…011: the weekly report's bookkeeping.
 pub const WEEKLY_REPORT: &str = "weekly_report";
+/// The phone's daily model work (day summaries, memory inference), counted apart from the backup:
+/// WorkManager may have made that without a model (mobile spec MOB-BG-004, -009).
+pub const DAILY_MODEL: &str = "daily_model";
 pub const MAX_ATTEMPTS_PER_DAY: i64 = 2;
 const KEEP_BACKUPS: usize = 7;
 
@@ -41,9 +44,14 @@ fn day_of(stamp: &Option<String>) -> Option<NaiveDate> {
     stamp.as_deref().and_then(|s| DateTime::parse_from_rfc3339(s).ok()).map(|t| t.date_naive())
 }
 
-/// Due when it has not succeeded today and has not failed twice today.
+/// Whether the daily maintenance is due (`job_due`).
 pub fn maintenance_due(conn: &Connection, today: NaiveDate) -> rusqlite::Result<bool> {
-    let Some(job) = row(conn, DAILY)? else { return Ok(true) };
+    job_due(conn, DAILY, today)
+}
+
+/// Due when it has not succeeded today and has not failed twice today.
+pub fn job_due(conn: &Connection, job: &str, today: NaiveDate) -> rusqlite::Result<bool> {
+    let Some(job) = row(conn, job)? else { return Ok(true) };
     if day_of(&job.last_success) == Some(today) {
         return Ok(false);
     }
@@ -135,10 +143,15 @@ fn is_own_backup(name: &str, device: Option<&str>) -> bool {
     backup_parts(name).is_some_and(|(d, _)| d.is_none() || d == device)
 }
 
+/// Whether maintenance waits: a backup may still replace this database (`JobError::Held`).
+pub fn held(conn: &Connection) -> bool {
+    conn.path().and_then(|p| Path::new(p).parent()).is_some_and(crate::recovery::pending)
+}
+
 /// A consistent copy of pla.db in the vault, so copying the vault folder is a full backup (FR-BKP-001),
 /// named after `device` (its short id, `Device::short_id`) so devices sharing a vault keep apart.
 pub fn backup(conn: &Connection, vault_root: &Path, today: NaiveDate, device: Option<&str>) -> Result<PathBuf, JobError> {
-    if conn.path().and_then(|p| Path::new(p).parent()).is_some_and(crate::recovery::pending) {
+    if held(conn) {
         return Err(JobError::Held);
     }
     let dir = vault_root.join(".pla").join("backup");

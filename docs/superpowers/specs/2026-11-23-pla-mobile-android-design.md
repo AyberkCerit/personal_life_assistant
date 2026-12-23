@@ -516,6 +516,7 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-BG-006 | W | IF starting the foreground service is refused by the system, THEN the system shall keep the queued work for the next foreground-service session without losing it (İK-19). | Y | T | M3 |
 | MOB-BG-007 | E | WHEN the foreground service time limit is reached (`onTimeout`), the system shall stop at the next block boundary within 3 s, stop the service, and keep the rest queued for the next session (İK-19). | Y | T | M3 |
 | MOB-BG-008 | E | WHEN an interactive job (an edit made on this device) is queued while the app is in the foreground and the foreground service is not running, the system shall start it; the foreground service shall process interactive jobs first and then queued automatic jobs within the session limit (İK-19). | Y | T | M3 |
+| MOB-BG-009 | U | The phone shall start daily summaries, memory inference and the weekly report by itself only while it is charging (a charger is connected) and model work is permitted (İK-19), and either PLA is in front and untouched for 1 minute or the foreground service is running. | Y | T | M6 |
 
 ### 12.7 Hatırlatıcılar ve bildirimler (MOB-NTF)
 | Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |
@@ -542,6 +543,7 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-SYN-008 | U | A device joining a synced vault shall apply all other devices' logs before its first extraction run. | Y | T | M5 |
 | MOB-SYN-009 | U | Log entries shall reference blocks by signature (note path, text hash) and items by id; applying an entry whose block does not exist yet shall wait, not fail. | Y | T | M5 |
 | MOB-SYN-010 | U | Conflicts shall be resolved as in the table of §9.4-6. | Y | T | M5 |
+| MOB-SYN-011 | U | With sync on, only the writer device shall write memory lines that PLA produces (conversation, inference, Undo). Files the user edits or opens by hand are theirs. | Y | T | M6 |
 
 ### 12.9 Gizlilik (MOB-PRV)
 | Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |

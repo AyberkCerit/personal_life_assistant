@@ -620,7 +620,7 @@
       {/if}
     </aside>
     <StatusBar {status} onResume={() => void api.setPaused(false)} download={modelDownload} onShowModel={() => (showModel = true)} onSettings={openSettings} {memory} />
-    <AddedToast onChanged={() => tasksVersion++} />
+    <AddedToast onChanged={() => tasksVersion++} onRefused={(e) => (error = e)} />
   </div>
 {/if}
 {#if quickOpen && !wizard}

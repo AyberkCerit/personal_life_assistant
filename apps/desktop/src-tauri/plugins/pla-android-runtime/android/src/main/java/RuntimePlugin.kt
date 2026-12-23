@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.Uri
+import android.os.BatteryManager
 import androidx.core.content.ContextCompat
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
@@ -50,6 +51,16 @@ class RuntimePlugin(private val activity: Activity) : Plugin(activity) {
     val result = JSObject()
     result.put("connected", connectivity.activeNetwork != null)
     result.put("metered", connectivity.isActiveNetworkMetered)
+    invoke.resolve(result)
+  }
+
+  /** Mobile M6 Task 6.1 (MOB-BG-009): work PLA starts by itself waits for the charger. */
+  @Command
+  fun powerStatus(invoke: Invoke) {
+    val battery = activity.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
+    val result = JSObject()
+    result.put("charging", Power.plugged(activity))
+    result.put("battery_pct", battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100))
     invoke.resolve(result)
   }
 

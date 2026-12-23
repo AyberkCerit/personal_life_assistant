@@ -19,6 +19,7 @@ const PLA_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/pla/012_sync.sql"),
     include_str!("../migrations/pla/013_sync_claims.sql"),
     include_str!("../migrations/pla/014_sync_completion.sql"),
+    include_str!("../migrations/pla/015_daily_model_job.sql"),
 ];
 const CACHE_MIGRATIONS: &[&str] = &[
     include_str!("../migrations/cache/001_init.sql"),
@@ -284,6 +285,26 @@ mod tests {
         assert_eq!(queued, ["spor.md"]);
         let tasks: i64 = conn.query_row("SELECT count(*) FROM task", [], |r| r.get(0)).unwrap();
         assert_eq!(tasks, 6, "the migration only queues; nothing is deleted");
+    }
+
+    #[test]
+    fn the_phones_model_work_gets_its_own_job_row_and_the_others_stay() {
+        // mobile M6 Task 6.1: the CHECK on job_type did not know `daily_model`
+        let tmp = tempfile::tempdir().unwrap();
+        let mut conn = connect(&tmp.path().join("pla.db")).unwrap();
+        migrate(&mut conn, &PLA_MIGRATIONS[..14], None).unwrap();
+        conn.execute("INSERT INTO job_run VALUES ('daily_maintenance', 's', 'a', 'e', 2)", []).unwrap();
+        migrate(&mut conn, PLA_MIGRATIONS, None).unwrap();
+        let row: (String, String, String, i64) = conn
+            .query_row("SELECT last_success_at, last_attempt_at, last_error, attempts FROM job_run WHERE job_type = 'daily_maintenance'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })
+            .unwrap();
+        assert_eq!(row, ("s".into(), "a".into(), "e".into(), 2));
+        let now = chrono::DateTime::parse_from_rfc3339("2026-12-22T10:00:00+03:00").unwrap();
+        assert!(crate::jobs::job_due(&conn, crate::jobs::DAILY_MODEL, now.date_naive()).unwrap());
+        crate::jobs::record_success(&conn, crate::jobs::DAILY_MODEL, now).unwrap();
+        assert!(!crate::jobs::job_due(&conn, crate::jobs::DAILY_MODEL, now.date_naive()).unwrap(), "once a day");
     }
 
     #[test]

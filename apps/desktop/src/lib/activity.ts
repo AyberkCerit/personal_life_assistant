@@ -1,5 +1,6 @@
 /** How often, at most, the window tells the backend the user is there. The daily maintenance waits
- * for five minutes away, so half a minute of slack is fine. */
+ * for five minutes away, so half a minute of slack is fine; the phone waits for one minute only and passes a shorter
+ * interval (`MobileApp`). */
 export const ACTIVE_EVERY_MS = 30_000;
 
 /** The window events that count as the user being there. */
