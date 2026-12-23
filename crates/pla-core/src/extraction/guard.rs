@@ -168,20 +168,19 @@ pub fn section_of<'a>(note: &'a str, block: &'a str) -> &'a str {
     sections.iter().map(|(s, e)| &note[*s..*e]).find(|s| s.replace('\r', "").contains(&wanted)).unwrap_or(block)
 }
 
-/// Pazartesi and cumartesi begin like pazar and cuma.
-const WEEKDAYS: [&str; 12] = ["pazar", "sali", "carsamba", "persembe", "cuma", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+const WEEKDAYS: [&str; 14] =
+    ["pazartesi", "sali", "çarşamba", "perşembe", "cuma", "cumartesi", "pazar", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
-/// How the months begin in both languages ("may" is mayıs too).
-const MONTHS: [&str; 23] = [
+const MONTHS: [&str; 24] = [
     "ocak",
-    "subat",
+    "şubat",
     "mart",
     "nisan",
-    "may",
+    "mayis",
     "haziran",
     "temmuz",
-    "agustos",
-    "eylul",
+    "ağustos",
+    "eylül",
     "ekim",
     "kasim",
     "aralik",
@@ -189,6 +188,7 @@ const MONTHS: [&str; 23] = [
     "february",
     "march",
     "april",
+    "may",
     "june",
     "july",
     "august",
@@ -202,8 +202,17 @@ fn starts_with_any(word: &str, beginnings: &[&str]) -> bool {
     beginnings.iter().any(|b| word.starts_with(b))
 }
 
+/// Whether `word`, one of `key_words`, is one of `names`, bare or with a case ending: "salıya",
+/// "cumadan", "mondays". Not a word that only begins like it: "Pazarlama", "Mayonez". The name counts
+/// without its Turkish letters too ("carsamba"), but "Nişan" is not "Nisan".
+fn is_one_of(word: &str, names: &[&str]) -> bool {
+    const ENDINGS: [&str; 19] = ["", "a", "e", "ya", "ye", "da", "de", "ta", "te", "dan", "den", "tan", "ten", "nin", "ki", "ku", "lari", "leri", "s"];
+    let ends = |name: &str| word.strip_prefix(name).is_some_and(|end| ENDINGS.contains(&crate::index::loose(end).as_str()));
+    names.iter().any(|name| ends(name) || ends(&crate::index::loose(name)))
+}
+
 fn is_month(word: &str) -> bool {
-    starts_with_any(word, &MONTHS)
+    is_one_of(word, &MONTHS)
 }
 
 fn is_number(word: &str) -> bool {
@@ -212,21 +221,21 @@ fn is_number(word: &str) -> bool {
 
 const PARTS_OF_DAY: [&str; 4] = ["aksam", "sabah", "gece", "oglen"];
 
-/// Whether this word is a day: "pazartesi", "yarına", "dün", "yesterday".
+/// Whether this word, one of `key_words`, is a day: "pazartesi", "yarına", "dün", "yesterday".
 fn is_a_day(word: &str) -> bool {
-    starts_with_any(word, &WEEKDAYS)
-        || starts_with_any(word, &["yarin", "bugun"])
-        || ["dun", "dunku", "today", "tomorrow", "yesterday", "tonight"].contains(&word)
+    is_one_of(word, &WEEKDAYS)
+        || is_one_of(word, &["yarin", "bugün"])
+        || ["dun", "dunku", "today", "tomorrow", "yesterday", "tonight"].contains(&crate::index::loose(word).as_str())
 }
 
 /// Whether `line` says which day it is about: "Dün antrenman yaptım", "25 Aralık planı".
 pub(super) fn names_a_day(line: &str) -> bool {
-    words(line).iter().any(|w| is_a_day(w) || is_month(w))
+    crate::index::key_words(line).iter().any(|w| is_a_day(w) || is_month(w))
 }
 
 /// Whether `line` is a day and nothing else: "Pazartesi", "Salı günü", "25 Aralık Cuma".
 pub(super) fn is_only_a_day(line: &str) -> bool {
-    names_a_day(line) && words(line).iter().all(|w| is_a_day(w) || is_month(w) || is_number(w) || w == "gunu")
+    names_a_day(line) && crate::index::key_words(line).iter().all(|w| is_a_day(w) || is_month(w) || is_number(w) || w == "günü" || w == "gunu")
 }
 
 /// Whether a clock time may follow this word: "saat 9", "akşam yedide", "at one".
@@ -234,14 +243,10 @@ fn leads_to_an_hour(word: &str) -> bool {
     word == "saat" || word == "at" || starts_with_any(word, &PARTS_OF_DAY)
 }
 
-/// Whether the hour of a plan may follow this word: "cuma 14: dişçi", "25 Aralık 14:", "25.12 14:",
-/// "öğleden sonra 3:".
+/// Whether the hour of a plan may follow this word, one of `key_words`: "cuma 14: dişçi",
+/// "25 Aralık 14:", "25.12 14:", "öğleden sonra 3:".
 fn dates_a_plan(word: &str) -> bool {
-    leads_to_an_hour(word)
-        || is_number(word)
-        || is_month(word)
-        || starts_with_any(word, &WEEKDAYS)
-        || ["yarin", "bugun", "haftaya", "sonra", "today", "tomorrow", "tonight"].contains(&word)
+    leads_to_an_hour(&crate::index::loose(word)) || is_number(word) || is_month(word) || is_a_day(word) || word == "haftaya" || word == "sonra"
 }
 
 /// The hours `sentence` may name in digits, with the minutes when they are written together
@@ -259,9 +264,9 @@ fn hours_in_digits(sentence: &str) -> Vec<(u32, Option<u32>)> {
         let end = (i..c.len()).find(|&j| !c[j].is_ascii_digit()).unwrap_or(c.len());
         let minutes = i >= 2 && matches!(c[i - 1], ':' | '.') && c[i - 2].is_ascii_digit();
         let labels = c.get(end) == Some(&':') && c.get(end + 1).is_none_or(|n| n.is_whitespace());
-        let before = words(&c[..i].iter().collect::<String>());
+        let before = crate::index::key_words(&c[..i].iter().collect::<String>());
         // "cuma günü 14:", "Aralık'ta 14:"
-        let heading = labels && before.iter().rfind(|w| !["gunu", "da", "de", "ta", "te"].contains(&w.as_str())).is_some_and(|w| !dates_a_plan(w));
+        let heading = labels && before.iter().rfind(|w| !["günü", "gunu", "da", "de", "ta", "te"].contains(&w.as_str())).is_some_and(|w| !dates_a_plan(w));
         if !minutes && !heading {
             match (end - i, c[i..end].iter().collect::<String>().parse::<u32>()) {
                 (1 | 2, Ok(n)) if n <= 24 => out.push((n, None)),
@@ -389,7 +394,7 @@ fn states_a_year(sentence: &str, section: &str, year: i32) -> bool {
         parts.len() == 3 && parts[2] == short
     });
     let above = section.lines().any(|line| {
-        let around = words(line);
+        let around = crate::index::key_words(line);
         let of_a_day = |w: Option<&String>| w.is_some_and(|w| is_number(w) || is_month(w));
         let alone = |i: usize| !of_a_day(i.checked_sub(1).and_then(|i| around.get(i))) && !around.get(i + 1).is_some_and(|w| is_number(w));
         (0..around.len()).any(|i| around[i].starts_with(&long) && alone(i))
@@ -437,7 +442,7 @@ fn is_about_yesterday(piece: &str) -> bool {
     let says_it = |w: &[String]| w.iter().any(|w| w == "dun" || w == "yesterday");
     let all = words(piece);
     says_it(&all)
-        && !all.iter().any(|w| w != "dun" && w != "yesterday" && (is_a_day(w) || is_month(w)))
+        && !crate::index::key_words(piece).iter().any(|w| w != "dün" && w != "dun" && w != "yesterday" && (is_a_day(w) || is_month(w)))
         && sentences(piece).into_iter().map(words).all(|w| says_it(&w) || !w.iter().any(|w| is_part_of_day(w)))
 }
 
@@ -500,7 +505,8 @@ const ALL_DAYS: [Weekday; 7] = [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekda
 /// copied the days of the habit before it in the same paragraph (the owner's report).
 fn every_day(sentence: &str) -> bool {
     let w = words(sentence);
-    let names_a_day = w.iter().any(|x| WEEKDAYS.iter().chain(&["hafta", "weekday", "weekend"]).any(|d| x.starts_with(d)));
+    let names_a_day =
+        crate::index::key_words(sentence).iter().any(|x| is_one_of(x, &WEEKDAYS)) || w.iter().any(|x| starts_with_any(x, &["hafta", "weekday", "weekend"]));
     let every = w.iter().any(|x| x == "her" || x == "hergun" || x == "every" || x == "daily" || x == "each");
     every && !names_a_day
 }
@@ -982,6 +988,47 @@ Pazartesi dişçi var.";
         let e = guard_one("Yarın akşam 8'de spor. 3 kilo elma al.", parse_extraction(copied).unwrap());
         let times: Vec<_> = e.items.iter().map(|i| i.when.as_ref().unwrap().time.as_deref()).collect();
         assert_eq!(times, [Some("20:00"), None]);
+    }
+
+    #[test]
+    fn a_word_that_begins_like_a_day_is_none() {
+        // second review of Task 2, N5: a shopping list under "Mayonez" had a heading
+        for word in ["Mayonez", "Nişan", "Pazarlama", "Martı", "Martin", "Dünya", "Salıncak", "Ocakbaşı", "Augustus"] {
+            assert!(!names_a_day(word) && !is_only_a_day(word), "{word}");
+            assert_eq!(hours_in_digits(&format!("{word} 5: domates")), [], "{word}");
+        }
+        for day in [
+            "Pazartesi",
+            "cumartesi",
+            "Salı günü",
+            "SALI",
+            "Sali",
+            "Çarşamba",
+            "carsamba",
+            "Perşembe",
+            "Cumaya",
+            "Pazardan",
+            "25 Aralık Cuma",
+            "15 Nisan",
+            "3 Mart",
+            "1 Mayıs",
+            "Subat",
+            "Ağustos",
+            "agustos",
+            "Yarın",
+            "Yarına",
+            "Bugün",
+            "Dün",
+            "Monday",
+            "May 5",
+            "December",
+        ] {
+            assert!(names_a_day(day) && is_only_a_day(day), "{day}");
+        }
+        for line in ["Yarınki işler", "Cumaları spor", "On Mondays", "Dünkü antrenman", "15 Şubat'ta sınav", "Pazartesiden beri", "Çarşambanın işleri"]
+        {
+            assert!(names_a_day(line) && !is_only_a_day(line), "{line}");
+        }
     }
 
     #[test]
