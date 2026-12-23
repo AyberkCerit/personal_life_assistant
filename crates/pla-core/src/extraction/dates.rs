@@ -43,6 +43,17 @@ pub fn resolve_date(item: &RawItem, reference: NaiveDate) -> Result<Option<Naive
     Ok(None)
 }
 
+/// A day written without its year that lies further back than this is the coming one: the model
+/// writes every date in the reference year ("15 Şubat" on 23 December). One a few days or weeks
+/// back is a past date in an old note.
+const LONG_PAST_DAYS: i64 = 180;
+
+/// `date` a year later, when it lies more than `LONG_PAST_DAYS` before `reference`; `None` = it stays.
+pub(super) fn coming_date(date: NaiveDate, reference: NaiveDate) -> Option<NaiveDate> {
+    let coming = date.with_year(date.year() + 1)?;
+    ((reference - date).num_days() > LONG_PAST_DAYS && coming >= reference).then_some(coming)
+}
+
 fn add_days(date: NaiveDate, days: i64) -> Option<NaiveDate> {
     TimeDelta::try_days(days).and_then(|delta| date.checked_add_signed(delta))
 }

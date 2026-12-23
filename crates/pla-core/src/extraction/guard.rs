@@ -1,6 +1,9 @@
 //! Checks on the model's items that need the note's own words (nl-quality plan § 2). The model
 //! read a pasted workout program ("Bench press: 4x4-6") as four workouts done today at 6 kg.
 
+use chrono::{Datelike, NaiveDate};
+
+use super::dates::coming_date;
 use super::{ItemType, MetricKind, RawExtraction, Weekday};
 
 /// "4x4-6", "3-4x5", "3x8–10": a range of sets or repetitions belongs to a program, not to a
@@ -169,6 +172,37 @@ pub fn states_a_time(text: &str) -> bool {
         || w.windows(2).any(|p| p[0] == "gece" && p[1].starts_with("yarisi"))
 }
 
+/// Whether two words stand one after the other in `w`.
+fn has_pair(w: &[String], pairs: &[(&str, &str)]) -> bool {
+    w.windows(2).any(|p| pairs.iter().any(|(a, b)| p[0] == *a && p[1] == *b))
+}
+
+/// Whether `sentence` says which year its date is in: the year itself ("15 Şubat 2026", "15.02.26")
+/// or "geçen yıl", "bu yıl", "last year", "this year".
+fn states_a_year(sentence: &str, year: i32) -> bool {
+    const NAMED: [(&str, &str); 6] = [("gecen", "yil"), ("gecen", "sene"), ("bu", "yil"), ("bu", "sene"), ("last", "year"), ("this", "year")];
+    let w = words(sentence);
+    let short = format!("{:02}", year % 100);
+    let as_numbers = sentence.split(|c: char| !(c.is_ascii_digit() || "./-".contains(c))).any(|date| {
+        let parts: Vec<&str> = date.split(['.', '/', '-']).filter(|p| !p.is_empty()).collect();
+        parts.len() == 3 && parts[2] == short
+    });
+    as_numbers || w.iter().any(|x| x.starts_with(&year.to_string())) || has_pair(&w, &NAMED)
+}
+
+/// Whether `sentence` puts its item on the day it is written: "bugün", "bu akşam", "tonight", "now".
+fn names_today(sentence: &str) -> bool {
+    const PARTS: [&str; 7] = ["bugun", "aksam", "sabah", "gece", "oglen", "ogleden", "birazdan"];
+    const WORDS: [&str; 10] = ["simdi", "hemen", "today", "tonight", "now", "morning", "afternoon", "evening", "noon", "midnight"];
+    words(sentence).iter().any(|w| PARTS.iter().any(|p| w.starts_with(p)) || WORDS.contains(&w.as_str()))
+}
+
+/// "Bir ara", "bir gün", "sometime", "one day": no day at all.
+fn is_sometime(sentence: &str) -> bool {
+    let w = words(sentence);
+    w.iter().any(|x| x == "sometime" || x == "someday") || has_pair(&w, &[("bir", "ara"), ("bi", "ara"), ("bir", "gun"), ("one", "day"), ("some", "day")])
+}
+
 const ALL_DAYS: [Weekday; 7] = [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri, Weekday::Sat, Weekday::Sun];
 
 /// A habit sentence that names no day ("Her akşam yatmadan kelime tekrarı"): every day. The model
@@ -229,11 +263,21 @@ fn is_list_item(block: &str) -> bool {
     t.starts_with(['-', '*', '+', '•']) || t.split_once('.').is_some_and(|(n, _)| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
 }
 
-/// The items of `extraction` that `block` (in `section`, see `section_of`) supports: no workout from
-/// a program or plan, no workout weight the block does not state, no body weight that is a goal. A
-/// list item is judged with its list; any other block on its own ("Sabah squat 5x5 100 kg yaptım"
-/// beside "akşam sinemaya gideceğim" in one paragraph stays, final review I4).
-pub fn guard(block: &str, section: &str, mut extraction: RawExtraction) -> RawExtraction {
+/// Where the items come from: the block, its section of the note (`section_of`) and the date its
+/// words are read from (FR-EXT-009).
+#[derive(Debug, Clone, Copy)]
+pub struct Source<'a> {
+    pub block: &'a str,
+    pub section: &'a str,
+    pub reference: NaiveDate,
+}
+
+/// The items of `extraction` that the block supports: no workout from a program or plan, no workout
+/// weight the block does not state, no body weight that is a goal. A list item is judged with its
+/// list; any other block on its own ("Sabah squat 5x5 100 kg yaptım" beside "akşam sinemaya
+/// gideceğim" in one paragraph stays, final review I4).
+pub fn guard(source: &Source<'_>, mut extraction: RawExtraction) -> RawExtraction {
+    let Source { block, section, reference } = *source;
     let context = if is_list_item(block) { section } else { block };
     let program = has_rep_range(context) || names_a_plan(context) || is_future(block);
     // a pasted program's lines and its heading ("Güç 2 (Pazartesi)") are no tasks either: the real
@@ -248,6 +292,16 @@ pub fn guard(block: &str, section: &str, mut extraction: RawExtraction) -> RawEx
             }
             if when.repeat.is_some() && every_day(own) {
                 when.repeat = Some(ALL_DAYS.to_vec());
+            }
+            if item.kind != ItemType::Metric {
+                // "bir ara" became a task for today
+                if when.day_offset == Some(0) && when.time.is_none() && is_sometime(own) && !names_today(own) {
+                    when.day_offset = None;
+                }
+                let written = when.date.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
+                if let Some(coming) = written.filter(|d| !states_a_year(own, d.year())).and_then(|d| coming_date(d, reference)) {
+                    when.date = Some(coming.to_string());
+                }
             }
         }
         if item.kind != ItemType::Metric {
@@ -277,6 +331,15 @@ mod tests {
 
     fn workout(value: &str) -> String {
         format!(r#"{{"items":[{{"type":"metric","metric":{{"kind":"workout","exercise":"bench press","sets":4,"reps":4,{value}}}}}]}}"#)
+    }
+
+    /// Wednesday 23 December 2026, the day of the user test.
+    fn reference() -> NaiveDate {
+        NaiveDate::from_ymd_opt(2026, 12, 23).unwrap()
+    }
+
+    fn guard(block: &str, section: &str, e: RawExtraction) -> RawExtraction {
+        super::guard(&Source { block, section, reference: reference() }, e)
     }
 
     fn guard_one(text: &str, e: RawExtraction) -> RawExtraction {
@@ -479,6 +542,76 @@ Pazartesi dişçi var.";
         assert_eq!(one("Every weekend I will read a book."), 2);
         assert_eq!(one("Her gün kitap okuyacağım."), 7);
         assert_eq!(one("I will read a book every evening."), 7);
+    }
+
+    /// The date (or `when` as it is, for `day_offset`) the guard leaves on a task of `text`.
+    fn when_of(text: &str, when: &str) -> crate::extraction::RawWhen {
+        let task = format!(r#"{{"items":[{{"type":"task","title":"x","when":{when}}}]}}"#);
+        guard_one(text, parse_extraction(&task).unwrap()).items.remove(0).when.unwrap()
+    }
+
+    #[test]
+    fn a_date_long_past_without_a_year_is_the_coming_one() {
+        // user test finding B-13: the model writes every date in the reference year
+        let date = |text: &str, date: &str| when_of(text, &format!(r#"{{"date":"{date}"}}"#)).date.unwrap();
+        for (text, written, right) in [
+            ("15 Şubat'ta vize sınavı var.", "2026-02-15", "2027-02-15"),
+            ("Dentist appointment on January 10.", "2026-01-10", "2027-01-10"),
+            ("15.02'de sınav var.", "2026-02-15", "2027-02-15"),
+            ("Gelecek yıl 15 Şubat'ta sınav var.", "2026-02-15", "2027-02-15"),
+        ] {
+            assert_eq!(date(text, written), right, "{text}");
+        }
+        for (text, written) in [
+            ("20 Aralık'ta kargoyu teslim al.", "2026-12-20"), // a few days back: a past date in an old note
+            ("30 Haziran'da sözleşme bitiyor.", "2026-06-30"), // 176 days
+            ("15 Şubat 2026'da sınav vardı.", "2026-02-15"),
+            ("15.02.2026 sınav", "2026-02-15"),
+            ("15.02.26 sınav", "2026-02-15"),
+            ("15/2/26 sınav", "2026-02-15"),
+            ("Geçen yıl 15 Şubat'ta sınav vardı.", "2026-02-15"),
+            ("Bu sene 15 Şubat'ta sınav vardı.", "2026-02-15"),
+            ("The exam was on February 15 this year.", "2026-02-15"),
+            ("3 Ocak'ta uçak biletini al", "2027-01-03"),
+            ("29 Şubat'ta sınav var.", "2024-02-29"), // no such day the year after
+            ("15 Şubat'ta sınav var.", "2026-02-31"), // no date at all: validation says so
+        ] {
+            assert_eq!(date(text, written), written, "{text}");
+        }
+        let weight = r#"{"items":[{"type":"metric","when":{"date":"2026-02-15"},"metric":{"kind":"weight","value":80,"unit":"kg"}}]}"#;
+        let e = guard_one("15 Şubat'ta 80 kiloydum.", parse_extraction(weight).unwrap());
+        assert_eq!(e.items[0].when.as_ref().unwrap().date.as_deref(), Some("2026-02-15"), "a measurement is of the past");
+    }
+
+    #[test]
+    fn sometime_is_not_today() {
+        // user test finding B-13: "bir ara" became a task for today
+        let day = |text: &str, when: &str| when_of(text, when).day_offset;
+        for text in [
+            "Bir ara bisikletin lastiğini değiştireyim.",
+            "Bir gün bu kitabı okumalıyım.",
+            "Bu hafta bir ara kuaföre git.",
+            "I should fix the bike tire sometime.",
+            "Someday call uncle Joe.",
+            "One day fix the shelf.",
+        ] {
+            assert_eq!(day(text, r#"{"day_offset":0}"#), None, "{text}");
+        }
+        // with a made-up time too
+        assert_eq!(when_of("Bir ara bisikletin lastiğini değiştireyim.", r#"{"day_offset":0,"time":"09:00"}"#), Default::default());
+        for text in [
+            "Bugün bir ara markete uğra.",
+            "Bu akşam bir ara annemi ara.",
+            "Bir ara sabah koşusu yap.",
+            "Call the bank sometime today.",
+            "Call mom sometime this evening.",
+            "Bir ara 15:00'te Ali'yi ara.",
+            "Faturayı öde.",
+            "Haftada bir gün spor yap, bugün başla.",
+        ] {
+            assert_eq!(day(text, r#"{"day_offset":0,"time":"15:00"}"#), Some(0), "{text}");
+        }
+        assert_eq!(day("Bir gün sonra dişçi.", r#"{"day_offset":1}"#), Some(1), "another day is the model's reading");
     }
 
     #[test]

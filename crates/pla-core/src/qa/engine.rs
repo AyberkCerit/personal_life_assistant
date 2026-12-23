@@ -984,7 +984,7 @@ fn planned_tasks(model: &mut dyn ChatModel, question: &str, now: DateTime<FixedO
         Ok(raw) => raw,
     };
     let Ok(extraction) = crate::extraction::parse_extraction(&raw) else { return Ok(None) };
-    let extraction = crate::extraction::guard(question, question, extraction);
+    let extraction = crate::extraction::guard(&crate::extraction::Source { block: question, section: question, reference: today }, extraction);
     let settings = crate::extraction::ValidationSettings::default();
     let tasks: Vec<Value> = extraction
         .items

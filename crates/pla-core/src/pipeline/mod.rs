@@ -8,7 +8,7 @@ pub mod matching;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::extraction::{parse_extraction, ValidationSettings};
+use crate::extraction::{guard, parse_extraction, section_of, Source, ValidationSettings};
 use crate::llm::LlmError;
 use crate::notes::{daily_note_date, is_checked_item, is_excluded, is_generated, list_user_notes, split_blocks};
 use crate::vault::Vault;
@@ -362,7 +362,7 @@ pub fn process_queue_with(
                             &tx,
                             &block.block_id,
                             block.reference_date,
-                            &crate::extraction::guard(&block.text, crate::extraction::section_of(&text, &block.text), extraction), // nl-quality: programs, unstated weights, goals
+                            &guard(&Source { block: &block.text, section: section_of(&text, &block.text), reference: block.reference_date }, extraction), // nl-quality: programs, unstated weights, goals
                             &settings.validation,
                             block.first_sight.then(|| now.date_naive()),
                             now,
