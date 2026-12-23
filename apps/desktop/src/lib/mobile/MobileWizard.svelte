@@ -12,7 +12,7 @@
   import { api, type VaultInfo } from "../api";
   import { failure, lang, t, tf, type Failure, type Lang } from "../i18n";
   import { folderAdvice, setupError, type Advice } from "../wizard";
-  import { DEFAULT_VAULT_NAME, MOBILE_STEPS, mobileSetupError, mobileStep, storageReady, validName, vaultPathFor, type MobileProgress, type MobileStep, type StorageStatus } from "../storageChoice";
+  import { DEFAULT_VAULT_NAME, MOBILE_STEPS, mobileSetupError, storageReady, validName, vaultPathFor, wizardBack, type MobileProgress, type MobileStep, type StorageStatus } from "../storageChoice";
   import StorageChoice from "./StorageChoice.svelte";
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
@@ -41,6 +41,12 @@
     await tick();
     page?.scrollTo(0, 0);
     heading?.focus(); // screen readers hear the new step
+  }
+
+  /** The Back button, and the phone's back; none while the folder is being set up. */
+  export function back() {
+    const previous = wizardBack(progress.step);
+    if (previous && !busy) void go(previous);
   }
 
   async function refreshStatus() {
@@ -192,8 +198,8 @@
   </section>
 
   <footer>
-    {#if progress.step !== "language" && progress.step !== "done"}
-      <Button variant="quiet" icon={ArrowLeft} disabled={busy} onclick={() => void go(mobileStep(progress.step, -1))}>{t("wizard.back")}</Button>
+    {#if wizardBack(progress.step)}
+      <Button variant="quiet" icon={ArrowLeft} disabled={busy} onclick={back}>{t("wizard.back")}</Button>
     {/if}
     <span class="spacer"></span>
     {#if progress.step === "language"}

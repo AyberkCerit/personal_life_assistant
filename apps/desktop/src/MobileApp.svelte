@@ -17,7 +17,7 @@
   import { fold } from "./lib/media";
   import type { Folders, TreeActions } from "./lib/tree";
   import { TabHistory, fromState, sourceTarget, toState, type MobileTab, type Screen } from "./lib/mobileNav";
-  import { assistantOn, backStep, editorPath, keepsBackEntry, leaveNote, tabsFor, topWindow, type ShellWindow } from "./lib/mobileShell";
+  import { assistantOn, backStep, editorPath, keepsBackEntry, leaveNote, openWindows, tabsFor, topWindow, type ShellWindow } from "./lib/mobileShell";
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
@@ -91,6 +91,8 @@
   let quickOpen = $state(false);
   let treeDialog = $state(false);
   let treeMenu = $state(false);
+  let blockMenu = $state(false);
+  let searchOpen = $state(false);
   let settingsOpen = $state(false);
   let settingsSection = $state<Section>("general");
   let settingsRefocus = $state<string | null>(null);
@@ -103,6 +105,7 @@
   let todayPath = $state<string | null>(null);
   let editor: ReturnType<typeof Editor> | undefined = $state();
   let notesTab: ReturnType<typeof NotesTab> | undefined = $state();
+  let wizardPage: ReturnType<typeof MobileWizard> | undefined = $state();
   /** Re-creates the editor for the same note: a selection to show, or the quick capture. */
   let epoch = $state(0);
   /** The block the open note shows selected: a source line or a backlink's line (MOB-UI-005). */
@@ -123,21 +126,26 @@
         : t(`mobile.tab.${screen.tab}` as Key),
   );
 
-  // what lies over the screen now; the tree's flags count only while the tree is there
-  const onTop = $derived(
-    wizard
-      ? null
-      : topWindow({
-          restore: restoreOffer !== null && vaultPath !== null,
-          settings: settingsOpen,
-          metric: quickMetric !== null,
-          quickOpen,
-          tree: treeDialog && notesTab !== undefined,
-          menu: treeMenu && notesTab !== undefined,
-          links: showLinks && notePath !== null,
-        }),
+  /** The tabs are on the screen: not the wizard, the storage screen or the welcome page. */
+  const tabsShown = $derived(loaded && !wizard && lostVault === null && vaultPath !== null);
+  const openNow = $derived(
+    openWindows(
+      {
+        restore: restoreOffer !== null && vaultPath !== null,
+        settings: settingsOpen,
+        metric: quickMetric !== null,
+        quickOpen,
+        tree: treeDialog,
+        menu: treeMenu,
+        block: blockMenu,
+        links: showLinks,
+        search: searchOpen,
+      },
+      { notes: tabsShown && notePath === null && screen.tab === "notes", note: tabsShown && notePath !== null },
+    ),
   );
-  const backDoes = $derived(backStep(onTop, screen));
+  const onTop = $derived(topWindow(openNow));
+  const backDoes = $derived(backStep(onTop, tabsShown ? screen : null, wizard ? wizardProgress.step : null));
 
   /**
    * Back (MOB-UI-006). In the app, Android's back gesture comes as Tauri's back-button event, which
@@ -240,13 +248,15 @@
     else if (w === "metric") quickMetric = null;
     else if (w === "quickOpen") quickOpen = false;
     else if (w === "links") showLinks = false;
-    else if (w === "tree" || w === "menu") notesTab?.closeWindow();
+    else if (w === "block") editor?.closeMenu();
+    else if (w === "tree" || w === "menu" || w === "search") notesTab?.closeWindow();
   }
 
   /** One step back; none is taken when the open note could not be saved. */
   async function stepBack(): Promise<void> {
-    if (backDoes === "stay") return;
-    if (onTop) return closeWindow(onTop);
+    if (backDoes === "wizard") return wizardPage?.back();
+    if (backDoes === "close" && onTop) return closeWindow(onTop);
+    if (backDoes !== "navigate") return;
     const before = screen;
     const saved = nav.snapshot();
     const r = nav.back();
@@ -499,7 +509,7 @@
   }
 
   function anyWindowOpen() {
-    return settingsOpen || quickMetric !== null || quickOpen || treeDialog;
+    return settingsOpen || quickMetric !== null || quickOpen || openNow.tree;
   }
 
   function openSettings() {
@@ -704,7 +714,7 @@
 {:else if lostVault !== null && !wizard}
   <StorageLost path={lostVault} asking={regranting} denied={regrantDenied} onGrant={() => void regrant()} onAppStorage={switchToAppStorage} />
 {:else if wizard}
-  <MobileWizard bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => { wizard = false; void vaultOpened(v); }} />
+  <MobileWizard bind:this={wizardPage} bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => { wizard = false; void vaultOpened(v); }} />
 {:else if vaultPath === null}
   <main class="welcome">
     <Logo size={64} />
@@ -743,6 +753,7 @@
               {reveal}
               {atEnd}
               phone
+              bind:menuOpen={blockMenu}
               onSavedCopy={() => void refresh()}
               onOpenLink={(target) => void followLink(target)}
               suggest={suggestLinks}
@@ -768,6 +779,7 @@
           actions={treeActions}
           bind:windowOpen={treeDialog}
           bind:menuOpen={treeMenu}
+          bind:searchOpen
           onOpen={(p, line) => void openNote(p, line)}
         />
       {:else if screen.tab === "tasks"}

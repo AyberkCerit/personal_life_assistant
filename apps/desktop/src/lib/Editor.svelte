@@ -20,7 +20,7 @@
   import { applyMd, diff, type MdAction } from "./mdToolbar";
   import { keymap } from "@codemirror/view";
   import { t, tf, tIn } from "./i18n";
-  import { blocksExtension, completionIcon, slashCompletion, type BlocksConfig } from "./editorBlocks";
+  import { blockMenuOpen, blocksExtension, closeBlockMenu, completionIcon, slashCompletion, type BlocksConfig } from "./editorBlocks";
   import { MENU_KINDS, type MenuKind } from "./blocks";
   import { mediaExtension } from "./editorMedia";
   import { ImageCache, mediaError } from "./media";
@@ -33,6 +33,7 @@
     reveal = null,
     atEnd = false,
     phone = false,
+    menuOpen = $bindable(false),
     onSavedCopy,
     onOpenLink = () => {},
     suggest = async () => [],
@@ -47,6 +48,8 @@
     atEnd?: boolean;
     /** The phone shell: a tap opens a wikilink, and the cursor stays above the keyboard. */
     phone?: boolean;
+    /** Whether a line's type menu is open. */
+    menuOpen?: boolean;
     onSavedCopy: (rel: string) => void;
     /** FR-EDT-008: Ctrl+click or Ctrl+Enter on a wikilink, a tap on the phone. */
     onOpenLink?: (target: string) => void;
@@ -136,6 +139,10 @@
   let doc: NoteDoc | undefined;
   let destroyed = false;
   let readOnly = $state(false);
+  let blockMenu = $state(false);
+  $effect(() => {
+    menuOpen = blockMenu;
+  });
   let problem = $state<"conflict" | "missing" | null>(null);
   /** "Take the external version" was pressed once: the second press discards what the user wrote. */
   let confirmTake = $state(false);
@@ -160,6 +167,7 @@
     confirmTake = false;
     readOnly = note.read_only;
     view?.destroy();
+    blockMenu = false; // a menu open in the old view went with it
     view = new EditorView({
       parent: host!,
       state: EditorState.create({
@@ -170,6 +178,7 @@
           EditorView.lineWrapping,
           EditorState.readOnly.of(note.read_only),
           EditorView.updateListener.of((u) => {
+            blockMenu = blockMenuOpen(u.state);
             if (u.docChanged) {
               session?.edited();
               readMeta(u.state.doc.toString(), 400);
@@ -231,6 +240,11 @@
   export async function flush(): Promise<void> {
     if (readOnly) return;
     await session?.hidden();
+  }
+
+  /** The phone's back closes the line's type menu, as Esc does. */
+  export function closeMenu() {
+    if (view) closeBlockMenu(view);
   }
 
   /** Leaving the note: save, queue it if edited, and never drop text (a copy is written if needed). */

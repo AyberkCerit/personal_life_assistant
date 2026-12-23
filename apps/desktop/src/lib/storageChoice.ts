@@ -65,6 +65,11 @@ export function mobileStep(step: MobileStep, by: 1 | -1): MobileStep {
   return MOBILE_STEPS[i];
 }
 
+/** The step before `step` when the wizard offers one: not from the end, the vault is made by then. */
+export function wizardBack(step: MobileStep): MobileStep | null {
+  return step === "language" || step === "done" ? null : mobileStep(step, -1);
+}
+
 /** The storage step goes on once a mode is chosen and, for Documents, access is granted. */
 export function storageReady(mode: StorageMode | null, status: StorageStatus | null): boolean {
   if (!mode || !status) return false;

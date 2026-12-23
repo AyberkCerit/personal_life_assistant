@@ -15,6 +15,7 @@
     actions,
     windowOpen = $bindable(false),
     menuOpen = $bindable(false),
+    searchOpen = $bindable(false),
     onOpen,
   }: {
     entries: TreeEntry[];
@@ -24,6 +25,8 @@
     actions: TreeActions;
     windowOpen?: boolean;
     menuOpen?: boolean;
+    /** Whether the search stands in the tree's place. */
+    searchOpen?: boolean;
     onOpen: (path: string, line: string | null) => void;
   } = $props();
 
@@ -31,8 +34,14 @@
   let search: ReturnType<typeof SearchPanel> | undefined = $state();
   let tree: ReturnType<typeof FileTree> | undefined = $state();
 
+  $effect(() => {
+    searchOpen = searching;
+  });
+
+  /** The phone's back: closes the search, or what is open over the tree. */
   export function closeWindow() {
-    tree?.closeWindow();
+    if (searching) searching = false;
+    else tree?.closeWindow();
   }
 
   export function showTag(tag: string) {

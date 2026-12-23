@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { lostAtStart, mobileSetupError, mobileStep, onResume, storageLostSuspect, storageModeOf, storageOptions, storageReady, validName, vaultPathFor, type StorageStatus } from "./storageChoice";
+import { lostAtStart, mobileSetupError, mobileStep, onResume, storageLostSuspect, storageModeOf, storageOptions, storageReady, validName, vaultPathFor, wizardBack, type StorageStatus } from "./storageChoice";
 
 const status: StorageStatus = {
   all_files: false,
@@ -57,6 +57,12 @@ describe("the phone wizard", () => {
     expect(mobileStep("language", -1)).toBe("language");
     expect(mobileStep("storage", 1)).toBe("vault");
     expect(mobileStep("done", 1)).toBe("done");
+  });
+  it("has a way back only from the middle steps: the vault is already made at the end", () => {
+    expect(wizardBack("language")).toBeNull();
+    expect(wizardBack("storage")).toBe("language");
+    expect(wizardBack("vault")).toBe("storage");
+    expect(wizardBack("done")).toBeNull();
   });
   it("needs access before going on with the Documents folder, nothing for app storage", () => {
     expect(storageReady("device", status)).toBe(false);

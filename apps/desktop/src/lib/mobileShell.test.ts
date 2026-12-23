@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { assistantOn, backStep, editorPath, keepsBackEntry, leaveNote, tabsFor, topWindow, type ShellWindow } from "./mobileShell";
+import { assistantOn, backStep, editorPath, keepsBackEntry, leaveNote, openWindows, tabsFor, topWindow, type ShellWindow } from "./mobileShell";
 
 describe("tabsFor", () => {
   it("shows four tabs while the assistant is off", () => {
@@ -59,11 +59,12 @@ describe("keepsBackEntry", () => {
 
 describe("back with a window open (user test Y5, MOB-UI-006)", () => {
   const today = { tab: "today", note: null } as const;
-  const open = (...windows: ShellWindow[]) =>
-    topWindow(Object.fromEntries((["restore", "settings", "metric", "quickOpen", "tree", "menu", "links"] as const).map((w) => [w, windows.includes(w)])) as Record<ShellWindow, boolean>);
+  const ALL = ["restore", "settings", "metric", "quickOpen", "tree", "menu", "block", "links", "search"] as const;
+  const flags = (...windows: ShellWindow[]) => Object.fromEntries(ALL.map((w) => [w, windows.includes(w)])) as Record<ShellWindow, boolean>;
+  const open = (...windows: ShellWindow[]) => topWindow(flags(...windows));
 
   it("closes the window instead of leaving PLA from Today's root", () => {
-    for (const w of ["settings", "metric", "quickOpen", "tree", "menu", "links"] as const) {
+    for (const w of ALL.filter((w) => w !== "restore")) {
       expect(open(w)).toBe(w);
       expect(backStep(open(w), today)).toBe("close");
     }
@@ -78,6 +79,38 @@ describe("back with a window open (user test Y5, MOB-UI-006)", () => {
   it("closes the topmost window first", () => {
     expect(open("links", "settings")).toBe("settings");
     expect(open("menu", "tree")).toBe("tree");
+    expect(open("links", "block")).toBe("block");
+  });
+
+  // review of Y5: the tree went with its menu open, its flag stayed, and back closed nothing for good
+  it("forgets the menu and the dialog of a tree that left the screen", () => {
+    const stuck = flags("menu", "tree");
+    expect(topWindow(openWindows(stuck, { notes: true, note: false }))).toBe("tree");
+    expect(topWindow(openWindows(stuck, { notes: false, note: false }))).toBeNull(); // another tab
+    expect(topWindow(openWindows(stuck, { notes: false, note: true }))).toBeNull(); // a note opened from it
+    expect(topWindow(openWindows(flags("menu", "search"), { notes: true, note: false }))).toBe("search"); // the search in its place
+  });
+
+  it("forgets what else was open on a part that left the screen, and keeps the shell's own windows", () => {
+    expect(topWindow(openWindows(flags("search"), { notes: false, note: true }))).toBeNull();
+    expect(topWindow(openWindows(flags("block", "links"), { notes: true, note: false }))).toBeNull();
+    expect(topWindow(openWindows(flags("block", "links"), { notes: false, note: true }))).toBe("block");
+    for (const w of ["restore", "settings", "metric", "quickOpen"] as const) {
+      expect(topWindow(openWindows(flags(w), { notes: false, note: false }))).toBe(w);
+    }
+  });
+
+  it("moves no tab history while something else covers the tabs", () => {
+    expect(backStep(null, null)).toBe("leave"); // the storage screen, the welcome page
+    expect(backStep("settings", null)).toBe("close");
+  });
+
+  it("goes one step back in the wizard, and leaves where it has none", () => {
+    const tasks = { tab: "tasks", note: "a.md" } as const;
+    expect(backStep(null, tasks, "vault")).toBe("wizard");
+    expect(backStep("settings", tasks, "storage")).toBe("wizard"); // hidden under it
+    expect(backStep(null, tasks, "language")).toBe("leave");
+    expect(backStep(null, today, "done")).toBe("leave");
   });
 
   it("keeps the restore question, which must be answered, and stays in PLA", () => {
