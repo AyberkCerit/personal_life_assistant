@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { manifestProblems, manifests } from "./check-manifest.mjs";
+import { manifestProblems, manifests, widgetInfos, widgetProblems } from "./check-manifest.mjs";
 
 const app = (inside) => `<manifest><application android:allowBackup="false">${inside}</application></manifest>`;
 
@@ -21,6 +21,18 @@ describe("Android manifest rules", () => {
   });
   it("reads only declarations, not the comments that name the rules", () => {
     expect(manifestProblems(app("<!-- None declares android:process (MOB-PLT-010). -->"), true)).toEqual([]);
+  });
+  it("wants a widget without a periodic wake-up (MOB-WDG-003)", () => {
+    const info = (attrs) => `<appwidget-provider ${attrs} android:minWidth="180dp" />`;
+    expect(widgetProblems(info('android:updatePeriodMillis="0"'))).toEqual([]);
+    expect(widgetProblems(info('android:updatePeriodMillis="1800000"'))).toHaveLength(1);
+    expect(widgetProblems(info(""))).toHaveLength(1);
+    expect(widgetProblems(`<!-- android:updatePeriodMillis="0" -->${info("")}`)).toHaveLength(1);
+  });
+  it("PLA's own widgets keep the rules", () => {
+    const found = widgetInfos(join(dirname(fileURLToPath(import.meta.url)), ".."));
+    expect(found.length).toBeGreaterThanOrEqual(1);
+    for (const path of found) expect(widgetProblems(readFileSync(path, "utf8")), path).toEqual([]);
   });
   it("PLA's own manifests keep the rules", () => {
     const desktop = join(dirname(fileURLToPath(import.meta.url)), "..");

@@ -29,6 +29,14 @@ object Headless {
   /** `action` is `done` or `snooze` (ten minutes). */
   @JvmStatic external fun reminderAction(dataDir: String, taskId: String, action: String): String
 
+  /** The Today widget (MOB-WDG-001): `{"today": {"notes_only", "open", "more", "tasks": [{"task_id",
+   * "title", "time", "overdue", "done"}]}, "texts": {"title", "empty", "notes_only", "more", "todo",
+   * "overdue", "done"}}`, the texts in PLA's language. `rows` is how many fit (1 to 5). */
+  @JvmStatic external fun widgetToday(dataDir: String, rows: Int): String
+
+  /** A tap on the widget (MOB-WDG-002): `done` is the state wanted, not a flip. */
+  @JvmStatic external fun widgetSetTask(dataDir: String, taskId: String, done: Boolean): String
+
   /** The model-free background jobs (İK-19): the daily maintenance when it is due. */
   @JvmStatic external fun runPendingJobs(dataDir: String): String
 

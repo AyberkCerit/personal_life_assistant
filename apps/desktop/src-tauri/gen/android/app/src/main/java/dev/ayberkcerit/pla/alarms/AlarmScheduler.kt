@@ -7,6 +7,7 @@ import android.content.Context
 import android.content.Intent
 import android.util.Log
 import dev.ayberkcerit.pla.Headless
+import dev.ayberkcerit.pla.widget.TodayWidget
 import java.time.ZoneId
 import java.time.ZonedDateTime
 import org.json.JSONObject
@@ -24,7 +25,9 @@ object AlarmScheduler {
 
   /**
    * Asks PLA for the coming reminders (rolling today's routines first) and sets both alarms, with
-   * reminder times read as wall-clock times in `zone`.
+   * reminder times read as wall-clock times in `zone`. Then the Today widget is drawn again: this
+   * runs when PLA leaves the front, a reminder was shown or answered, the day changed and after a
+   * boot (MOB-WDG-003).
    */
   fun rearm(context: Context, zone: ZoneId = ZoneId.systemDefault()) {
     val answer = JSONObject(Headless.nextAlarms(Headless.dataDir(context), AlarmPlan.HORIZON_MINUTES))
@@ -46,6 +49,7 @@ object AlarmScheduler {
     }
     val dayChange = pending(context, DAY_CHANGE_REQUEST, Intent(context, RescheduleReceiver::class.java).setAction(DAY_CHANGE))
     manager.setWindow(AlarmManager.RTC_WAKEUP, AlarmPlan.nextDayChange(ZonedDateTime.now(zone)), AlarmPlan.WINDOW_MILLIS, dayChange)
+    TodayWidget.refresh(context)
   }
 
   private fun set(manager: AlarmManager, mode: AlarmMode, at: Long, intent: PendingIntent) {

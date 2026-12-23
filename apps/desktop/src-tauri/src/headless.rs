@@ -15,6 +15,7 @@ use serde::Serialize;
 use crate::errors::ue;
 use crate::scheduler::Maintenance;
 use crate::session::{self, SessionPaths};
+use crate::widget::WidgetToday;
 
 /// A reminder the phone should ring for. `at` is the local wall-clock minute (`YYYY-MM-DDTHH:MM`),
 /// as PLA stores it: Android turns it into an instant in the zone it is in when it sets the alarm,
@@ -203,6 +204,63 @@ pub fn gate_reminder_action(task_id: &str, action: ReminderAction, now: DateTime
     Ok(())
 }
 
+/// The "Today" widget's texts, in PLA's language (FR-SET-012). `more` is ready to show; the last
+/// three say a task's state to a screen reader.
+#[derive(Debug, Serialize)]
+pub struct WidgetTexts {
+    pub title: &'static str,
+    pub empty: &'static str,
+    pub notes_only: &'static str,
+    pub more: String,
+    pub todo: &'static str,
+    pub overdue: &'static str,
+    pub done: &'static str,
+}
+
+/// What the widget draws.
+#[derive(Debug, Serialize)]
+pub struct WidgetNow {
+    pub today: WidgetToday,
+    pub texts: WidgetTexts,
+}
+
+/// `widget::today` on the process's session. No tasks while the user chose notes only (MOB-VLT-006).
+pub fn gate_widget_today(rows: usize, now: DateTime<FixedOffset>) -> Result<WidgetNow, String> {
+    open(now)?;
+    let today = if settings()?.notes_only {
+        WidgetToday { notes_only: true, ..Default::default() }
+    } else {
+        let guard = session::shared().lock().expect("session lock");
+        let session = guard.as_ref().ok_or("no_vault")?;
+        sync_session(session, now);
+        let today = crate::widget::today(&mut session.db.lock().expect("db lock"), now, rows)?;
+        session::emit("tasks-changed", ()); // a routine task or another device's change may have come
+        today
+    };
+    let s = crate::notify::strings();
+    let texts = WidgetTexts {
+        title: s.widget_title,
+        empty: s.widget_empty,
+        notes_only: s.widget_notes_only,
+        more: s.widget_more.replace("{n}", &today.more.to_string()),
+        todo: s.widget_todo,
+        overdue: s.widget_overdue,
+        done: s.done,
+    };
+    Ok(WidgetNow { today, texts })
+}
+
+/// `widget::set_task` on the process's session.
+pub fn gate_widget_set_task(task_id: &str, done: bool, now: DateTime<FixedOffset>) -> Result<(), String> {
+    open(now)?;
+    let guard = session::shared().lock().expect("session lock");
+    let session = guard.as_ref().ok_or("no_vault")?;
+    sync_session(session, now);
+    crate::widget::set_task(&mut session.db.lock().expect("db lock"), task_id, done, now)?;
+    session::emit("tasks-changed", ());
+    Ok(())
+}
+
 /// `run_pending_jobs` on the process's session.
 pub fn gate_run_pending_jobs(now: DateTime<FixedOffset>) -> Result<JobsReport, String> {
     open(now)?;
@@ -307,7 +365,7 @@ fn interrupt_model_work() {
 mod jni_gates {
     use super::*;
     use jni::objects::{JClass, JString};
-    use jni::sys::{jlong, jstring};
+    use jni::sys::{jboolean, jint, jlong, jstring};
     use jni::JNIEnv;
 
     /// Without the window `setup` never ran: PLA's folders go to the app's data folder, exactly
@@ -397,8 +455,32 @@ mod jni_gates {
     }
 
     #[no_mangle]
-    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_trimMemory(mut env: JNIEnv, _class: JClass, level: jni::sys::jint) -> jstring {
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_trimMemory(mut env: JNIEnv, _class: JClass, level: jint) -> jstring {
         let result = gate_trim_memory(level);
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_widgetToday(mut env: JNIEnv, _class: JClass, data_dir: JString, rows: jint) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let result = gate_widget_today(usize::try_from(rows).unwrap_or(0), now());
+        answer(&mut env, result)
+    }
+
+    #[no_mangle]
+    pub extern "system" fn Java_dev_ayberkcerit_pla_Headless_widgetSetTask(
+        mut env: JNIEnv,
+        _class: JClass,
+        data_dir: JString,
+        task_id: JString,
+        done: jboolean,
+    ) -> jstring {
+        ensure_app_data(&mut env, &data_dir);
+        let task_id: Option<String> = env.get_string(&task_id).ok().map(Into::into);
+        let result = match task_id {
+            Some(id) => gate_widget_set_task(&id, done != 0, now()),
+            None => Err("bad_arguments".to_owned()),
+        };
         answer(&mut env, result)
     }
 

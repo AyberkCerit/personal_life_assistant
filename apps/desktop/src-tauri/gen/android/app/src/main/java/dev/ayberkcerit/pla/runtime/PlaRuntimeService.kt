@@ -19,6 +19,7 @@ import dev.ayberkcerit.pla.Headless
 import dev.ayberkcerit.pla.MainActivity
 import dev.ayberkcerit.pla.R
 import dev.ayberkcerit.pla.runtime.plugin.Power
+import dev.ayberkcerit.pla.widget.TodayWidget
 import org.json.JSONObject
 
 /**
@@ -101,6 +102,9 @@ class PlaRuntimeService : Service() {
     worker?.quitSafely()
     ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
     stopSelf()
+    // MOB-WDG-003: the notes just read may have brought tasks. Not here on this thread: it may be the
+    // main one, and Android wants the service gone at once.
+    TodayWidget.refreshLater(this)
   }
 
   private fun notification(text: String) =

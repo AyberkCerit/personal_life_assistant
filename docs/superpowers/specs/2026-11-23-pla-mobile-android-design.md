@@ -553,6 +553,13 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-PRV-003 | O | WHERE the user enables app lock, the system shall require device biometrics or PIN when the app returns from background. | D | T | v1.1 |
 | MOB-PRV-004 | U | Assistant answers and AI-created items shall offer a Report action that opens a pre-filled e-mail draft to the developer and sends nothing automatically. | O | G | M3 |
 
+### 12.10 Ana ekran widget'ı (MOB-WDG)
+| Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |
+|---|---|---|---|---|---|
+| MOB-WDG-001 | O | WHERE the user places the Today widget, the system shall show today's and overdue open tasks (as many as fit, at most 5, then a count of the rest) without starting the web view or a model. | Y | T | M6 |
+| MOB-WDG-002 | E | WHEN the user taps a task's check on the widget, the system shall complete it without opening the app and keep the last completed task on the widget until the day changes, so a second tap reopens it. | Y | T | M6 |
+| MOB-WDG-003 | U | The widget shall be drawn again whenever PLA leaves the front, the foreground service ends, a reminder is shown or answered, the day changes, the device boots or the user taps refresh; it shall set no periodic wake-up. | Y | T | M6 |
+
 ---
 
 ## 13. Fonksiyonel olmayan gereksinimler

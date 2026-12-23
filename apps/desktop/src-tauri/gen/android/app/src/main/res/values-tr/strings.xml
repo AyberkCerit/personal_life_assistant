@@ -1,4 +1,8 @@
 <resources>
     <string name="shortcut_today">"Bugün"</string>
     <string name="shortcut_new">"Yeni not"</string>
+    <string name="widget_description">"Bugünün görevleri; PLA'yı açmadan tamamla"</string>
+    <string name="widget_failed">"PLA'yı aç"</string>
+    <string name="widget_refresh">"Yenile"</string>
+    <string name="widget_add">"Bugünün notuna yaz"</string>
 </resources>

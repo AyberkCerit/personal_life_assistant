@@ -1,5 +1,5 @@
 // What the phone was opened with (MOB-CAP-001…003), as the Kotlin plugin keeps it until the page
-// asks: text shared from another app, and the launcher shortcuts. Kept out of MobileApp to be tested.
+// asks: text shared from another app, the launcher shortcuts and the Today widget's buttons. Kept out of MobileApp to be tested.
 
 export interface Capture {
   kind: string;
@@ -13,14 +13,14 @@ export type CaptureStep = { do: "share"; text: string; source: string | null } |
  * The steps for what arrived, in order: every non-empty share is saved; of the screens to show,
  * only the last one counts (a share ends on Today, where its line is).
  */
-export function captureSteps(captures: Capture[]): { shares: CaptureStep[]; show: "today" | "new" | null } {
+export function captureSteps(captures: Capture[]): { shares: CaptureStep[]; show: "today" | "new" | "capture" | null } {
   const shares: CaptureStep[] = [];
-  let show: "today" | "new" | null = null;
+  let show: "today" | "new" | "capture" | null = null;
   for (const c of captures) {
     if (c.kind === "share" && c.text && c.text.trim() !== "") {
       shares.push({ do: "share", text: c.text, source: c.source?.trim() || null });
       show = "today";
-    } else if (c.kind === "today" || c.kind === "new") {
+    } else if (c.kind === "today" || c.kind === "new" || c.kind === "capture") {
       show = c.kind;
     }
   }

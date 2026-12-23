@@ -32,6 +32,7 @@ pub mod sync_cmds;
 pub mod task_cmds;
 mod tray;
 pub mod watcher;
+pub mod widget;
 pub mod wizard;
 pub mod worker;
 

@@ -277,6 +277,7 @@
         await loadToday();
       }
       if (show === "today") await navigate(() => rootOf("today"), true);
+      else if (show === "capture") await capture();
       else if (show === "new" && folders && (await navigate(() => rootOf("notes")))) {
         await treeActions.createNote(inbox, newNoteTitle(t("mobile.capture.newTitle"), new Date()), null);
       }

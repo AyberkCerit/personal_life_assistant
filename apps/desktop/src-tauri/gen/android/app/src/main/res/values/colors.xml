@@ -8,4 +8,11 @@
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
     <color name="ic_launcher_background">#FF5FBEA1</color>
+    <!-- The Today widget: tokens.css, light theme (surface-panel, text, …); dark in values-night. -->
+    <color name="widget_surface">#FFF3F4F7</color>
+    <color name="widget_text">#FF2A2E37</color>
+    <color name="widget_text_muted">#FF5D6472</color>
+    <color name="widget_border_strong">#FF7F8692</color>
+    <color name="widget_accent">#FF0F7A63</color>
+    <color name="widget_danger">#FFB4233F</color>
 </resources>
