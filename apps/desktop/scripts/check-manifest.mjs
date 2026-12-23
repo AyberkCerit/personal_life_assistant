@@ -2,7 +2,8 @@
 // Android manifest rules (mobile spec §5.2-3, §10; mobile plan Task 2.14), checked on every pull
 // request: no component gets a process of its own (MOB-PLT-010: one process, one session, one model
 // server), exact alarms only with the user's permission (no USE_EXACT_ALARM, İK-07, PLAY-13), no
-// Auto Backup of pla.db (MOB-VLT-005) and no widget that wakes the phone by itself (MOB-WDG-003). Run: `node scripts/check-manifest.mjs`.
+// Auto Backup of pla.db (MOB-VLT-005) and no widget that wakes the phone by itself (MOB-WDG-003).
+// Run: `node scripts/check-manifest.mjs`.
 
 import { readFileSync, readdirSync, existsSync } from "node:fs";
 import { dirname, join, relative } from "node:path";

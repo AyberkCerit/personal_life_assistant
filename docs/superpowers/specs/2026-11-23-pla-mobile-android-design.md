@@ -557,7 +557,7 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |
 |---|---|---|---|---|---|
 | MOB-WDG-001 | O | WHERE the user places the Today widget, the system shall show today's and overdue open tasks (as many as fit, at most 5, then a count of the rest) without starting the web view or a model. | Y | T | M6 |
-| MOB-WDG-002 | E | WHEN the user taps a task's check on the widget, the system shall complete it without opening the app and keep the last completed task on the widget until the day changes, so a second tap reopens it. | Y | T | M6 |
+| MOB-WDG-002 | E | WHEN the user taps a task's check on the widget, the system shall complete it without opening the app and keep the last completed task on the widget until the day changes, so a second tap reopens it; a widget with room for one task shall keep it only when no open task is left. | Y | T | M6 |
 | MOB-WDG-003 | U | The widget shall be drawn again whenever PLA leaves the front, the foreground service ends, a reminder is shown or answered, the day changes, the device boots or the user taps refresh; it shall set no periodic wake-up. | Y | T | M6 |
 
 ---

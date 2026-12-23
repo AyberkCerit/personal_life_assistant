@@ -1,5 +1,6 @@
 // What the phone was opened with (MOB-CAP-001…003), as the Kotlin plugin keeps it until the page
-// asks: text shared from another app, the launcher shortcuts and the Today widget's buttons. Kept out of MobileApp to be tested.
+// asks: text shared from another app, the launcher shortcuts and the Today widget's buttons. Kept
+// out of MobileApp to be tested.
 
 export interface Capture {
   kind: string;
