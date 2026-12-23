@@ -535,7 +535,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "send_test_notification":
       return undefined as T;
     case "notification_status":
-      return false as T;
+      return mockAlarms.notifications as T;
     case "model_remove":
       installed = null;
       emit("model-removed", null);

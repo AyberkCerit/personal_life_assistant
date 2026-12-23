@@ -21,6 +21,8 @@ describe("the settings on each system (user test O9, Y6, Y7)", () => {
       expect(html.includes(t("settings.notify.openWindows")), platform).toBe(there);
     }
     for (const [platform, there] of [["windows", true], ["linux", true], ["android", false]] as const) {
+      const notify = await section(platform, "Notifications");
+      expect(notify.html.includes(notify.t("settings.notify.test")), platform).toBe(there);
       const { html, t } = await section(platform, "Privacy");
       expect(html.includes(t("settings.privacy.appData")), platform).toBe(there);
     }

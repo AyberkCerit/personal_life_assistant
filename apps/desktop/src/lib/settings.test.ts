@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { SECTIONS, WEEKDAYS, attempt, backupDay, backupLine, describeError, longDay, memoryCardShown, offerText, reportLine, settingsError, trapIndex } from "./settings";
+import { SECTIONS, WEEKDAYS, attempt, backupDay, backupLine, describeError, longDay, memoryCardShown, offerText, reportLine, settingsError, trapIndex, notifySection } from "./settings";
 import { errorText } from "./i18n";
 
 describe("settings screen", () => {
@@ -70,6 +70,22 @@ describe("shared settings helpers", () => {
 describe("settings errors (M6 final review)", () => {
   it("a missing thing with no folder named reads as the general message", () => {
     expect(describeError("missing||os error 2")).toMatchObject({ text: errorText("missing||").text, details: "os error 2" });
+  });
+});
+
+describe("Settings > Notifications (user test B-01, Y6)", () => {
+  it("on the phone says when they are off and asks for them, and offers no test it cannot send", () => {
+    expect(notifySection("phone", null, false)).toEqual({ state: null, ask: false, test: false, notes: ["settings.notify.noTest"] });
+    expect(notifySection("phone", true, false)).toEqual({ state: "settings.notify.on", ask: false, test: false, notes: ["settings.notify.noTest"] });
+    expect(notifySection("phone", false, false)).toEqual({ state: "settings.notify.off", ask: true, test: false, notes: ["settings.notify.noTest"] });
+    // Android stops asking after a second refusal: the way there is said
+    expect(notifySection("phone", false, true).notes).toEqual(["settings.notify.refused", "settings.notify.noTest"]);
+  });
+  it("on a desktop there is nothing to ask for, and the test is real", () => {
+    for (const system of ["windows", "linux"] as const) {
+      expect(notifySection(system, false, false)).toEqual({ state: "settings.notify.off", ask: false, test: true, notes: [] });
+      expect(notifySection(system, true, false).state).toBe("settings.notify.on");
+    }
   });
 });
 

@@ -1,5 +1,6 @@
 // Settings screen rules that need no backend (FR-SET-011).
 import { t, tf, type Key, errorText, failure, splitError, type Failure } from "./i18n";
+import type { System } from "./platform";
 import { setupError } from "./wizard";
 
 export const SECTIONS = ["general", "vault", "ai", "scheduler", "notifications", "privacy", "about"] as const;
@@ -53,6 +54,19 @@ export function reportLine(job: JobStatus): { key: Key; at?: string; error?: str
 
 /** The weekly report's days, Monday first (0 = Monday, as the settings file keeps them). */
 export const WEEKDAYS: Key[] = ["day.mon", "day.tue", "day.wed", "day.thu", "day.fri", "day.sat", "day.sun"];
+
+/** What Settings > Notifications says and offers: `on` as the system reports it (`null`: not known
+ *  yet), `refused` after the phone was asked and stayed off (user test B-01, Y6). */
+export function notifySection(system: System, on: boolean | null, refused: boolean): { state: Key | null; ask: boolean; test: boolean; notes: Key[] } {
+  const phone = system === "phone";
+  return {
+    state: on === null ? null : on ? "settings.notify.on" : "settings.notify.off",
+    ask: phone && on === false,
+    // the phone's reminders are shown by its alarms; there is no call that shows one on demand
+    test: !phone,
+    notes: phone ? [...(on === false && refused ? (["settings.notify.refused"] as const) : []), "settings.notify.noTest"] : [],
+  };
+}
 
 /** Runs a settings action; resolves to its error as the user reads it, or `null` when it worked. */
 export async function attempt(action: () => Promise<void>): Promise<string | Failure | null> {

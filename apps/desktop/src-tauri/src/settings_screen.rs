@@ -145,7 +145,7 @@ pub fn system_notifications_on() -> bool {
     }
     #[cfg(not(any(windows, target_os = "linux")))]
     {
-        true
+        false
     }
 }
 
@@ -184,10 +184,14 @@ pub fn export_data(state: State<AppState>, dir: String, lang: String) -> Result<
     Ok(written)
 }
 
-/// Async: a Linux desktop's notification service may be slow to answer.
+/// On Android whether PLA may show notifications (user test finding Y6). Async: a Linux desktop's
+/// notification service may be slow to answer.
 #[tauri::command(async)]
-pub fn notification_status() -> bool {
-    system_notifications_on()
+pub fn notification_status(app: AppHandle) -> Result<bool, String> {
+    if cfg!(target_os = "android") {
+        return crate::alarm_cmds::alarm_status(app).map(|s| s.notifications);
+    }
+    Ok(system_notifications_on())
 }
 
 /// Opens one of PLA's own places in the file manager (or Windows' notification settings).
