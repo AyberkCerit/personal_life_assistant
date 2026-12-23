@@ -246,6 +246,7 @@ pub(crate) fn start_session(
         }),
     )
     .with_model_file(model_file)
+    .with_device(device.clone())
     .with_permit(crate::permit::shared())
     // an edit made here waits: the phone starts its foreground service (mobile M3 plan, Task 3.5)
     .with_runtime_listener(Box::new(crate::runtime::start_service))

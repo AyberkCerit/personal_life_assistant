@@ -3,6 +3,7 @@
 pub mod apply;
 pub mod extract;
 pub mod format;
+pub mod inbox;
 pub mod infer;
 pub mod load;
 

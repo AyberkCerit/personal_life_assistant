@@ -255,9 +255,6 @@ pub fn guard(raw: Vec<Raw>, message: &str, previous: Option<&str>, topics: &[Str
         if role == Role::People && !named {
             continue;
         }
-        if rejected.iter().any(|(_, t)| closeness(text, t) >= REJECTED_SIMILARITY) {
-            continue;
-        }
         out.push(Change::Add(Proposal {
             text: text.to_string(),
             topic: topic.to_string(),
@@ -267,7 +264,13 @@ pub fn guard(raw: Vec<Raw>, message: &str, previous: Option<&str>, topics: &[Str
             source: None,
         }));
     }
-    out
+    not_rejected(out, rejected)
+}
+
+/// `changes` without the lines close to one the user turned down (`rejected`); a forget stays.
+pub(super) fn not_rejected(changes: Vec<Change>, rejected: &[(String, String)]) -> Vec<Change> {
+    let turned_down = |text: &str| rejected.iter().any(|(_, t)| closeness(text, t) >= REJECTED_SIMILARITY);
+    changes.into_iter().filter(|c| !matches!(c, Change::Add(p) if turned_down(&p.text))).collect()
 }
 
 /// A line in Turkish for an English message, or the other way round (the model sometimes answers

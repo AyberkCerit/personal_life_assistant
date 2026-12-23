@@ -3,7 +3,7 @@
 //! in one model session (FR-EXT-008), keeps work queued when there is no model (FR-EXT-022) and lets
 //! the model host stop an idle model (FR-MDL-013). The UI learns everything through `WorkerStatus`.
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
@@ -13,6 +13,7 @@ use std::time::{Duration, Instant};
 use crate::errors::{ue, UserError};
 use chrono::NaiveDate;
 use chrono::{DateTime, FixedOffset, Local};
+use pla_core::device::Device;
 use pla_core::llm::LlmError;
 use pla_core::pipeline::items::ItemRef;
 use pla_core::pipeline::{
@@ -21,6 +22,8 @@ use pla_core::pipeline::{
 use pla_core::qa::engine::{self, Progress, QaError};
 use pla_core::qa::tools::ToolEnv;
 use pla_core::qa::{self, ToolRecord, Turn};
+use pla_core::recall::inbox;
+use pla_core::sync::writer::{is_writer, writer_level};
 use pla_core::vault::Vault;
 use rusqlite::Connection;
 use serde::Serialize;
@@ -29,13 +32,17 @@ const TICK: Duration = Duration::from_secs(1);
 /// Decision 5: an outside change is extracted after this long without further changes to the note.
 const EXTERNAL_DELAY: Duration = Duration::from_secs(45);
 /// FR-MDL-013: the model process stops after this long without requests.
-pub(crate) const MODEL_IDLE_AFTER: Duration = Duration::from_secs(60);
+pub(crate) const MODEL_IDLE_AFTER: Duration = if cfg!(target_os = "android") { PHONE_MODEL_IDLE_AFTER } else { Duration::from_secs(60) };
+/// Longer than `PHONE_CONVERSATION_QUIET`: the memory step starts while the model is still up.
+const PHONE_MODEL_IDLE_AFTER: Duration = Duration::from_secs(90);
+/// How often this device looks for memory another device learned (MOB-MEM-001).
+const DRAIN_EVERY: Duration = Duration::from_secs(60);
 
 /// What `onTrimMemory` said (mobile M3 Task 3.6). From Android 14 these are the only two levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrimLevel {
     /// PLA's screen is no longer shown: the model's idle timer (`MODEL_IDLE_AFTER`) already stops
-    /// it within a minute when no work waits, so nothing more happens.
+    /// it when no work waits, so nothing more happens.
     UiHidden,
     /// PLA is on the list of processes Android ends first: a model with no work stops now.
     Background,
@@ -97,29 +104,16 @@ pub enum Command {
         cache_path: std::path::PathBuf,
         lang: String,
     },
-    /// Assistant memory: keep what the user said in this turn (queued after each answer too).
-    Remember(RememberJob),
     Shutdown,
 }
-
-/// One answered turn to remember from: the user's message, and their previous one when the
-/// message points back at it ("bunu hatırla"). Never the assistant's answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct RememberJob {
-    pub turn_id: String,
-    pub message: String,
-    pub previous: Option<String>,
-}
-
-/// Turns waiting to be remembered beyond this many: the oldest go (the model stayed off for long).
-const REMEMBER_BACKLOG: usize = 20;
 
 /// How long after an answer the background work (the notes a question interrupted, the memory
 /// step) waits on the phone (mobile M3 Task 3.12). A question that stops background work finds the
 /// model's prompt cache gone and reads its whole prompt again (1 600 tokens, ~50 s on the phone
 /// instead of ~15 s); a conversation goes on within this time. The desktop reads a prompt in a few
 /// seconds and goes on at once.
-const CONVERSATION_QUIET: Duration = if cfg!(target_os = "android") { Duration::from_secs(60) } else { Duration::ZERO };
+const CONVERSATION_QUIET: Duration = if cfg!(target_os = "android") { PHONE_CONVERSATION_QUIET } else { Duration::ZERO };
+const PHONE_CONVERSATION_QUIET: Duration = Duration::from_secs(60);
 
 /// One question for the assistant. `on` hears the progress; `cancel` is the Stop button.
 pub struct AskJob {
@@ -399,6 +393,17 @@ type Clock = Box<dyn Fn() -> DateTime<FixedOffset> + Send>;
 type MemoryWriter = Box<dyn Fn(&Connection) -> bool + Send>;
 type ExtractorFactory = Box<dyn Fn(pla_core::llm::ServerConfig) -> Box<dyn Extractor + Send> + Send>;
 
+/// Where what the conversation taught goes (MOB-MEM-001).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MemoryRoute {
+    /// Into the memory files: sync is off, or this device is the writer.
+    Write,
+    /// Through the sync log to the writer device.
+    Propose,
+    /// Nowhere yet: the writer's PLA is too old to read a proposal and would lose it.
+    Wait,
+}
+
 pub struct Worker {
     vault: Vault,
     conn: Connection,
@@ -425,11 +430,11 @@ pub struct Worker {
     /// new topic, so a note written meanwhile does not change the prompt the server has cached.
     /// The vault is fixed for a worker: a vault switch starts a new one, with no snapshot.
     recall: Option<pla_core::recall::Recall>,
-    /// Answered turns whose memory step has not run yet (it runs while the model is up and idle).
-    remember: VecDeque<RememberJob>,
+    /// When the memory other devices learned was last looked for (`DRAIN_EVERY`).
+    last_drain: Option<Instant>,
     /// Background work waits this long after the last answer (`CONVERSATION_QUIET`).
     conversation_quiet: Duration,
-    /// When the last question ended.
+    /// When the last question ended, or the panel opened and read ahead for the next one.
     last_answer: Option<Instant>,
     /// The notes a question interrupted wait for the conversation to go quiet.
     resume_after_quiet: bool,
@@ -437,6 +442,8 @@ pub struct Worker {
     self_writes: Option<Arc<crate::watcher::SelfWrites>>,
     /// Whether this device writes the memory files; `None`: `writes_memory` answers.
     memory_writer: Option<MemoryWriter>,
+    /// This device, when the session knows it; `None`: read from PLA's own folder when needed.
+    device: Option<Device>,
     /// The model file the extractor runs, when known: on the phone a missing one closes the permit.
     model_file: Option<std::path::PathBuf>,
     /// Hears that the phone should start its foreground service (`ModelPermit::wants_service`).
@@ -468,12 +475,13 @@ impl Worker {
             on_report: None,
             reader,
             recall: None,
-            remember: VecDeque::new(),
+            last_drain: None,
             conversation_quiet: CONVERSATION_QUIET,
             last_answer: None,
             resume_after_quiet: false,
             self_writes: None,
             memory_writer: None,
+            device: None,
             model_file: None,
             on_runtime_wanted: None,
             status: WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false },
@@ -530,6 +538,12 @@ impl Worker {
     /// Who writes the memory files, instead of the devices' own agreement (`writes_memory`).
     pub fn with_memory_writer(mut self, writer: MemoryWriter) -> Self {
         self.memory_writer = Some(writer);
+        self
+    }
+
+    /// This device, whose place among the vault's devices says who writes the memory files.
+    pub fn with_device(mut self, device: Option<Device>) -> Self {
+        self.device = device;
         self
     }
 
@@ -650,7 +664,6 @@ impl Worker {
                     }
                     self.process();
                 }
-                Ok(Command::Remember(job)) => self.queue_remember(job),
                 Ok(Command::Shutdown) | Err(RecvTimeoutError::Disconnected) => break,
                 Err(RecvTimeoutError::Timeout) => {
                     if self.resume_after_quiet && !self.in_conversation() {
@@ -691,6 +704,10 @@ impl Worker {
         }
         if self.deferred && self.deferred_may_go_on() {
             self.process();
+        }
+        if self.last_drain.is_none_or(|t| t.elapsed() >= DRAIN_EVERY) {
+            self.last_drain = Some(Instant::now());
+            self.drain_inbox();
         }
         let model = self.model_state();
         if model != self.status.model {
@@ -1064,6 +1081,9 @@ impl Worker {
         let recall = &*self.recall.get_or_insert_with(|| pla_core::recall::load(&self.vault));
         // only a closing session stops it: a question that comes meanwhile wants it finished
         let _ = engine::warm(model, &cache, &crate::qa_cmds::persona(), (self.clock)(), recall, &self.vault.config.folders.memory, &self.stops.cancel);
+        // A question is about to come: on the phone a turn left from an earlier run waits too, or
+        // its memory step would throw away the prompt the model just read (`CONVERSATION_QUIET`).
+        self.last_answer = Some(Instant::now());
         let model = self.model_state();
         if model != self.status.model {
             self.status.model = model;
@@ -1088,7 +1108,7 @@ impl Worker {
             Err(e) => return fail("db", ue(e)),
         };
         let turns = qa::follow_up(&self.conn, new_topic).unwrap_or_default();
-        let previous = turns.last().map(|t| t.question.clone()).filter(|_| pla_core::recall::extract::points_back(&question));
+        let previous = turns.last().map(|t| t.turn_id.clone()).filter(|_| pla_core::recall::extract::points_back(&question));
         // FR-MEM-003: chunks still waiting are embedded first, at most 10 s (the rest later), then
         // the question's own vector joins the keyword search.
         // Busy from here on: the panel shows it and the indexer leaves the CPU to the question.
@@ -1153,7 +1173,7 @@ impl Worker {
         let _ = qa::save_turn(&self.conn, &saved); // FR-QA-014, also a stopped or failed one
         self.last_answer = Some(Instant::now());
         if saved.status == "done" {
-            self.queue_remember(RememberJob { turn_id: turn_id.clone(), message: question.clone(), previous });
+            self.queue_remember(&turn_id, previous.as_deref());
         }
         match failure {
             Some((code, detail)) => fail(code, detail),
@@ -1164,10 +1184,10 @@ impl Worker {
         self.publish();
     }
 
-    fn queue_remember(&mut self, job: RememberJob) {
-        self.remember.push_back(job);
-        while self.remember.len() > REMEMBER_BACKLOG {
-            self.remember.pop_front();
+    /// The turn waits in pla.db for its memory step, so it is not lost when PLA closes first.
+    fn queue_remember(&mut self, turn_id: &str, previous_id: Option<&str>) {
+        if let Err(e) = inbox::queue_turn(&self.conn, turn_id, previous_id, (self.clock)()) {
+            crate::applog::error(&format!("queueing a turn for the memory failed: {e}"));
         }
     }
 
@@ -1177,13 +1197,17 @@ impl Worker {
     /// lets the turn go. The files are reconciled before each turn, so a line the user deleted
     /// meanwhile counts as turned down.
     fn remember_queued(&mut self) {
-        while let Some(job) = self.remember.front().cloned() {
+        loop {
             let running = self.extractor.as_ref().is_some_and(|x| x.is_running());
             if !running || self.stops.reason().is_some() || self.stops.warming.load(Ordering::SeqCst) > 0 {
                 return;
             }
             if self.in_conversation() {
                 return; // the conversation may go on: its prompt stays in the model's cache
+            }
+            let Ok(Some(job)) = inbox::next_turn(&self.conn) else { return };
+            if self.memory_route() == MemoryRoute::Wait {
+                return;
             }
             self.interrupt.store(false, Ordering::SeqCst);
             if self.stops.reason().is_some() {
@@ -1200,34 +1224,88 @@ impl Worker {
             if matches!(answer, Err(LlmError::Cancelled)) {
                 return; // stopped for a question: first in line, from the start
             }
-            self.remember.pop_front();
-            let Some(raw) = answer.ok().and_then(|a| extract::parse(&a).ok()) else { continue };
+            let raw = answer.ok().and_then(|a| extract::parse(&a).ok()).unwrap_or_default();
             let changes = extract::guard(raw, &job.message, job.previous.as_deref(), &topics, &rejected);
-            if changes.is_empty() {
-                continue;
-            }
-            if !self.writes_memory() {
-                continue; // with sync one device keeps the memory files (spec §9.5)
-            }
-            let (own, root) = (self.self_writes.clone(), self.vault.root.clone());
-            let wrote = move |rel: &str| {
-                if let (Some(own), Ok(text)) = (&own, std::fs::read_to_string(root.join(rel))) {
-                    own.record_text(rel, &text);
+            // The turn leaves the queue after its lines are kept: a crash in between runs it again
+            // (`apply` finds the same line), instead of losing what the user said.
+            let mut written = Vec::new();
+            let done = if changes.is_empty() {
+                inbox::turn_done(&self.conn, &job.turn_id)
+            } else {
+                // asked again: the model took a while, and the devices may have changed meanwhile
+                match self.memory_route() {
+                    MemoryRoute::Wait => return,
+                    MemoryRoute::Propose => inbox::propose_turn(&self.conn, &job.turn_id, &changes, (self.clock)()).map(drop),
+                    MemoryRoute::Write => {
+                        written = recall::apply(&self.vault, &self.conn, &changes, (self.clock)(), lang, &self.own_write()).unwrap_or_default();
+                        inbox::turn_done(&self.conn, &job.turn_id)
+                    }
                 }
             };
-            let Ok(written) = recall::apply(&self.vault, &self.conn, &changes, (self.clock)(), lang, &wrote) else { continue };
-            let items: Vec<AddedItem> = written.into_iter().map(|e| AddedItem { kind: "memory".into(), id: e.id, title: e.text }).collect();
-            if let (Some(listener), false) = (&self.on_added, items.is_empty()) {
-                self.status.added += items.len();
-                listener(&items);
+            self.announce(written);
+            if let Err(e) = done {
+                crate::applog::error(&format!("ending a memory step failed: {e}"));
+                return; // still queued
             }
         }
     }
 
+    /// MOB-MEM-001: the writer device writes what the other devices learned into the memory files.
+    /// Needs no model. Not before this device read the others' logs once: a proposal may already
+    /// have been written and deleted there.
+    fn drain_inbox(&mut self) {
+        if inbox::is_empty(&self.conn).unwrap_or(true) || pla_core::sync::join::extraction_waits(&self.conn).unwrap_or(true) || !self.writes_memory() {
+            return;
+        }
+        match inbox::drain(&self.vault, &self.conn, (self.clock)(), crate::notify::ui_language(), &self.own_write()) {
+            Ok(written) => self.announce(written),
+            Err(e) => {
+                // a memory file cannot be read or written: the proposals wait, and it shows
+                self.status.last_error = Some(ue(e));
+                self.publish();
+            }
+        }
+    }
+
+    /// Tells the watcher that a memory file was written by PLA, not by the user.
+    fn own_write(&self) -> impl Fn(&str) {
+        let (own, root) = (self.self_writes.clone(), self.vault.root.clone());
+        move |rel: &str| {
+            if let (Some(own), Ok(text)) = (&own, std::fs::read_to_string(root.join(rel))) {
+                own.record_text(rel, &text);
+            }
+        }
+    }
+
+    /// The new memory lines are shown with their Undo.
+    fn announce(&mut self, written: Vec<pla_core::recall::Entry>) {
+        let items: Vec<AddedItem> = written.into_iter().map(|e| AddedItem { kind: "memory".into(), id: e.id, title: e.text }).collect();
+        if let (Some(listener), false) = (&self.on_added, items.is_empty()) {
+            self.status.added += items.len();
+            listener(&items);
+        }
+    }
+
+    fn memory_route(&self) -> MemoryRoute {
+        if self.writes_memory() {
+            return MemoryRoute::Write;
+        }
+        if !pla_core::sync::outbox::is_enabled(&self.conn).unwrap_or(true) {
+            return MemoryRoute::Propose; // turned off just now: `drain_inbox` writes it here
+        }
+        let level = self.device.clone().or_else(own_device).and_then(|d| writer_level(&self.conn, &self.vault.root, &d, (self.clock)()));
+        if level.is_some_and(|l| l >= inbox::READS_INBOX) {
+            MemoryRoute::Propose
+        } else {
+            MemoryRoute::Wait
+        }
+    }
+
     fn writes_memory(&self) -> bool {
-        match &self.memory_writer {
-            Some(writer) => writer(&self.conn),
-            None => writes_memory(&self.conn, &self.vault.root, (self.clock)()),
+        match (&self.memory_writer, &self.device) {
+            (Some(writer), _) => writer(&self.conn),
+            (None, Some(device)) => is_writer(&self.conn, &self.vault.root, device, (self.clock)()).unwrap_or(true),
+            (None, None) => writes_memory(&self.conn, &self.vault.root, (self.clock)()),
         }
     }
 
@@ -1249,10 +1327,11 @@ pub(crate) fn writes_memory(conn: &Connection, vault_root: &std::path::Path, now
     if !pla_core::sync::outbox::is_enabled(conn).unwrap_or(false) {
         return true;
     }
-    let Ok(device) = crate::commands::app_root().and_then(|root| pla_core::device::Device::load_or_create(&root).map_err(|e| e.to_string())) else {
-        return true;
-    };
-    pla_core::sync::writer::is_writer(conn, vault_root, &device, now).unwrap_or(true)
+    own_device().is_none_or(|device| is_writer(conn, vault_root, &device, now).unwrap_or(true))
+}
+
+fn own_device() -> Option<Device> {
+    Device::load_or_create(&crate::commands::app_root().ok()?).ok()
 }
 
 fn describe(conn: &Connection, item: &ItemRef) -> Option<AddedItem> {
@@ -2327,7 +2406,7 @@ mod tests {
         wait_for(&statuses, |s| !s.busy && s.queued == 0);
         handle.send(Command::Trim(TrimLevel::UiHidden));
         std::thread::sleep(Duration::from_millis(300));
-        assert_eq!(stops.load(Ordering::SeqCst), 0, "MODEL_IDLE_AFTER stops it within a minute");
+        assert_eq!(stops.load(Ordering::SeqCst), 0, "MODEL_IDLE_AFTER stops it later");
         handle.shutdown();
     }
 
@@ -2557,5 +2636,236 @@ mod tests {
         let items = r.added.recv_timeout(Duration::from_secs(10)).expect("an item");
         let id = pla_core::recall::parse(pla_core::recall::Role::About, &memory_file(&r.tmp))[0].id.clone();
         assert_eq!(items, [AddedItem { kind: "memory".into(), id, title: "Kahveyi sütsüz içer.".into() }]);
+    }
+
+    const PHONE: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+    const DESK: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+
+    fn device(id: &str, platform: &str) -> Device {
+        Device { id: id.into(), name: platform.into(), platform: platform.into() }
+    }
+
+    /// The phone's worker on a vault a desktop writes; sync is on and its first round ran.
+    struct Shared {
+        tmp: tempfile::TempDir,
+        data: std::path::PathBuf,
+        handle: WorkerHandle,
+        /// A second connection to the worker's pla.db.
+        db: Connection,
+        bodies: Arc<Mutex<Vec<serde_json::Value>>>,
+        added: std::sync::mpsc::Receiver<Vec<AddedItem>>,
+    }
+
+    fn shared(own: &str, platform: &str, with_model: bool, synced: bool) -> Shared {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        pla_core::sync::join::enable(&conn).unwrap();
+        for d in [device(PHONE, "android"), device(DESK, "linux")] {
+            pla_core::device::write_heartbeat(&vault.root, &d, Local::now().fixed_offset()).unwrap();
+        }
+        if synced {
+            pla_core::sync::cycle::run_once(&conn, &vault.root, own, 1_766_300_000_000).unwrap();
+        }
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let model = Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::clone(&bodies) };
+        let extractor = with_model.then(|| Box::new(model) as Box<dyn Extractor + Send>);
+        let (tx, added) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let handle = Worker::new(vault, conn, extractor, Box::new(|_| {}))
+            .with_device(Some(device(own, platform)))
+            .with_added_listener(Box::new(move |items| {
+                let _ = tx.lock().unwrap().send(items.to_vec());
+            }))
+            .spawn();
+        let db = pla_core::db::connect(&data.join("pla.db")).unwrap();
+        Shared { tmp, data, handle, db, bodies, added }
+    }
+
+    fn rows(db: &Connection, table: &str) -> i64 {
+        db.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0)).unwrap()
+    }
+
+    #[test]
+    fn a_device_that_is_not_the_writer_proposes_instead_of_writing() {
+        // MOB-MEM-001
+        let s = shared(PHONE, "android", true, true);
+        ask_topic(&s.handle, &s.data, "t1", COFFEE, true);
+        wait_until("the proposal", || rows(&s.db, "memory_inbox") == 1);
+        std::thread::sleep(Duration::from_millis(1500)); // a tick: the phone does not drain its own
+        assert_eq!((rows(&s.db, "memory_inbox"), rows(&s.db, "memory_turn")), (1, 0));
+        assert_eq!(memory_file(&s.tmp), "", "no file is written here");
+        assert!(s.added.try_recv().is_err(), "nothing to undo here");
+        let (_, changes) = inbox::waiting(&s.db).unwrap().remove(0);
+        assert!(matches!(&changes[..], [pla_core::recall::Change::Add(p)] if p.text == "Kahveyi sütsüz içer."), "{changes:?}");
+    }
+
+    #[test]
+    fn the_injected_writer_answer_is_enough_to_propose() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        let model = Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::default() };
+        let handle = Worker::new(vault, conn, Some(Box::new(model)), Box::new(|_| {})).with_memory_writer(Box::new(|_| false)).spawn();
+        ask_topic(&handle, &data, "t1", COFFEE, true);
+        let db = pla_core::db::connect(&data.join("pla.db")).unwrap();
+        wait_until("the proposal", || rows(&db, "memory_inbox") == 1);
+        assert_eq!(memory_file(&tmp), "");
+    }
+
+    #[test]
+    fn a_proposal_waits_for_a_writer_that_can_read_it() {
+        // an older PLA marks the unknown table as applied and never reads it again
+        let s = shared(PHONE, "android", true, true);
+        let beat = s.tmp.path().join(".pla/devices").join(format!("{DESK}.json"));
+        let new = std::fs::read_to_string(&beat).unwrap();
+        let mut old: serde_json::Value = serde_json::from_str(&new).unwrap();
+        old.as_object_mut().unwrap().remove("sync_level").expect("a level");
+        std::fs::write(&beat, old.to_string()).unwrap();
+        ask_topic(&s.handle, &s.data, "t1", COFFEE, true);
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!((rows(&s.db, "memory_inbox"), rows(&s.db, "memory_turn")), (0, 1), "the turn waits");
+        assert!(!s.bodies.lock().unwrap().iter().any(is_memory_request), "and costs no model call");
+        std::fs::write(&beat, new).unwrap(); // the desktop was updated
+        wait_until("the proposal", || rows(&s.db, "memory_inbox") == 1);
+        assert_eq!(rows(&s.db, "memory_turn"), 0);
+    }
+
+    fn coffee_proposal(db: &Connection) {
+        let change = pla_core::recall::Change::Add(pla_core::recall::Proposal {
+            text: "Kahveyi sütsüz içer.".into(),
+            topic: "kahve".into(),
+            role: pla_core::recall::Role::About,
+            person: None,
+            kind: pla_core::recall::Kind::Said,
+            source: None,
+        });
+        inbox::propose(db, &[change], Local::now().fixed_offset()).unwrap();
+    }
+
+    #[test]
+    fn the_writer_writes_what_the_phone_learned_without_a_model() {
+        let s = shared(DESK, "linux", false, true);
+        coffee_proposal(&s.db);
+        let items = s.added.recv_timeout(Duration::from_secs(10)).expect("announced like a line it learned itself");
+        let id = pla_core::recall::parse(pla_core::recall::Role::About, &memory_file(&s.tmp))[0].id.clone();
+        assert_eq!(items, [AddedItem { kind: "memory".into(), id, title: "Kahveyi sütsüz içer.".into() }]);
+        wait_until("the row's deletion", || rows(&s.db, "memory_inbox") == 0);
+    }
+
+    #[test]
+    fn the_writer_reads_the_other_logs_before_it_writes_a_proposal() {
+        let s = shared(DESK, "linux", false, false);
+        coffee_proposal(&s.db);
+        std::thread::sleep(Duration::from_millis(2500));
+        assert_eq!((rows(&s.db, "memory_inbox"), memory_file(&s.tmp).as_str()), (1, ""));
+    }
+
+    #[test]
+    fn a_turn_survives_a_restart() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join(".data");
+        let start = |quiet: Duration| {
+            let conn = open_databases(&data).unwrap().pla;
+            let model = Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::default() };
+            Worker::new(open_vault(tmp.path()).unwrap(), conn, Some(Box::new(model)), Box::new(|_| {})).with_conversation_quiet(quiet).spawn()
+        };
+        let first = start(Duration::from_secs(60));
+        ask_topic(&first, &data, "t1", COFFEE, true);
+        first.shutdown(); // Android ended PLA before the conversation went quiet
+        assert_eq!(memory_file(&tmp), "");
+        let second = start(Duration::ZERO);
+        wait_until("the memory line", || memory_file(&tmp).contains("Kahveyi sütsüz içer."));
+        second.shutdown();
+        assert_eq!(rows(&open_databases(&data).unwrap().pla, "memory_turn"), 0);
+    }
+
+    /// A `Rememberer` that goes down after `idle` without requests, as `ModelHost` does.
+    struct Idling {
+        inner: Rememberer,
+        idle: Duration,
+        last_used: Option<Instant>,
+        stopped: Arc<AtomicBool>,
+    }
+    impl Extractor for Idling {
+        fn extract_raw(&mut self, _: NaiveDate, _: &str) -> Result<String, LlmError> {
+            Ok(r#"{"items":[]}"#.to_owned())
+        }
+        fn is_running(&self) -> bool {
+            self.last_used.is_some()
+        }
+        fn tick(&mut self) {
+            if self.last_used.is_some_and(|t| t.elapsed() >= self.idle) {
+                self.last_used = None;
+                self.stopped.store(true, Ordering::SeqCst);
+            }
+        }
+        fn chat_model(&mut self) -> Option<&mut dyn pla_core::qa::ChatModel> {
+            Some(self)
+        }
+    }
+    impl pla_core::qa::ChatModel for Idling {
+        fn complete(&mut self, body: &serde_json::Value, cancel: &AtomicBool) -> Result<String, LlmError> {
+            let answer = self.inner.complete(body, cancel);
+            self.last_used = Some(Instant::now());
+            answer
+        }
+        fn stream(&mut self, body: &serde_json::Value, cancel: &AtomicBool, on: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
+            let answer = self.inner.stream(body, cancel, on);
+            self.last_used = Some(Instant::now());
+            answer
+        }
+    }
+
+    #[test]
+    fn the_memory_step_runs_before_the_idle_model_stops() {
+        // the phone's own times, twelve times as fast (the tick stays a second)
+        let (quiet, idle) = (PHONE_CONVERSATION_QUIET / 12, PHONE_MODEL_IDLE_AFTER / 12);
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        let stopped = Arc::new(AtomicBool::new(false));
+        let inner = Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::default() };
+        let model = Idling { inner, idle, last_used: None, stopped: Arc::clone(&stopped) };
+        let handle = Worker::new(vault, conn, Some(Box::new(model)), Box::new(|_| {})).with_conversation_quiet(quiet).spawn();
+        ask_topic(&handle, &data, "t1", COFFEE, true);
+        wait_until("the memory line or the model's stop", || stopped.load(Ordering::SeqCst) || memory_file(&tmp).contains("Kahveyi sütsüz içer."));
+        assert!(!stopped.load(Ordering::SeqCst), "the model went down first");
+    }
+
+    #[test]
+    fn on_the_phone_a_left_over_turn_waits_when_the_panel_opens() {
+        // the prompt just read ahead stays in the model's cache for the question about to come
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        let turn = Turn {
+            turn_id: "t0".into(),
+            question: COFFEE.into(),
+            answer: "Tamam.".into(),
+            tools: Vec::new(),
+            created_at: Local::now().to_rfc3339(),
+            status: "done".into(),
+            new_topic: true,
+        };
+        qa::save_turn(&conn, &turn).unwrap();
+        inbox::queue_turn(&conn, "t0", None, Local::now().fixed_offset()).unwrap();
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let model = Idling {
+            inner: Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::clone(&bodies) },
+            idle: Duration::from_secs(60),
+            last_used: None, // off until the panel opens
+            stopped: Arc::default(),
+        };
+        let handle = Worker::new(vault, conn, Some(Box::new(model)), Box::new(|_| {})).with_conversation_quiet(Duration::from_millis(2500)).spawn();
+        handle.warm(data.join("cache.db"));
+        wait_until("the read-ahead", || !bodies.lock().unwrap().is_empty());
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(!bodies.lock().unwrap().iter().any(is_memory_request), "not right after the read-ahead");
+        wait_until("the memory step", || bodies.lock().unwrap().iter().any(is_memory_request));
     }
 }

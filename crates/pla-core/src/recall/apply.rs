@@ -10,6 +10,7 @@ use std::path::Path;
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
 
 use crate::fs_atomic::write_atomic;
 use crate::index;
@@ -28,7 +29,9 @@ pub const SOURCE_DELETED: &str = "source deleted";
 /// How often a write is rebuilt because a file changed under it before PLA gives up.
 const ATTEMPTS: usize = 3;
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// Also the form a proposal travels in between devices (`inbox`): renaming a field or a variant
+/// needs a new `device::SYNC_LEVEL`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposal {
     pub text: String,
     pub topic: String,
@@ -40,7 +43,8 @@ pub struct Proposal {
     pub source: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Change {
     Add(Proposal),
     Forget { topic: String, reason: String },

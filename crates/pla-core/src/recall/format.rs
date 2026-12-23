@@ -5,12 +5,14 @@
 //! A line without a valid comment is the user's own (`Manual`) and is never changed automatically.
 
 use chrono::{Datelike, NaiveDate};
+use serde::{Deserialize, Serialize};
 
 use crate::index;
 use crate::lang::Lang;
 use crate::util::content_hash;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     /// Said by the user (`söz`).
     Said,
@@ -20,7 +22,8 @@ pub enum Kind {
     Manual,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Role {
     About,
     Rules,
