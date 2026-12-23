@@ -11,7 +11,8 @@ html[data-shell="mobile"] .dialog {
   max-width: none; max-height: none; border-radius: 0; border: 0; overflow-y: auto;
 }
 html[data-shell="mobile"] .dialog footer { flex-wrap: wrap; }
-html[data-shell="mobile"] .dialog footer .btn { white-space: normal; }
+html[data-shell="mobile"] .dialog footer .btn,
+html[data-shell="mobile"] .banner .actions .btn { white-space: normal; }
 
 /* a banner's buttons go under its text where both do not fit; the close button stays beside it */
 html[data-shell="mobile"] .banner { flex-wrap: wrap; }
