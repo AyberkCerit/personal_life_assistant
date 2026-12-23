@@ -44,7 +44,7 @@ pub fn extract_block(source: &Source<'_>, ask: &mut dyn FnMut(&str) -> Result<St
     let whole = Reading::of(&ask(block)?, block, source);
     let (lines, joint) = parts(block);
     if whole.complete || lines.len() < 2 {
-        let more = !whole.complete && whole.unreadable.is_none();
+        let more = whole.may_hold_more();
         return Ok(Found { extraction: RawExtraction { items: whole.items }, unreadable: whole.unreadable, more });
     }
     let opens = opens_a_list(&lines, &whole, block);
@@ -58,8 +58,8 @@ pub fn extract_block(source: &Source<'_>, ask: &mut dyn FnMut(&str) -> Result<St
             }
         }
     } else {
+        // asked about already: its lines are next
         read.push((Piece { heading: None, lines: lines.clone() }, whole.clone()));
-        // asked about already
     }
     let mut found = Found::default();
     let mut items = Vec::new();
@@ -89,7 +89,7 @@ pub fn extract_block(source: &Source<'_>, ask: &mut dyn FnMut(&str) -> Result<St
 impl Found {
     /// What cannot be asked for in smaller pieces any more.
     fn note_the_rest(&mut self, line: Reading) {
-        self.more |= !line.complete && line.unreadable.is_none();
+        self.more |= line.may_hold_more();
         self.unreadable = self.unreadable.take().or(line.unreadable);
     }
 }
@@ -112,6 +112,11 @@ impl Reading {
             }
             Err(e) => Self { items: Vec::new(), complete: false, unreadable: Some(Unreadable { answer: answer.to_owned(), reason: e.to_string() }) },
         }
+    }
+
+    /// Of a text that cannot be made smaller. A plan or a program the guard emptied holds no tasks.
+    fn may_hold_more(&self) -> bool {
+        !self.complete && !self.items.is_empty()
     }
 }
 
@@ -635,6 +640,9 @@ mod tests {
         let (found, asked) = read_with(&block, &|text| if text.lines().count() > 5 { full.clone() } else { set.into() });
         assert!(found.extraction.items.is_empty(), "{found:?}");
         assert_eq!(asked.len(), 4);
+        // one sentence of a plan fills the answer and gives nothing: Review has nothing to say
+        let (found, _) = read_with("Antrenman planı squat, bench, deadlift, row ve press 5x5", &|_| full.clone());
+        assert_eq!(found, Found::default());
     }
 
     #[test]
