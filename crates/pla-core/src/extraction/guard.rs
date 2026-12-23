@@ -321,6 +321,16 @@ pub(super) fn share_a_word(a: &str, b: &str) -> bool {
     words(a).iter().any(|w| !is_number(w) && spelled(w).is_none() && b.contains(w))
 }
 
+/// Whether every word of the shorter title begins like one of the longer: "Berber randevusu" and
+/// "Berberden randevu al". Not "Süt al" and "Ekmek al", two plans of one line.
+pub(super) fn is_in_other_words(a: &str, b: &str) -> bool {
+    let (a, b) = (words(a), words(b));
+    let (few, many) = if a.len() <= b.len() { (a, b) } else { (b, a) };
+    let stem = |w: &str| w.chars().take(5).collect::<String>();
+    let alike = |x: &str, y: &str| x == y || !is_number(x) && !is_number(y) && (stem(x).starts_with(&stem(y)) || stem(y).starts_with(&stem(x)));
+    !few.is_empty() && few.iter().all(|x| many.iter().any(|y| alike(x, y)))
+}
+
 /// The hours spelled out: "akşam yedide", "sekiz buçukta", "on dörtte", "at seven", "half past six".
 /// "Bir" is also "a" and "on" is English too, so those two need a clock word beside them.
 fn hours_in_words(w: &[String]) -> Vec<u32> {

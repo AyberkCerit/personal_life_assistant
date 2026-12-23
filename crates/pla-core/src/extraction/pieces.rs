@@ -3,7 +3,7 @@
 //! answer is full or cut off is read again in smaller pieces. They only add to that answer: the
 //! whole block shows a line's day ("Dün antrenman yaptım" above it), and a piece may not.
 
-use super::guard::{amounts, guard, is_only_a_day, names_a_day, sentence_of, sentences_whole, share_a_word, Source};
+use super::guard::{amounts, guard, is_in_other_words, is_only_a_day, names_a_day, sentence_of, sentences_whole, share_a_word, Source};
 use super::{canonical_value, max_items, parse_extraction, ItemType, RawExtraction, RawItem, RawMetric, Unit, ValidationSettings};
 use crate::llm::LlmError;
 
@@ -156,13 +156,15 @@ type Alike<'a> = &'a dyn Fn(&RawItem, &RawItem) -> bool;
 fn completed(mut own: Vec<RawItem>, mut given: Vec<RawItem>, block: &str) -> Vec<RawItem> {
     let line = |i: &RawItem| Some(sentence_of(block, name(i).unwrap_or_default())).filter(|s| s.len() < block.len());
     let on_one_line = |a: &RawItem, b: &RawItem| line(a).is_some() && line(a) == line(b);
-    let same: [Alike<'_>; 5] = [
+    let same: [Alike<'_>; 4] = [
         &|a, b| same_item(a, b) && a.when == b.when,
         &|a, b| same_item(a, b),
         &|a, b| name(a).is_some() && key(a) == key(b),
-        // the same in other words, as alike as `apply_block_items` wants it: "bench" is "bench press"
-        &|a, b| (if a.kind == ItemType::Metric { amount(a) == amount(b) } else { on_one_line(a, b) }) && strsim::jaro_winkler(&key(a), &key(b)) >= 0.8,
-        &|a, b| on_one_line(a, b) && a.kind != ItemType::Metric,
+        // the same in other words: "Raporu yaz" on the line of "Rapor yaz", "bench" with the sets of "bench press"
+        &|a, b| match a.kind {
+            ItemType::Metric => amount(a) == amount(b) && strsim::jaro_winkler(&key(a), &key(b)) >= 0.8, // as `apply_block_items`
+            _ => on_one_line(a, b) && is_in_other_words(&key(a), &key(b)),
+        },
     ];
     let mut stands = vec![false; own.len()];
     for same in same {
@@ -535,6 +537,33 @@ mod tests {
         assert_eq!(read(&format!("2 litre su içtim\n7 saat uyudum\n{}", numbered(5))), 2);
         // in a repeated heading, whose words say litres
         assert_eq!(read(&format!("Bugün 2 litre su içtim, yapılacaklar:\n{}", numbered(7))), 1);
+    }
+
+    #[test]
+    fn two_plans_on_one_line_are_two() {
+        // second review of Task 2, N4: the whole block gave one of them, the piece the other
+        for (line, one, other) in [
+            ("Süt al ve Ali'yi ara", "Süt al", "Ali'yi ara"),
+            ("Süt al ve ekmek al", "Süt al", "Ekmek al"),
+            ("Call Bob and call Ann", "Call Bob", "Call Ann"),
+            ("Kargoyu gönder, faturayı gönder", "Kargoyu gönder", "Faturayı gönder"),
+        ] {
+            let (found, _) =
+                read_with(&format!("{line}\n{}", numbered(6)), &|text| tasks(&text.replace(line, if text.lines().count() > 4 { one } else { other })));
+            let all = titles(&found);
+            assert!(all.len() == 8 && all.contains(&one) && all.contains(&other), "{all:?}");
+        }
+        // one plan in other words is one
+        for (line, one, other) in [
+            ("Fatura öde", "Faturayı öde", "Fatura öde"),
+            ("Berberden randevu alınacak", "Berberden randevu al", "Berber randevusu"),
+            ("Rapor yazılacak", "Rapor yaz", "Raporu yaz"),
+            ("Dişçi randevusu", "Dişçi", "Dişçi randevusu"),
+        ] {
+            let (found, _) =
+                read_with(&format!("{line}\n{}", numbered(6)), &|text| tasks(&text.replace(line, if text.lines().count() > 4 { one } else { other })));
+            assert_eq!((titles(&found).len(), titles(&found)[0]), (7, one), "{:?}", titles(&found));
+        }
     }
 
     #[test]
