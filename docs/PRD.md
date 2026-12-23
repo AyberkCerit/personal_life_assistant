@@ -137,7 +137,7 @@ Uygulama **isteğe bağlı yükleme** (on-demand load) stratejisiyle çalışır
 | Metrik | Hedef | Not |
 |---|---|---|
 | Boşta RAM | ≤ 150 MB | Tauri + Rust + WebView2 süreçlerinin toplamı; ölçümle doğrulanacak. |
-| Aktif çıkarım RAM | LLM ≤ 2 GB; embedding modeli ≤ 300 MB | Soru-cevap sırasında ikisi birlikte yüklüdür: toplam ≤ 2.3 GB. Ölçüt: süreç çalışma belleği (working set) tepe değeri. F1: Gemma 4 E2B Q3_K_M 1,85 GB (özel 0,77 GB), bağlam 2048. |
+| Aktif çıkarım RAM | LLM ≤ 2 GB; embedding modeli ≤ 300 MB | Soru-cevap sırasında ikisi birlikte yüklüdür: toplam ≤ 2.3 GB. Ölçüt: tepe değer. Dil modelinin 2 GB'ına belleğe eşlenen model dosyası sayılmaz; dosya destekli sayfalar dışındaki yerleşik bellek ölçülür (Linux ve Android'de `RssAnon`, Windows'ta özel çalışma belleği). F1, çalışma belleği (working set) olarak: Gemma 4 E2B Q3_K_M 1,85 GB (özel 0,77 GB), bağlam 2048. |
 | LLM soğuk yükleme | ≤ 5 sn (SSD) | |
 | Çıkarım (bir not, toplu) | ≤ 10 sn (yalnız CPU) | Arka planda; kullanıcıyı bloklamaz. |
 | Soru-cevap ilk token | ≤ 5 sn soğuk, ≤ 2 sn sıcak | Soru embedding'i süreç içinde, yüklemesiz. |

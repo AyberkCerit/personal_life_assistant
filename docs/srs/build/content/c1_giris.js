@@ -54,7 +54,7 @@ module.exports = [
   { t: "h3", x: "Temel hedefler (ölçülebilir)" },
   { t: "tbl", cap: "MVP hedefleri", head: ["#", "Hedef", "Ölçüt"], w: [6, 44, 50], rows: [
     ["H1", "Çıkarım kalitesi", "Değerlendirme setinde Rust doğrulamasını geçme ≥ %95; tür, göreli zaman ve metrik alanlarında doğruluk ≥ %85 (Türkçe ve İngilizce ayrı ayrı)."],
-    ["H2", "Kaynak kullanımı", "Boşta ≤ 150 MB RAM; yapay zekâ işi sırasında dil modeli ≤ 2 GB, embedding modeli ≤ 300 MB."],
+    ["H2", "Kaynak kullanımı", "Boşta ≤ 150 MB RAM; yapay zekâ işi sırasında dil modeli ≤ 2 GB (belleğe eşlenen model dosyası sayılmaz; dosya destekli sayfalar dışındaki yerleşik bellek ölçülür: Linux ve Android'de `RssAnon`, Windows'ta özel çalışma belleği), embedding modeli ≤ 300 MB."],
     ["H3", "Veri güvenliği", "Hiçbir otomatik işlem kullanıcı verisini silmez; vault klasörünün kopyasından görevler ve metrikler dahil tam geri yükleme yapılabilir."],
     ["H4", "Güvenilirlik", "Uygulama kapalıyken kaçırılan haftalık rapor ve hatırlatıcılar sonraki açılışta telafi edilir."],
     ["H5", "Kullanım", "Geliştirici uygulamayı 4 hafta boyunca günlük asıl not ve görev aracı olarak kullanır."],
