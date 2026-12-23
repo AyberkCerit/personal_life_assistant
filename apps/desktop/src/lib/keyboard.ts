@@ -15,6 +15,14 @@ export function shortOfRoom(keyboard: boolean, viewportHeight: number): boolean 
   return keyboard && viewportHeight < 300;
 }
 
+/** The heights of the page and of the note's text in it. */
+export interface Room { page: number; editor: number }
+
+/** Whether the keyboard, or what came with it, took room since `before`: the cursor may be under it now. */
+export function tookRoom(before: Room, now: Room): boolean {
+  return now.page < before.page || now.editor < before.editor;
+}
+
 /**
  * Remembers the tallest height per width, so turning the phone starts over. Turned with the
  * keyboard open, the new full height has not been seen yet: it is the width the phone had before.

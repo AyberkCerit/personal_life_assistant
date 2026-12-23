@@ -15,6 +15,7 @@
   import { NoteSession } from "./triggers";
   import { revealRange } from "./tasks";
   import { completionQuery, linkAt, linkRest, tappedLink } from "./links";
+  import { tookRoom, type Room } from "./keyboard";
   import { autocompletion, startCompletion, type CompletionContext } from "@codemirror/autocomplete";
   import { applyMd, diff, type MdAction } from "./mdToolbar";
   import { keymap } from "@codemirror/view";
@@ -44,7 +45,7 @@
     reveal?: string | null;
     /** The phone's quick capture (MOB-CAP-002): the cursor at the end of the note, keyboard open. */
     atEnd?: boolean;
-    /** The phone shell: a tap opens a wikilink. */
+    /** The phone shell: a tap opens a wikilink, and the cursor stays above the keyboard. */
     phone?: boolean;
     onSavedCopy: (rel: string) => void;
     /** FR-EDT-008: Ctrl+click or Ctrl+Enter on a wikilink, a tap on the phone. */
@@ -270,8 +271,26 @@
     if (action === "link" && from === to) startCompletion(view); // `[[` typed: offer the notes
   }
 
+  /**
+   * MOB-UI-002: the keyboard comes up after the cursor was placed (quick capture, a source line) and
+   * covers it. When the text loses room, the cursor or the selected block is scrolled back into it.
+   * Only a scroll: the text, the selection and a word being composed are not touched.
+   */
+  function keepCursorInSight(editor: HTMLElement): () => void {
+    const measure = (): Room => ({ page: window.innerHeight, editor: editor.clientHeight });
+    let room = measure();
+    const watch = new ResizeObserver(() => {
+      const before = room;
+      room = measure();
+      if (view?.hasFocus && tookRoom(before, room)) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main) });
+    });
+    watch.observe(editor);
+    return () => watch.disconnect();
+  }
+
   onMount(() => {
     load().catch((e) => (error = failure(e)));
+    const stopWatching = phone ? keepCursorInSight(host!) : null;
     const unChanged = api.onNoteChanged((changed) => {
       if (changed !== path || !doc) return;
       if (doc.externalChange() === "reload") void load(true); // clean: show the outside version at once
@@ -279,6 +298,7 @@
     return () => {
       destroyed = true;
       clearTimeout(metaTimer);
+      stopWatching?.();
       view?.destroy();
       images.dispose();
       void unChanged.then((f) => f());

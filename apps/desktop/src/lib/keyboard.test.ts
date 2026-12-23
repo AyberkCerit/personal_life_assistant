@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KeyboardWatch, keyboardOpen, shortOfRoom } from "./keyboard";
+import { KeyboardWatch, keyboardOpen, shortOfRoom, tookRoom } from "./keyboard";
 
 describe("keyboardOpen", () => {
   it("keyboard_is_open_when_the_viewport_shrinks_by_150px", () => {
@@ -46,5 +46,19 @@ describe("shortOfRoom", () => {
 
   it("never hides the way around a small window without a keyboard", () => {
     expect(shortOfRoom(false, 280)).toBe(false);
+  });
+});
+
+describe("tookRoom", () => {
+  const upright = { page: 832, editor: 400 };
+  it("says when the keyboard or the strip took room from the text (user test O11)", () => {
+    expect(tookRoom(upright, { page: 473, editor: 90 })).toBe(true);
+    expect(tookRoom({ page: 473, editor: 139 }, { page: 473, editor: 91 })).toBe(true); // the strip
+    expect(tookRoom({ page: 384, editor: 41 }, { page: 160, editor: 81 })).toBe(true); // on its side, the bars made way
+  });
+
+  it("lets the text rest when room comes back or nothing changed", () => {
+    expect(tookRoom({ page: 473, editor: 90 }, upright)).toBe(false);
+    expect(tookRoom(upright, upright)).toBe(false);
   });
 });
