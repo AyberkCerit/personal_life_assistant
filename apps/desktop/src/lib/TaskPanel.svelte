@@ -3,7 +3,7 @@
   import ErrorBanner from "./ui/ErrorBanner.svelte";
   import { api, type ReviewItem, type Routine, type Task, type TaskInput } from "./api";
   import { onMount } from "svelte";
-  import { filterByOrigin, groupTasks, msUntilNextDay, reviewReason, taskError, todayIso, type OriginFilter, type TaskList } from "./tasks";
+  import { filterByOrigin, groupTasks, isMetricReview, msUntilNextDay, reviewReason, taskError, todayIso, type OriginFilter, type TaskList } from "./tasks";
   import RoutineList from "./RoutineList.svelte";
   import { routineError } from "./routines";
   import TaskRow from "./TaskRow.svelte";
@@ -237,7 +237,7 @@
               </div>
             </form>
           {:else}
-            <p class="hint">{t("review.metricHint")}</p>
+            {#if isMetricReview(item)}<p class="hint">{t("review.metricHint")}</p>{/if}
             <div class="actions"><Button variant="quiet" onclick={() => void run(() => api.rejectReview(item.review_id))}>{t("review.reject")}</Button></div>
           {/if}
           {#if item.note_path}

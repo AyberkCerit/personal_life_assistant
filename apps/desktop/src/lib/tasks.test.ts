@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aiMark, reviewReason, taskError, dayLabel, filterByOrigin, groupTasks, isOverdue, isReminder, msUntilNextDay, reminderWhen, revealRange, todayIso, type Labels, type Task } from "./tasks";
+import { aiMark, isMetricReview, reviewReason, taskError, dayLabel, filterByOrigin, groupTasks, isOverdue, isReminder, msUntilNextDay, reminderWhen, revealRange, todayIso, type Labels, type Task } from "./tasks";
 
 const L: Labels = { today: "Bugün", tomorrow: "Yarın", noDate: "Tarihsiz", overdue: "Gecikmiş" };
 const TODAY = "2026-10-06";
@@ -91,6 +91,15 @@ describe("review reasons", () => {
     expect(reviewReason("task or reminder without a title")).toBe("review.reason.no_title");
     expect(reviewReason("metric without a value")).toBe("review.reason.incomplete");
     expect(reviewReason("EOF while parsing a value at line 1 column 20")).toBe("review.reason.unreadable");
+    expect(reviewReason("this paragraph may hold more tasks than were found")).toBe("review.reason.may_hold_more");
+  });
+  it("say that measurements can only be dismissed for a measurement alone", () => {
+    // review of user test finding Y10: "Metrics can only be dismissed" stood under a paragraph's problem
+    expect(isMetricReview({ payload_json: '{"type":"metric","metric":{"kind":"sleep","value":30}}' })).toBe(true);
+    expect(isMetricReview({ payload_json: '{"type":"task","title":"Spor"}' })).toBe(false);
+    expect(isMetricReview({ payload_json: '{"problem":"this paragraph may hold more tasks than were found"}' })).toBe(false);
+    expect(isMetricReview({ payload_json: '{"raw_answer":"{"}' })).toBe(false);
+    expect(isMetricReview({ payload_json: "{" })).toBe(false);
   });
 });
 

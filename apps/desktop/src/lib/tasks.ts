@@ -124,6 +124,7 @@ export function taskError(err: string): { key: Key; detail: string } {
 const REVIEW_REASONS: [RegExp, Key][] = [
   [/^reminder without a date$/, "review.reason.no_date"],
   [/^block too long for the model$/, "review.reason.too_long"],
+  [/^this paragraph may hold more tasks/, "review.reason.may_hold_more"],
   [/^(llama-server |unexpected response from llama-server)/, "review.reason.model"],
   [/is outside its plausible range$/, "review.reason.out_of_range"],
   [/^(invalid time|invalid calendar date|day offset out of range|more than one of day_offset)/, "review.reason.bad_date"],
@@ -134,6 +135,15 @@ const REVIEW_REASONS: [RegExp, Key][] = [
 
 export function reviewReason(reason: string): Key {
   return REVIEW_REASONS.find(([pattern]) => pattern.test(reason))?.[1] ?? "review.reason.unreadable";
+}
+
+/** Whether the entry is a measurement; a paragraph's own problem ({"problem": …}) is none. */
+export function isMetricReview(item: { payload_json: string }): boolean {
+  try {
+    return (JSON.parse(item.payload_json) as { type?: string }).type === "metric";
+  } catch {
+    return false;
+  }
 }
 
 export function isReminder(task: Task): boolean {
