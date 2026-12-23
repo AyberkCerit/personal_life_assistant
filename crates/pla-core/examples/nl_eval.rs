@@ -308,6 +308,9 @@ fn extraction_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, 
             fails.push(format!("has a {kind} item"));
         }
     }
+    if let Some(count) = want["count"].as_u64().filter(|n| *n != shown.len() as u64) {
+        fails.push(format!("{} items, wanted {count}", shown.len()));
+    }
     for w in want["items"].as_array().cloned().unwrap_or_default() {
         let found = shown.iter().any(|got| {
             w.as_object().unwrap().iter().all(|(k, v)| match (k.as_str(), v) {
