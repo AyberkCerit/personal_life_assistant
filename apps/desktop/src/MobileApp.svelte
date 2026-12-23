@@ -717,7 +717,7 @@
     />
     <div class="banners">
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
-      {#if error}<ErrorBanner {error} />{/if}
+      {#if error}<ErrorBanner {error} onClose={() => (error = null)} />{/if}
       {#if otherDevices.length > 0}<OtherDeviceBanner devices={otherDevices} busy={answeringOtherDevice} onAnswer={(n) => void answerOtherDevice(n)} onSync={() => void syncFromBanner()} />{/if}
       {#if alarmCard}<AlarmPermission ask={alarmCard} busy={answeringAlarm} onAllow={() => void answerAlarm(true)} onLater={() => void answerAlarm(false)} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}

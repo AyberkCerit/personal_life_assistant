@@ -571,7 +571,7 @@
       <ModelBanner queued={status.queued} forceOpen={showModel} onOpened={() => (showModel = false)} />
       <MemoryBanner languageModel={status.model !== "not_installed"} />
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
-      {#if error}<ErrorBanner {error} />{/if}
+      {#if error}<ErrorBanner {error} onClose={() => (error = null)} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
       {#if center === "metrics"}
         <MetricsView

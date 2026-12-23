@@ -1,7 +1,10 @@
 <script lang="ts">
   import type { Component, Snippet } from "svelte";
   import { slide } from "svelte/transition";
+  import X from "@lucide/svelte/icons/x";
   import Icon from "./Icon.svelte";
+  import IconButton from "./IconButton.svelte";
+  import { t } from "../i18n";
   import { BASE, motion } from "./motion";
 
   let {
@@ -11,6 +14,7 @@
     label,
     children,
     actions,
+    onClose,
   }: {
     kind: "reminder" | "warning" | "danger";
     icon: Component<any>;
@@ -18,6 +22,8 @@
     label?: string;
     children: Snippet;
     actions?: Snippet;
+    /** Shows a close button: for a message that stays until the user has read it. */
+    onClose?: () => void;
   } = $props();
 </script>
 
@@ -25,6 +31,7 @@
   <span class="lead"><Icon {icon} size="md" /></span>
   <div class="body">{@render children()}</div>
   {#if actions}<div class="actions">{@render actions()}</div>{/if}
+  {#if onClose}<IconButton icon={X} label={t("banner.close")} onclick={onClose} />{/if}
 </section>
 
 <style>
