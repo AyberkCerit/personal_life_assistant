@@ -463,7 +463,7 @@ mod tests {
         let conn = open_databases(&data).unwrap().pla;
         add(&conn, "Dişçi");
         backup(&conn, &vault, d("2026-10-05"), None).unwrap();
-        let offer = crate::recovery::RestoreOffer { backup: Some("pla-2026-10-05.db".into()), damaged: false };
+        let offer = crate::recovery::RestoreOffer { backup: Some("pla-2026-10-05.db".into()), damaged: false, other_device: None };
         std::fs::write(data.join("pla.restore-offer"), serde_json::to_string(&offer).unwrap()).unwrap();
         let empty = open_databases(&tmp.path().join("empty")).unwrap().pla;
         drop(empty);

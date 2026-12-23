@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
+import { render } from "svelte/server";
+import RestoreDialog from "./RestoreDialog.svelte";
 import { SECTIONS, WEEKDAYS, attempt, backupDay, backupLine, describeError, longDay, memoryCardShown, offerText, reportLine, settingsError, trapIndex, notifySection } from "./settings";
-import { errorText } from "./i18n";
+import { errorText, lang, setLang } from "./i18n";
 
 describe("settings screen", () => {
   it("has the seven sections of FR-SET-011 in order", () => {
@@ -97,10 +99,33 @@ describe("restore (FR-BKP-004/005/008, FR-LOG-007)", () => {
     expect(backupDay("benim.db")).toBeNull();
   });
 
+  const offer = { backup: "pla-2026-10-05.db", damaged: false, other_device: null };
+
   it("says why a backup is offered", () => {
-    expect(offerText({ backup: "pla-2026-10-05.db", damaged: false })).toEqual({ key: "restore.missing", day: "2026-10-05", canRestore: true });
-    expect(offerText({ backup: "pla-2026-10-05.db", damaged: true })).toEqual({ key: "restore.damaged", day: "2026-10-05", canRestore: true });
-    expect(offerText({ backup: null, damaged: true })).toEqual({ key: "restore.damagedNone", day: "", canRestore: false });
+    expect(offerText(offer)).toEqual({ key: "restore.missing", day: "2026-10-05", canRestore: true, warning: null });
+    expect(offerText({ ...offer, damaged: true })).toEqual({ key: "restore.damaged", day: "2026-10-05", canRestore: true, warning: null });
+    expect(offerText({ ...offer, backup: null, damaged: true })).toEqual({ key: "restore.damagedNone", day: "", canRestore: false, warning: null });
+  });
+
+  it("warns when the backup is from a device that may still be in use (MOB-SYN-007)", () => {
+    // user test finding B-04
+    const of = (name: string) => offerText({ ...offer, other_device: { name, last_seen: "2026-10-04" } });
+    expect(of("Ofis PC")).toMatchObject({ key: "restore.missing", canRestore: true, warning: { key: "restore.otherDevice", name: "Ofis PC", day: "2026-10-04" } });
+    expect(of("").warning?.key).toBe("restore.otherDevice.unknown");
+  });
+
+  it("the dialog says the warning before its buttons, and restoring is not the main one then", () => {
+    const before = lang;
+    setLang("tr");
+    const shown = (other_device: { name: string; last_seen: string } | null) => render(RestoreDialog, { props: { offer: { ...offer, other_device }, onDone: () => {}, onBeforeRestore: async () => {} } }).body;
+    const main = (html: string) => /class="btn primary[^>]*>(?:<!--.*?-->|\s)*([^<]+)/.exec(html)?.[1].trim();
+    const warned = shown({ name: "Ofis PC", last_seen: "2026-10-04" });
+    expect(warned).toMatch(/Ofis PC.*4 Ekim 2026.*eşitlemeyi aç.*<footer/s);
+    expect(main(warned)).toBe("Boş başla");
+    expect(warned).toContain("Geri yükle<");
+    expect(main(shown(null))).toBe("Geri yükle");
+    expect(shown(null)).not.toContain("eşitlemeyi aç");
+    setLang(before);
   });
 });
 

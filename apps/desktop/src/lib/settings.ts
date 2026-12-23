@@ -91,8 +91,11 @@ export function describeError(e: unknown): string | Failure {
   return tf(key, { path, reason: reasonKey ? t(reasonKey) : reason });
 }
 
-/** What the vault offers when it opens (FR-BKP-004/008, FR-LOG-007). */
-export interface RestoreOffer { backup: string | null; damaged: boolean }
+/**
+ * What the vault offers when it opens (FR-BKP-004/008, FR-LOG-007). `other_device`: the backup is from a device that may
+ * still be in use on this vault (MOB-SYN-007); its name can be empty, `last_seen` is a day (`YYYY-MM-DD`).
+ */
+export interface RestoreOffer { backup: string | null; damaged: boolean; other_device: { name: string; last_seen: string } | null }
 
 /** The day a backup was taken, from its name `pla-<device>-<YYYY-MM-DD>.db` (`pla-<YYYY-MM-DD>.db` before 0.2). */
 export function backupDay(name: string): string | null {
@@ -100,9 +103,11 @@ export function backupDay(name: string): string | null {
   return m ? m[1] : null;
 }
 
-/** The restore dialog's message: no data here, or data damaged by an unclean stop. */
-export function offerText(offer: RestoreOffer): { key: Key; day: string; canRestore: boolean } {
+/** The restore dialog's message: no data here, or data damaged by an unclean stop; and the warning about another device. */
+export function offerText(offer: RestoreOffer): { key: Key; day: string; canRestore: boolean; warning: { key: Key; name: string; day: string } | null } {
   const day = offer.backup ? (backupDay(offer.backup) ?? "") : "";
-  if (!offer.damaged) return { key: "restore.missing", day, canRestore: true };
-  return offer.backup ? { key: "restore.damaged", day, canRestore: true } : { key: "restore.damagedNone", day: "", canRestore: false };
+  const other = offer.other_device;
+  const warning = other && { key: (other.name ? "restore.otherDevice" : "restore.otherDevice.unknown") as Key, name: other.name, day: other.last_seen };
+  if (!offer.damaged) return { key: "restore.missing", day, canRestore: true, warning };
+  return offer.backup ? { key: "restore.damaged", day, canRestore: true, warning } : { key: "restore.damagedNone", day: "", canRestore: false, warning: null };
 }
