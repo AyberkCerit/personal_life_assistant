@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RecoveredBanner from "./RecoveredBanner.svelte";
   import { failure, type Failure } from "./i18n";
   import ErrorBanner from "./ui/ErrorBanner.svelte";
   import { onMount, tick, untrack } from "svelte";
@@ -19,7 +20,14 @@
   import Logo from "./ui/Logo.svelte";
 
   // Progress lives in App so a language switch (which re-mounts this component) keeps it.
-  let { progress = $bindable(), onLang, onFinish }: { progress: Progress; onLang: (l: Lang) => void; onFinish: (v: VaultInfo) => void } = $props();
+  let { progress = $bindable(), onLang, onFinish, recovered = false, onDismiss = () => {} }: {
+    progress: Progress;
+    onLang: (l: Lang) => void;
+    onFinish: (v: VaultInfo) => void;
+    /** The settings file was broken and set aside (FR-SET-018). */
+    recovered?: boolean;
+    onDismiss?: () => void;
+  } = $props();
 
   let heading: HTMLHeadingElement | undefined = $state();
   // The advice and the path it was worked out for; while typing it is stale and hidden, and the
@@ -142,6 +150,8 @@
     </ol>
     <p class="step">{tf("wizard.step", { n: STEPS.indexOf(progress.step) + 1 })}</p>
   </header>
+
+  {#if recovered}<RecoveredBanner onClose={onDismiss} />{/if}
 
   {#if progress.step === "language"}
     <h1 bind:this={heading} tabindex="-1">{t("wizard.language.title")}</h1>

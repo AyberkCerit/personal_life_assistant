@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RecoveredBanner from "../RecoveredBanner.svelte";
   // The phone's first-run wizard (mobile plan Task 2.4): language → storage → folder name → done.
   // The desktop wizard does not fit a phone (a centred column in a window that never scrolls, a
   // folder path to type, a model step the phone has no use for in M2), so the phone has its own,
@@ -19,12 +20,15 @@
   import ErrorBanner from "../ui/ErrorBanner.svelte";
   import Logo from "../ui/Logo.svelte";
 
-  let { progress = $bindable(), onLang, onFinish, onCancel }: {
+  let { progress = $bindable(), onLang, onFinish, onCancel, recovered = false, onDismiss = () => {} }: {
     progress: MobileProgress;
     onLang: (l: Lang) => void;
     onFinish: (v: VaultInfo) => void;
     /** Opened from the settings: Back from the first step returns to the open vault (Y7). */
     onCancel?: () => void;
+    /** The settings file was broken and set aside (FR-SET-018). */
+    recovered?: boolean;
+    onDismiss?: () => void;
   } = $props();
 
   let heading: HTMLHeadingElement | undefined = $state();
@@ -160,6 +164,8 @@
     </ol>
     <p class="step">{tf("wizard.step", { n: MOBILE_STEPS.indexOf(progress.step) + 1 })}</p>
   </header>
+
+  {#if recovered}<RecoveredBanner onClose={onDismiss} />{/if}
 
   <section class="content">
     {#if progress.step === "language"}

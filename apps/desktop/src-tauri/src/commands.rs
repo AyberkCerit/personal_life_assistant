@@ -408,7 +408,7 @@ pub fn begin(state: &AppState) -> Result<StartupInfo, String> {
         show_wizard: crate::wizard::show_wizard(loaded.first_run, &loaded.settings),
         // only languages the UI has; a hand-edited "de" would leave it blank (final review M5)
         language: loaded.settings.language.clone().filter(|l| l == "tr" || l == "en"),
-        settings_recovered: loaded.recovered_from_broken,
+        settings_recovered: pla_core::settings::recovered_in_this_run(&root),
         theme: theme.to_owned(),
         error: None,
         inbox: None,

@@ -19,6 +19,7 @@
   import { TabHistory, fromState, sourceTarget, toState, type MobileTab, type Screen } from "./lib/mobileNav";
   import { assistantOn, backStep, editorPath, keepsBackEntry, leaveNote, openWindows, tabsFor, topWindow, type ShellWindow } from "./lib/mobileShell";
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
+  import RecoveredBanner from "./lib/RecoveredBanner.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
   import OtherDeviceBanner from "./lib/OtherDeviceBanner.svelte";
@@ -52,6 +53,7 @@
 
   let loaded = $state(false);
   let wizard = $state(false);
+  let recovered = $state(false); // FR-SET-018: said until the user closes it
   /** The wizard was opened from the settings, over a vault that is open. */
   let changingVault = $state(false);
   // MOB-UI-003: while the keyboard is up, the tab bar and the capture button make way for the
@@ -620,6 +622,7 @@
         const info = await api.startup();
         if (info.language) switchLanguage(info.language);
         wizard = info.show_wizard;
+        recovered = info.settings_recovered;
         applyTheme(info.theme);
         error = info.error ? failure(info.error) : null;
         vaultInAppData = info.vault_in_app_data;
@@ -717,12 +720,15 @@
     onLang={switchLanguage}
     onFinish={wizardDone}
     onCancel={changingVault ? wizardCancelled : undefined}
+    {recovered}
+    onDismiss={() => (recovered = false)}
   />
 {:else if vaultPath === null}
   <main class="welcome">
     <Logo size={64} />
     <h1>{t("welcome.title")}</h1>
     <p class="pitch">{t("welcome.pitch")}</p>
+    {#if recovered}<RecoveredBanner onClose={() => (recovered = false)} />{/if}
     {#if error}<ErrorBanner {error} />{/if}
     <Button variant="primary" icon={FolderOpen} onclick={chooseVault}>{t("welcome.open")}</Button>
   </main>
@@ -737,6 +743,7 @@
     />
     <div class="banners">
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
+      {#if recovered}<RecoveredBanner onClose={() => (recovered = false)} />{/if}
       {#if error}<ErrorBanner {error} onClose={() => (error = null)} />{/if}
       <OtherDeviceBanner warning={otherDevices} />
       {#if alarmCard}<AlarmPermission ask={alarmCard} busy={answeringAlarm} onAllow={() => void answerAlarm(true)} onLater={() => void answerAlarm(false)} />{/if}

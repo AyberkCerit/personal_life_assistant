@@ -126,9 +126,21 @@ pub fn load_settings(app_root: &Path) -> std::io::Result<LoadedSettings> {
         Ok(settings) => Ok(LoadedSettings { settings, first_run: false, recovered_from_broken: false }),
         Err(_) => {
             std::fs::rename(&path, app_root.join(BROKEN))?;
+            recovered_roots().lock().expect("recovered lock").push(app_root.to_path_buf());
             Ok(LoadedSettings { settings: AppSettings::default(), first_run: false, recovered_from_broken: true })
         }
     }
+}
+
+fn recovered_roots() -> &'static std::sync::Mutex<Vec<std::path::PathBuf>> {
+    static ROOTS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    &ROOTS
+}
+
+/// Whether any load in this run set this folder's settings aside (FR-SET-018). Many commands read
+/// the settings, and the one that found the file broken may not be the one the page asks.
+pub fn recovered_in_this_run(app_root: &Path) -> bool {
+    recovered_roots().lock().expect("recovered lock").iter().any(|r| r == app_root)
 }
 
 /// The saved settings, read without changing anything: a broken file is left for `load_settings`
@@ -215,6 +227,10 @@ mod tests {
         let loaded = load_settings(tmp.path()).unwrap();
         assert!(loaded.recovered_from_broken);
         assert_eq!(loaded.settings, AppSettings::default());
+        // Whoever read first, the window that opens later in this run can still say it (B-12).
+        assert!(!load_settings(tmp.path()).unwrap().recovered_from_broken);
+        assert!(recovered_in_this_run(tmp.path()));
+        assert!(!recovered_in_this_run(&tmp.path().join("other")));
         assert!(!tmp.path().join("settings.json").exists());
         assert_eq!(std::fs::read_to_string(tmp.path().join("settings.broken.json")).unwrap(), "{ bozuk");
     }

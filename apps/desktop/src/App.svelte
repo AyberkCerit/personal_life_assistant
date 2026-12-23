@@ -9,6 +9,7 @@
   import Logo from "./lib/ui/Logo.svelte";
   import Button from "./lib/ui/Button.svelte";
   import Banner from "./lib/ui/Banner.svelte";
+  import RecoveredBanner from "./lib/RecoveredBanner.svelte";
   import EmptyState from "./lib/ui/EmptyState.svelte";
   import { open } from "@tauri-apps/plugin-dialog";
   import { api, inTauri, type DownloadState, type TreeEntry, type WorkerStatus } from "./lib/api";
@@ -53,6 +54,7 @@
 
   let loaded = $state(false);
   let wizard = $state(false);
+  let recovered = $state(false); // FR-SET-018: said until the user closes it
   let wizardProgress = $state<Progress>({ step: "language", path: "", opened: null });
   let uiLang = $state<Lang>(lang); // the app is keyed on it: switching re-renders every text
   let vaultPath = $state<string | null>(null);
@@ -408,6 +410,7 @@
         const info = await api.startup();
         if (info.language) switchLanguage(info.language);
         wizard = info.show_wizard;
+        recovered = info.settings_recovered;
         applyTheme(info.theme);
         error = info.error ? failure(info.error) : null;
         vaultInAppData = info.vault_in_app_data;
@@ -537,13 +540,14 @@
 {#if !loaded}
   <!-- startup: nothing to flash before we know whether the wizard is due -->
 {:else if wizard}
-  <Wizard bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => void wizardFinished(v)} />
+  <Wizard bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => void wizardFinished(v)} {recovered} onDismiss={() => (recovered = false)} />
 {:else if vaultPath === null}
   <main class="welcome">
     <Logo size={64} />
     <h1>{t("welcome.title")}</h1>
     <p class="pitch">{t("welcome.pitch")}</p>
     <p class="body">{t("welcome.body")}</p>
+    {#if recovered}<RecoveredBanner onClose={() => (recovered = false)} />{/if}
     {#if error}<ErrorBanner {error} />{/if}
     <Button variant="primary" icon={FolderOpen} onclick={chooseVault}>{t("welcome.open")}</Button>
   </main>
@@ -579,6 +583,7 @@
       <ModelBanner queued={status.queued} forceOpen={showModel} onOpened={() => (showModel = false)} />
       <MemoryBanner languageModel={status.model !== "not_installed"} />
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
+      {#if recovered}<RecoveredBanner onClose={() => (recovered = false)} />{/if}
       {#if error}<ErrorBanner {error} onClose={() => (error = null)} />{/if}
       <OtherDeviceBanner warning={otherDevices} />
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
