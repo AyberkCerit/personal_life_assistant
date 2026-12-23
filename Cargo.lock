@@ -2988,6 +2988,7 @@ version = "0.2.0"
 dependencies = [
  "chrono",
  "gio",
+ "gtk",
  "jni",
  "notify-debouncer-full",
  "pla-android-alarms",

@@ -33,10 +33,11 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 
-# Linux desktop only: the trash (user test finding B-06) and notifications over D-Bus (B-01); the
-# versions GTK and the single-instance plugin already bring.
+# Linux desktop only: the trash (user test finding B-06), a copied picture (B-07) and notifications
+# over D-Bus (B-01); the versions the window and the single-instance plugin already bring.
 [target.'cfg(target_os = "linux")'.dependencies]
 gio = "0.22"
+gtk = "0.19"
 zbus = "5.19"
 
 # Android only: the headless entry points the alarm receivers and workers call (mobile plan Task 2.12);

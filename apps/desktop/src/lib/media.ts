@@ -51,6 +51,20 @@ export function pastedImages(data: DataTransfer | null): File[] | "unreadable" {
   return files.length === 0 && data.types.length === 0 ? "unreadable" : files;
 }
 
+/** One store action for each picture of a paste or drop; it gives what goes inside `![[…]]`. A picture
+ *  the page cannot see is read by the app where it can (`saveClipboard`, Linux). */
+export function imageSaves(
+  files: File[] | "unreadable",
+  pasted: boolean,
+  { save, saveClipboard }: { save: (bytes: Uint8Array, name: string | null) => Promise<string>; saveClipboard?: () => Promise<string> },
+): (() => Promise<string>)[] {
+  if (files === "unreadable") return [saveClipboard ?? (() => Promise.reject("clipboard||"))];
+  return files.map((file) => async () => {
+    if (file.size > MAX_IMAGE) throw "too_big|20|"; // before reading 20 MB into the page (M5)
+    return save(new Uint8Array(await file.arrayBuffer()), pasted ? null : file.name);
+  });
+}
+
 /** Reads `<code>|<detail>|<reason>` from `save_image`. */
 export function mediaError(err: string): { key: Key; reason: string } {
   const { code } = splitError(err);

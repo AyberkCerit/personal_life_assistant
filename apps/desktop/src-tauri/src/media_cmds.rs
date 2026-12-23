@@ -85,10 +85,63 @@ pub struct SavedImage {
 pub fn save_image(app: AppHandle, state: State<'_, AppState>, request: Request<'_>) -> Result<SavedImage, String> {
     let bytes = body_bytes(request.body()).ok_or_else(|| own_code("not_image", "", ""))?;
     let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(percent_decode).filter(|n| !n.trim().is_empty());
-    let vault = vault_of(&state)?;
-    let path = media::save_attachment(&vault, &bytes, name.as_deref(), Local::now().fixed_offset()).map_err(media_code)?;
+    let saved = store(&vault_of(&state)?, &bytes, name.as_deref())?;
+    let _ = app.emit("tree-changed", ());
+    Ok(saved)
+}
+
+fn store(vault: &Vault, bytes: &[u8], name: Option<&str>) -> Result<SavedImage, String> {
+    let path = media::save_attachment(vault, bytes, name, Local::now().fixed_offset()).map_err(media_code)?;
     *IMAGES.lock().expect("images lock") = None; // the new image is found at once
-    let saved = SavedImage { embed: media::embed_target(&vault, &path), path };
+    Ok(SavedImage { embed: media::embed_target(vault, &path), path })
+}
+
+/// The desktop clipboard's picture as GTK hands it over: only the pixels, which may leave its thread.
+#[cfg(target_os = "linux")]
+struct Picture {
+    pixels: gtk::glib::Bytes,
+    alpha: bool,
+    width: i32,
+    height: i32,
+    stride: i32,
+}
+
+#[cfg(target_os = "linux")]
+impl Picture {
+    fn png(&self) -> Result<Vec<u8>, String> {
+        use gtk::gdk_pixbuf::{Colorspace, Pixbuf};
+        Pixbuf::from_bytes(&self.pixels, Colorspace::Rgb, self.alpha, 8, self.width, self.height, self.stride)
+            .save_to_bufferv("png", &[])
+            .map_err(|e| own_code("io", "", e))
+    }
+}
+
+/// How long the program that owns the clipboard may take to hand its picture over.
+#[cfg(target_os = "linux")]
+const CLIPBOARD_WAIT: Duration = Duration::from_secs(5);
+
+/// FR-EDT-017 on Linux: WebKitGTK does not show the page a copied picture (user test finding B-07),
+/// so it is read here. The window's thread only asks GTK and takes the pixels; it waits for nobody,
+/// and the PNG is made on this one.
+#[cfg(target_os = "linux")]
+#[tauri::command(async)]
+pub fn save_clipboard_image(app: AppHandle, state: State<'_, AppState>) -> Result<SavedImage, String> {
+    let vault = vault_of(&state)?;
+    let (tx, rx) = std::sync::mpsc::channel();
+    app.run_on_main_thread(move || {
+        gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD).request_image(move |_, image| {
+            let _ = tx.send(image.map(|p| Picture {
+                pixels: p.read_pixel_bytes(),
+                alpha: p.has_alpha(),
+                width: p.width(),
+                height: p.height(),
+                stride: p.rowstride(),
+            }));
+        });
+    })
+    .map_err(ue)?;
+    let picture = rx.recv_timeout(CLIPBOARD_WAIT).ok().flatten().ok_or_else(|| own_code("clipboard", "", ""))?;
+    let saved = store(&vault, &picture.png()?, None)?;
     let _ = app.emit("tree-changed", ());
     Ok(saved)
 }
@@ -164,6 +217,26 @@ mod tests {
         assert_eq!(percent_decode("Ekran%20g%C3%B6r%C3%BCnt%C3%BCs%C3%BC.png"), "Ekran görüntüsü.png");
         assert_eq!(percent_decode("a%2"), "a%2", "a broken escape stays as it is");
         assert_eq!(media_code(MediaError::TooBig), "too_big|20|");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_clipboard_picture_is_stored_like_a_pasted_one() {
+        // user test finding B-07, FR-EDT-017
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = pla_core::vault::open_vault(tmp.path()).unwrap();
+        // 2 x 2 pixels, each row padded to 8 bytes as GTK does
+        let pixels = [255, 0, 0, 0, 255, 0, 9, 9, 0, 0, 255, 255, 255, 255, 9, 9];
+        let picture = Picture { pixels: gtk::glib::Bytes::from(&pixels[..]), alpha: false, width: 2, height: 2, stride: 8 };
+        let png = picture.png().unwrap();
+        assert_eq!(media::image_kind(&png), Some("png"));
+        let saved = store(&vault, &png, None).unwrap();
+        assert!(saved.path.starts_with("attachments/Pasted image ") && saved.path.ends_with(".png"), "{}", saved.path);
+        assert_eq!(std::fs::read(tmp.path().join(&saved.path)).unwrap(), png);
+        let read = gtk::gdk_pixbuf::Pixbuf::from_file(tmp.path().join(&saved.path)).unwrap();
+        assert_eq!((read.width(), read.height(), &read.read_pixel_bytes()[..3]), (2, 2, &[255u8, 0, 0][..]));
+        // the same limit as a file's
+        assert_eq!(store(&vault, &[&png[..], &vec![0; media::MAX_IMAGE]].concat(), None).err().as_deref(), Some("too_big|20|"));
     }
 
     #[test]

@@ -211,6 +211,8 @@ export const api = {
     inTauri
       ? invoke<SavedImage>("save_image", bytes, { headers: name ? { "x-name": encodeURIComponent(name) } : {} })
       : mockBackend<SavedImage>("save_image", { name }),
+  /** Linux only: the picture on the desktop's clipboard, which the page cannot read there. */
+  saveClipboardImage: () => call<SavedImage>("save_clipboard_image", {}),
   /** A PDF for the notes: into attachments/, its text into sources/ (same raw-body form as `saveImage`). */
   importPdf: (bytes: Uint8Array, name: string) =>
     inTauri

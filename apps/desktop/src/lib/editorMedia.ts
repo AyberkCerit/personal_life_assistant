@@ -1,7 +1,7 @@
 /** The editor's frontmatter and images (FR-EDT-006/016/017): dim YAML, previews, paste and drop. */
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
-import { frontmatterLines, imageEmbeds, isImageFile, MAX_IMAGE, pastedImages, type ImageCache } from "./media";
+import { frontmatterLines, imageEmbeds, imageSaves, isImageFile, pastedImages, type ImageCache } from "./media";
 
 export interface MediaConfig {
   cache: ImageCache;
@@ -9,6 +9,8 @@ export interface MediaConfig {
   missing: (name: string) => string;
   /** Stores a pasted (`name` = null) or dropped image; returns what goes inside `![[…]]`. */
   save: (bytes: Uint8Array, name: string | null) => Promise<string>;
+  /** Stores the picture on the desktop's clipboard, where the page cannot read it (Linux). */
+  saveClipboard?: () => Promise<string>;
   /** A `<code>|<detail>|<reason>` error, as `save_image` gives them. */
   onError: (err: unknown) => void;
 }
@@ -100,19 +102,14 @@ export function mediaExtension(config: MediaConfig): Extension {
   // Where a pending image goes: moved along with what is typed while it is being saved (I6).
   const pending = new Set<{ pos: number }>();
 
-  async function insertImages(view: EditorView, files: File[], pasted: boolean, pos: number) {
+  async function insertImages(view: EditorView, files: File[] | "unreadable", pasted: boolean, pos: number) {
     const at = { pos };
     pending.add(at);
     const embeds: string[] = [];
     try {
-      for (const file of files) {
-        if (file.size > MAX_IMAGE) {
-          config.onError("too_big|20|"); // before reading 20 MB into the page (M5)
-          continue;
-        }
+      for (const save of imageSaves(files, pasted, config)) {
         try {
-          const bytes = new Uint8Array(await file.arrayBuffer());
-          embeds.push(`![[${await config.save(bytes, pasted ? null : file.name)}]]`);
+          embeds.push(`![[${await save()}]]`);
         } catch (e) {
           config.onError(e);
         }
@@ -139,10 +136,6 @@ export function mediaExtension(config: MediaConfig): Extension {
         const files = pastedImages(event.clipboardData);
         if (!files.length || view.state.readOnly) return false;
         event.preventDefault();
-        if (files === "unreadable") {
-          config.onError("clipboard||");
-          return true;
-        }
         void insertImages(view, files, true, view.state.selection.main.head);
         return true;
       },

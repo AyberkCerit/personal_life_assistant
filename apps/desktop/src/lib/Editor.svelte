@@ -23,6 +23,7 @@
   import { blockMenuOpen, blocksExtension, closeBlockMenu, completionIcon, slashCompletion, type BlocksConfig } from "./editorBlocks";
   import { MENU_KINDS, type MenuKind } from "./blocks";
   import { mediaExtension } from "./editorMedia";
+  import { system } from "./platform";
   import { ImageCache, mediaError } from "./media";
   import Properties from "./Properties.svelte";
   import DaySummary from "./DaySummary.svelte";
@@ -80,6 +81,7 @@
     cache: images,
     missing: (name) => tf("image.missing", { name }),
     save: async (bytes, name) => (await api.saveImage(bytes, name)).embed,
+    saveClipboard: system === "linux" ? async () => (await api.saveClipboardImage()).embed : undefined,
     onError: (e) => {
       const { key, reason } = mediaError(String(e));
       imageError = tf(key, { reason }); // its own state: a save's sync() would clear `error`
