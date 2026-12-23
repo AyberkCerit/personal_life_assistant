@@ -142,6 +142,9 @@ pub enum LlmError {
     BadResponse,
     #[error("stopped by the user")]
     Cancelled,
+    /// Not by the user: what else needed the model, or why the phone took it away.
+    #[error("stopped: {0}")]
+    Stopped(&'static str),
     #[error("model answer is not valid extraction JSON: {0}")]
     InvalidJson(#[from] serde_json::Error),
 }

@@ -51,6 +51,21 @@ pub enum PauseReason {
     AiOff,
 }
 
+impl PauseReason {
+    /// For the log and the queue's record of what stopped a run, never for the screen.
+    pub fn for_the_log(self) -> &'static str {
+        match self {
+            PauseReason::Hot => "the phone is too hot",
+            PauseReason::LowBattery => "the phone's battery is low",
+            PauseReason::NotCharging => "the phone is not charging",
+            PauseReason::SessionLimit => "the background session was long enough",
+            PauseReason::NoModel => "the model file is gone",
+            PauseReason::UserStopped => "stopped from the notification",
+            PauseReason::AiOff => "this phone runs no model",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Decision {
     Run { threads: u32 },

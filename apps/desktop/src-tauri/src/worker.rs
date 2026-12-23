@@ -222,7 +222,9 @@ impl WorkerHandle {
 
     /// The phone took the model away (its service stopped or the policy paused it): the block in
     /// flight stops at its next token instead of running to its end. The note stays queued.
-    pub fn interrupt_run(&self) {
+    /// `why` is for the log and the queue; the first one of a run counts.
+    pub fn interrupt_run(&self, why: &'static str) {
+        self.stops.taken.lock().expect("taken lock").get_or_insert(why);
         self.interrupt.store(true, Ordering::SeqCst);
     }
 
@@ -264,9 +266,18 @@ struct Stops {
     warming: Arc<AtomicUsize>,
     /// The phone's model permit (mobile M3 plan, Task 3.3); `None` on the desktop: always open.
     permit: Option<Arc<crate::permit::ModelPermit>>,
+    /// Why the phone interrupted this run (`interrupt_run`): what it held against it may be gone
+    /// again by the time the request in flight has ended.
+    taken: Arc<Mutex<Option<&'static str>>>,
 }
 
 impl Stops {
+    /// `reason` for a request that was stopped while it ran.
+    fn stopped(&self) -> LlmError {
+        let taken = *self.taken.lock().expect("taken lock");
+        taken.or_else(|| self.reason()).map_or(LlmError::Cancelled, LlmError::Stopped)
+    }
+
     fn permit_closed(&self) -> bool {
         self.permit.as_ref().is_some_and(|p| !p.allows())
     }
@@ -278,7 +289,8 @@ impl Stops {
         } else if self.pause.load(Ordering::SeqCst) {
             Some("background AI is paused")
         } else if self.permit_closed() {
-            Some("the phone holds model work back")
+            let block = self.permit.as_ref().and_then(|p| p.block());
+            Some(block.map_or("PLA is in the background", |why| why.for_the_log()))
         } else if self.dropping.load(Ordering::SeqCst) {
             Some("the model is being removed")
         } else if self.asking.load(Ordering::SeqCst) > 0 {
@@ -343,12 +355,15 @@ struct Cancellable<'a> {
 impl Extractor for Cancellable<'_> {
     fn extract_raw(&mut self, reference: NaiveDate, text: &str) -> Result<String, LlmError> {
         if let Some(why) = self.stops.reason() {
-            return Err(LlmError::Http(why.into()));
+            return Err(LlmError::Stopped(why));
         }
         if self.stops.warming.load(Ordering::SeqCst) > 0 {
-            return Err(LlmError::Http("reading ahead for the assistant first".into()));
+            return Err(LlmError::Stopped("reading ahead for the assistant first"));
         }
-        self.inner.extract_raw(reference, text)
+        match self.inner.extract_raw(reference, text) {
+            Err(LlmError::Cancelled) => Err(self.stops.stopped()),
+            answer => answer,
+        }
     }
 }
 
@@ -893,6 +908,7 @@ impl Worker {
             // A new run: an earlier stop is spent. Whoever stops this one sets a lasting flag too
             // (pause, dropping, asking, cancel), which `Cancellable` reads before every call.
             self.interrupt.store(false, Ordering::SeqCst);
+            *self.stops.taken.lock().expect("taken lock") = None;
             self.status.busy = true;
             self.status.queued = pla_core::pipeline::due_count(&self.conn, (self.clock)()).unwrap_or(0);
             self.told.send(&self.status); // field borrows: the extractor stays borrowed
@@ -937,7 +953,8 @@ impl Worker {
                 self.status.paused = true; // stopped by a pause, not by a failure
                 self.status.last_error = None;
             }
-            if self.stops.asking.load(Ordering::SeqCst) > 0 || self.stops.warming.load(Ordering::SeqCst) > 0 || self.stops.permit_closed() {
+            let taken = self.stops.taken.lock().expect("taken lock").is_some() || self.stops.permit_closed();
+            if taken || self.stops.asking.load(Ordering::SeqCst) > 0 || self.stops.warming.load(Ordering::SeqCst) > 0 {
                 self.status.last_error = None; // stopped for a question or by the phone; it goes on afterwards
             }
             self.status.busy = false;
@@ -2705,6 +2722,22 @@ mod tests {
         assert!(asked.elapsed() < Duration::from_secs(2), "took {:?}", asked.elapsed());
         let s = wait_for(&statuses, |s| s.model == ModelState::NotInstalled && !s.busy);
         assert_eq!(s.last_error, None, "removing is not an error");
+        handle.shutdown();
+    }
+
+    #[test]
+    fn a_run_the_phone_ended_is_recorded_with_its_reason() {
+        // user test: a block stopped by heat was kept as "stopped by the user"
+        use crate::runtime_policy::PauseReason;
+        let (_tmp, handle, statuses, data) = setup(Some(Box::new(Interruptible(None))));
+        wait_for(&statuses, |s| s.busy);
+        std::thread::sleep(Duration::from_millis(200)); // the call is running now
+        handle.interrupt_run(PauseReason::Hot.for_the_log());
+        handle.interrupt_run("the background service ended"); // it stops because of the heat
+        assert_eq!(wait_for(&statuses, |s| !s.busy).last_error, None, "the model did nothing wrong");
+        let conn = rusqlite::Connection::open(data.join("pla.db")).unwrap();
+        let why: String = conn.query_row("SELECT last_error FROM extraction_queue", [], |r| r.get(0)).unwrap();
+        assert_eq!(why, "stopped: the phone is too hot");
         handle.shutdown();
     }
 
