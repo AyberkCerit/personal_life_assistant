@@ -135,14 +135,11 @@ describe("the system's words (user test, small findings B, O9, Y6)", () => {
 });
 
 describe("the pause of background AI (user test O4)", () => {
-  it("is said to end when PLA starts again, as FR-SCH-014 has it", () => {
-    const hint = (on: "windows" | "linux" | "phone", language: Lang) => textsFor(on, language)["settings.ai.pause.hint"];
+  it("is said to last until the user resumes, also when PLA starts again (FR-SCH-014)", () => {
     for (const on of ["windows", "linux", "phone"] as const) {
-      expect(hint(on, "tr")).toMatch(/yeniden (aç|başla)/);
-      expect(hint(on, "en")).toMatch(/start(s|ed) again/);
+      expect(textsFor(on, "tr")["settings.ai.pause.hint"]).toBe("Sen devam ettirene kadar notlar kuyrukta bekler; PLA kapanıp yeniden açılsa da duraklatma sürer.");
+      expect(textsFor(on, "en")["settings.ai.pause.hint"]).toBe("Notes wait in the queue until you resume; the pause stays on when PLA closes and starts again.");
     }
-    // the phone does that without the user
-    expect(hint("phone", "en")).toContain("by itself");
   });
 });
 

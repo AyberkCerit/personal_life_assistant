@@ -254,7 +254,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             "new_note" => to_ui(app, "new-note", serde_json::Value::Null),
             "quick_metric" => to_ui(app, "open-quick-metric", serde_json::Value::Null),
             "settings" => to_ui(app, "open-settings", serde_json::Value::Null),
-            "pause" => crate::commands::apply_pause(app, checked(app, |i| &i.0)),
+            "pause" => {
+                let on = checked(app, |i| &i.0);
+                if let Err(e) = crate::commands::user_pause(app, on) {
+                    set_pause_checked(app, !on); // the check shows what goes on, now and after a restart
+                    crate::notify::pause_failed(app, &e);
+                }
+            }
             "autostart" => {
                 let on = checked(app, |i| &i.1);
                 if apply_autostart(app, on).is_err() {

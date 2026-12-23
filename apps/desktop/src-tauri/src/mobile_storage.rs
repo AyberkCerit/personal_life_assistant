@@ -351,7 +351,7 @@ mod tests {
         let phone = StorageStatus { documents_dir: documents.to_string_lossy().into_owned(), ..status(false) };
         let own = std::sync::Arc::new(crate::watcher::SelfWrites::new());
         let now = chrono::Local::now().fixed_offset();
-        let started = crate::commands::start_session(&app_root, &vault, &Default::default(), own, true, now, Some(Ok(phone)));
+        let started = crate::commands::start_session(&app_root, &vault, &Default::default(), own, now, Some(Ok(phone)));
         assert!(started.err().expect("refused").starts_with("storage_lost|"));
         assert!(!vault.join(".pla").exists(), "nothing written to the vault");
         assert_eq!(std::fs::read_dir(&app_root).unwrap().count(), 0, "no pla.db, no index, no worker");

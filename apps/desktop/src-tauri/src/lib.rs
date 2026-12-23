@@ -82,6 +82,10 @@ pub fn run() {
             if let Some(root) = pla_core::vault::default_app_root() {
                 notify::set_ui_language(pla_core::settings::peek_language(&root).as_deref());
                 qa_cmds::set_persona(pla_core::settings::peek_persona(&root));
+                // FR-SCH-014: the user's pause outlasts a restart; the tray below shows it
+                use tauri::Manager;
+                let paused = pla_core::settings::peek_ai_paused(&root);
+                app.state::<commands::AppState>().paused.store(paused, std::sync::atomic::Ordering::SeqCst);
             }
             tray::build(app.handle())?;
             // FR-SET-016: started by Windows sign-in → stay in the tray.

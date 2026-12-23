@@ -104,6 +104,9 @@ pub struct AppSettings {
     /// MOB-MDL-009 (class B phone): the user chose "try anyway": extraction only while charging,
     /// no assistant; older files load `false`.
     pub ai_try_anyway: bool,
+    /// FR-SCH-014: the user paused background AI, also after a restart; older files load `false`.
+    /// Not `notes_only`, which is about another device.
+    pub ai_paused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -158,6 +161,10 @@ pub fn peek_language(app_root: &Path) -> Option<String> {
     peek(app_root)?.language
 }
 
+pub fn peek_ai_paused(app_root: &Path) -> bool {
+    peek(app_root).is_some_and(|s| s.ai_paused)
+}
+
 pub fn peek_persona(app_root: &Path) -> Persona {
     peek(app_root).map(|s| s.persona).unwrap_or_default()
 }
@@ -179,6 +186,21 @@ mod tests {
         assert_eq!(s.weekly_report, crate::report::WeeklySchedule { enabled: true, weekday: 6, time: "20:00".into() });
         let off: AppSettings = serde_json::from_str(r#"{"weekly_report":{"enabled":false}}"#).unwrap();
         assert!(!off.weekly_report.enabled && off.weekly_report.weekday == 6);
+    }
+
+    #[test]
+    fn an_older_file_is_not_paused_and_the_pause_is_kept() {
+        // FR-SCH-014, user test O4
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(FILE), r#"{"theme":"dark","setup_complete":true,"notes_only":true}"#).unwrap();
+        assert!(!peek_ai_paused(tmp.path()), "its own setting, not notes_only");
+        let mut s = load_settings(tmp.path()).unwrap().settings;
+        assert!(!s.ai_paused);
+        s.ai_paused = true;
+        save_settings(tmp.path(), &s).unwrap();
+        assert!(peek_ai_paused(tmp.path()));
+        assert_eq!(load_settings(tmp.path()).unwrap().settings, s, "nothing else changed");
+        assert!(!peek_ai_paused(&tmp.path().join("yok")), "no settings yet");
     }
 
     #[test]

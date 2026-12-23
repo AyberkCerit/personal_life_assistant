@@ -35,6 +35,7 @@ pub struct Strings {
     pub tray_open: &'static str,
     pub tray_new_note: &'static str,
     pub tray_pause: &'static str,
+    pub pause_failed: &'static str,
     pub tray_autostart: &'static str,
     pub tray_settings: &'static str,
     pub tray_quick_metric: &'static str,
@@ -77,6 +78,7 @@ const TR: Strings = Strings {
     tray_open: "Aç",
     tray_new_note: "Yeni not",
     tray_pause: "Arka plan YZ'yi duraklat",
+    pause_failed: "Bu seçim kaydedilemedi, bu yüzden değişmedi. Ayarlar > Yapay zekâ'dan yeniden dene.",
     tray_autostart: if cfg!(windows) { "Windows ile başlat" } else { "Oturum açılınca başlat" },
     tray_settings: "Ayarlar",
     tray_quick_metric: "Hızlı ölçüm",
@@ -113,6 +115,7 @@ const EN: Strings = Strings {
     tray_open: "Open",
     tray_new_note: "New note",
     tray_pause: "Pause background AI",
+    pause_failed: "This choice could not be saved, so nothing changed. Try again in Settings > AI.",
     tray_autostart: if cfg!(windows) { "Start with Windows" } else { "Start when I sign in" },
     tray_settings: "Settings",
     tray_quick_metric: "Quick measurement",
@@ -193,6 +196,14 @@ pub fn job_failed(app: &AppHandle, job: &str, reason: &str) {
     let s = strings();
     show_info(s.problem_title, if job == "backup" { s.backup_failed } else { s.report_failed });
     let _ = app.emit("background-problem", format!("{job}||{reason}"));
+}
+
+/// The tray's pause could not be saved. An open window says why; without one the toast tells.
+#[cfg(desktop)]
+pub fn pause_failed(app: &AppHandle, reason: &str) {
+    let s = strings();
+    show_info(s.tray_pause, s.pause_failed);
+    let _ = app.emit("background-problem", reason);
 }
 
 pub fn strings() -> &'static Strings {

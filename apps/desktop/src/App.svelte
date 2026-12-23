@@ -652,7 +652,7 @@
         <Backlinks path={center === "editor" ? current : null} onOpen={(p, line) => void openNote(p, line)} />
       {/if}
     </aside>
-    <StatusBar {status} {notesOnly} onResume={() => void api.setPaused(false)} download={modelDownload} onShowModel={() => (showModel = true)} onSettings={openSettings} {memory} />
+    <StatusBar {status} {notesOnly} onResume={() => void api.setPaused(false).catch((e) => (error = failure(e)))} download={modelDownload} onShowModel={() => (showModel = true)} onSettings={openSettings} {memory} />
     <AddedToast onChanged={() => tasksVersion++} onRefused={(e) => (error = e)} />
   </div>
 {/if}

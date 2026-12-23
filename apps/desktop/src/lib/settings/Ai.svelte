@@ -54,6 +54,12 @@
     error = await attempt(action);
   }
 
+  /** A choice that could not be saved changed nothing (FR-SCH-014): the box goes back and the error says why. */
+  async function setPaused(on: boolean) {
+    await act(() => api.setPaused(on));
+    if (error) paused = !on;
+  }
+
   /** Saved as soon as the field is left; the field shows the text as it was kept (one line, 40 characters). */
   async function setPersona(key: PersonaKey, field: HTMLInputElement | HTMLSelectElement) {
     await act(async () => {
@@ -120,7 +126,7 @@
   <MemoryCard status={memoryStatus} />
 {/if}
 <Row label={t("settings.ai.pause")} hint={t("settings.ai.pause.hint")}>
-  <Checkbox checked={paused} label={t("settings.ai.pause")} hideLabel onchange={(on) => void act(() => api.setPaused(on))} />
+  <Checkbox bind:checked={paused} label={t("settings.ai.pause")} hideLabel onchange={(on) => void setPaused(on)} />
 </Row>
 {#if persona}
   <h3 class="sub">{t("settings.ai.persona")}</h3>

@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use chrono::{DateTime, FixedOffset};
 use tauri::{AppHandle, Emitter};
 
-use crate::commands::Session;
+pub use crate::commands::Session;
 use crate::watcher::SelfWrites;
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -91,8 +91,7 @@ pub struct SessionPaths {
 }
 
 /// The session for a background component: the open one, or one opened here on `paths.vault`.
-/// Background AI starts paused here (no model on the phone in M2, İK-19); the window's own pause
-/// setting applies when it attaches.
+/// The user's pause of background AI holds here too (FR-SCH-014).
 pub fn open_if_needed(paths: &SessionPaths, now: DateTime<FixedOffset>) -> Result<(), String> {
     let phone = crate::mobile_storage::phone_now();
     open_in(shared(), || {
@@ -100,9 +99,17 @@ pub fn open_if_needed(paths: &SessionPaths, now: DateTime<FixedOffset>) -> Resul
             return Err("session_busy".to_owned()); // the component tries again on its next run
         }
         let settings = pla_core::settings::load_settings(&paths.app_root).map_err(crate::errors::ue)?.settings;
-        crate::commands::start_session(&paths.app_root, &paths.vault, &settings, self_writes(), false, now, phone)
+        crate::commands::start_session(&paths.app_root, &paths.vault, &settings, self_writes(), now, phone)
     })
     .map(|_| ())
+}
+
+/// The user paused or resumed background AI (FR-SCH-014). While a restore offer waits for its answer
+/// the session stays paused either way: its work would go into data about to be replaced.
+pub fn pause(session: &Session, paused: bool) {
+    let paused = paused || session.restore_offer.lock().expect("offer lock").is_some();
+    session.worker.set_paused(paused);
+    session.memory_pause.store(paused, Ordering::SeqCst);
 }
 
 #[cfg(test)]

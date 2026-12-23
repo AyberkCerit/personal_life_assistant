@@ -677,6 +677,13 @@ impl Worker {
         self
     }
 
+    /// Background AI is paused from the start (FR-SCH-014): what the worker does first starts no model.
+    pub fn with_paused(mut self, paused: bool) -> Self {
+        self.status.paused = paused;
+        self.stops.pause.store(paused, Ordering::SeqCst);
+        self
+    }
+
     pub fn spawn(self) -> WorkerHandle {
         let (tx, rx) = mpsc::channel();
         let (stops, interrupt, edits) = (self.stops.clone(), Arc::clone(&self.interrupt), Arc::clone(&self.edits));
@@ -867,14 +874,15 @@ impl Worker {
 
     /// The phone side of a run (mobile M3 plan, Task 3.3): a model file that is gone closes the
     /// permit (no service starts for it, the queue stays), and an edit made here while PLA is in
-    /// front asks for the foreground service, which carries it on in the background.
+    /// front asks for the foreground service, which carries it on in the background. While background
+    /// AI is paused nothing would go on there: it is asked for when the user resumes.
     fn check_phone_permit(&mut self) {
         let Some(permit) = self.phone_permit().cloned() else { return };
         if self.extractor.is_some() && self.model_file.as_ref().is_some_and(|m| !m.is_file()) {
             permit.set_block(Some(crate::runtime_policy::PauseReason::NoModel));
             self.extractor = None; // the model must be set up again (FR-SET-010)
         }
-        if self.extractor.is_some() && permit.wants_service(has_interactive(&self.conn).unwrap_or(false)) {
+        if self.extractor.is_some() && !self.status.paused && permit.wants_service(has_interactive(&self.conn).unwrap_or(false)) {
             if let Some(listener) = &self.on_runtime_wanted {
                 listener();
             }
@@ -2554,6 +2562,41 @@ mod tests {
         wait_for(&statuses, |s| !s.paused && !s.busy && s.added == 2);
         assert_eq!(task_count(&data), 2);
         tx.shutdown();
+    }
+
+    #[test]
+    fn a_worker_started_paused_reads_nothing_until_it_is_resumed() {
+        // user test O4: the pause lasts over a restart, so the notes changed meanwhile wait too
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        std::fs::write(vault.root.join("notes/plan.md"), "Dişçiyi ara.").unwrap();
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        let (statuses, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)));
+        let sink = Arc::clone(&statuses);
+        let x = PerBlock { calls: Arc::clone(&calls), close_after: None };
+        let handle = Worker::new(vault, conn, Some(Box::new(x)), Box::new(move |s| sink.lock().unwrap().push(s.clone()))).with_paused(true).spawn();
+        wait_for(&statuses, |s| s.queued == 1 && !s.busy);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "the model was not asked");
+        assert!(statuses.lock().unwrap().iter().all(|s| s.paused), "and PLA says so from the first word on");
+        handle.set_paused(false);
+        wait_for(&statuses, |s| !s.paused && s.queued == 0 && !s.busy && s.added == 1);
+    }
+
+    #[test]
+    fn a_paused_phone_starts_no_service_for_an_edit() {
+        // FR-SCH-014: the service would only show "reading your notes" over a queue that waits
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        permit.set_foreground(true);
+        let p = phone("", PerBlock { calls: Arc::default(), close_after: None }, &permit, false);
+        p.handle.set_paused(true);
+        std::fs::write(p._tmp.path().join("notes/plan.md"), "Dişçiyi ara.").unwrap();
+        p.handle.send(Command::Enqueue("notes/plan.md".into()));
+        let s = wait_for(&p.statuses, |s| s.paused && s.queued == 1);
+        assert_eq!((s.added, p.wanted.load(Ordering::SeqCst)), (0, 0));
+        p.handle.set_paused(false);
+        wait_for(&p.statuses, |s| !s.paused && s.queued == 0 && !s.busy && s.added == 1);
+        assert_eq!(p.wanted.load(Ordering::SeqCst), 1, "asked for when it goes on");
     }
 
     #[test]
