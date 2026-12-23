@@ -76,11 +76,20 @@ impl UiQueue {
     }
 }
 
+/// The title bar, in logical pixels (about 32 on Windows and on Linux desktops): the sizes a window is
+/// made with are those of its inside, and the bar comes on top of them.
+#[cfg(desktop)]
+const TITLE_BAR: f64 = 32.0;
+/// No screen is this low; below it the numbers are wrong, and the window must still be one.
+#[cfg(desktop)]
+const LEAST_HEIGHT: f64 = 200.0;
+
 /// The config's window sizes are a wish: at 200% scaling the 1024×600 minimum is 2048×1200 pixels
-/// and does not fit a 1920×1080 screen (IR-UI-009). Neither size may exceed the work area `(w, h)`,
-/// in logical pixels.
+/// and does not fit a 1920×1080 screen (IR-UI-009). With its title bar the window may not exceed the
+/// work area `(w, h)`, in logical pixels.
 #[cfg(desktop)]
 fn fit_window(window: &mut tauri::utils::config::WindowConfig, (w, h): (f64, f64)) {
+    let h = (h - TITLE_BAR).max(LEAST_HEIGHT);
     window.width = window.width.min(w);
     window.height = window.height.min(h);
     window.min_width = window.min_width.map(|min| min.min(w));
@@ -276,12 +285,14 @@ mod tests {
             super::fit_window(&mut c, area);
             (c.width, c.height, c.min_width.unwrap(), c.min_height.unwrap())
         };
-        // 1920×1080 with a 48 px taskbar at 200%: 960×516 logical
-        assert_eq!(sizes((960.0, 516.0)), (960.0, 516.0, 960.0, 516.0));
+        // 1920×1080 with a 48 px taskbar at 200%: 960×516 logical, 32 of it for the title bar
+        assert_eq!(sizes((960.0, 516.0)), (960.0, 484.0, 960.0, 484.0));
         // at 150%: only the start size and nothing of the minimum's width gives way
-        assert_eq!(sizes((1280.0, 688.0)), (1280.0, 688.0, 1024.0, 600.0));
+        assert_eq!(sizes((1280.0, 688.0)), (1280.0, 656.0, 1024.0, 600.0));
         // a large screen keeps the config's numbers
         assert_eq!(sizes((2560.0, 1392.0)), (1280.0, 720.0, 1024.0, 600.0));
+        // a height no screen reports still leaves a window
+        assert_eq!(sizes((960.0, 10.0)).1, super::LEAST_HEIGHT);
     }
 
     use super::UiQueue;
