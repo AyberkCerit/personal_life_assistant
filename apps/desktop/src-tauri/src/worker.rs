@@ -170,6 +170,8 @@ pub enum QaEvent {
 /// waits for the thread, and so drops the model host, which ends llama-server (FR-MDL-017).
 pub struct WorkerHandle {
     tx: Sender<Command>,
+    /// The notes sent with `Command::Enqueue`, for the run that goes on (`Worker::edits`).
+    edits: Arc<Mutex<Vec<String>>>,
     stops: Stops,
     /// Stops a running summary request: a question, a model removal or closing comes first.
     interrupt: Arc<AtomicBool>,
@@ -180,6 +182,9 @@ pub struct WorkerHandle {
 
 impl WorkerHandle {
     pub fn send(&self, command: Command) {
+        if let Command::Enqueue(note) = &command {
+            self.edits.lock().expect("edits lock").push(note.clone());
+        }
         let _ = self.tx.send(command);
     }
 
@@ -416,6 +421,11 @@ pub struct Worker {
     clock: Clock,
     external_delay: Duration,
     later: HashMap<String, Instant>,
+    /// Notes edited on this device whose command has not been handled yet. A run may take hours and
+    /// reads no command meanwhile, so it takes them from here before each note (user test finding Y9).
+    edits: Arc<Mutex<Vec<String>>>,
+    /// What a run took from `edits`: the command that follows has nothing left to queue.
+    taken: Vec<String>,
     /// Queued notes wait for another device's claim or for the first sync round (M5 Task 5.6, 5.8):
     /// the tick runs the queue again once they may go on.
     deferred: bool,
@@ -477,6 +487,8 @@ impl Worker {
             clock: Box::new(|| Local::now().fixed_offset()),
             external_delay: EXTERNAL_DELAY,
             later: HashMap::new(),
+            edits: Arc::default(),
+            taken: Vec::new(),
             deferred: false,
             stops: Stops::default(),
             interrupt,
@@ -585,9 +597,9 @@ impl Worker {
 
     pub fn spawn(self) -> WorkerHandle {
         let (tx, rx) = mpsc::channel();
-        let (stops, interrupt) = (self.stops.clone(), Arc::clone(&self.interrupt));
+        let (stops, interrupt, edits) = (self.stops.clone(), Arc::clone(&self.interrupt), Arc::clone(&self.edits));
         let join = std::thread::Builder::new().name("pla-worker".into()).spawn(move || self.run(rx)).expect("spawn worker");
-        WorkerHandle { tx, stops, interrupt, ask_cancel: Arc::new(Mutex::new(None)), join: Some(join) }
+        WorkerHandle { tx, edits, stops, interrupt, ask_cancel: Arc::new(Mutex::new(None)), join: Some(join) }
     }
 
     fn run(mut self, rx: Receiver<Command>) {
@@ -605,7 +617,16 @@ impl Worker {
             match rx.recv_timeout(TICK) {
                 Ok(Command::Enqueue(note)) => {
                     self.later.remove(&note);
-                    self.enqueue_now(&note, Channel::Interactive);
+                    if let Some(i) = self.taken.iter().position(|n| *n == note) {
+                        self.taken.swap_remove(i);
+                    } else {
+                        let mut edits = self.edits.lock().expect("edits lock");
+                        if let Some(i) = edits.iter().position(|n| *n == note) {
+                            edits.remove(i);
+                        }
+                        drop(edits);
+                        self.enqueue_now(&note, Channel::Interactive);
+                    }
                     self.process();
                 }
                 Ok(Command::EnqueueExternal(note)) => {
@@ -829,12 +850,21 @@ impl Worker {
                     listener(&items);
                 }
             };
-            let result = process_queue_with(&self.vault, &mut self.conn, &mut guarded, &PipelineSettings::default(), now, &mut on_note);
+            let (edits, taken) = (&self.edits, &mut self.taken);
+            let mut edited = || {
+                let notes = std::mem::take(&mut *edits.lock().expect("edits lock"));
+                taken.extend(notes.iter().cloned());
+                notes
+            };
+            let result = process_queue_with(&self.vault, &mut self.conn, &mut guarded, &PipelineSettings::default(), now, &mut edited, &mut on_note);
             self.status.added = live.added;
             match result {
                 // pla-core hands the model's failure over as text: the code says what, the text is copied
                 Ok(report) => self.status.last_error = report.model_error.map(model_failure),
-                Err(e) => self.status.last_error = Some(ue(e)),
+                Err(e) => {
+                    self.status.last_error = Some(ue(e));
+                    self.taken.clear(); // perhaps not queued: their commands do it
+                }
             }
             if self.stops.pause.load(Ordering::SeqCst) {
                 self.status.paused = true; // stopped by a pause, not by a failure
@@ -1569,6 +1599,56 @@ mod tests {
         wait_for(&p.statuses, |s| s.queued == 0 && !s.busy);
         let seen = p.statuses.lock().unwrap().clone();
         assert!(seen.iter().any(|s| s.busy && s.queued == 1 && s.added == 1), "after the first note: {seen:?}");
+    }
+
+    /// Tells what it reads and waits to be let go on, block by block.
+    struct StepByStep(mpsc::Sender<String>, mpsc::Receiver<()>);
+    impl Extractor for StepByStep {
+        fn extract_raw(&mut self, _: NaiveDate, text: &str) -> Result<String, LlmError> {
+            self.0.send(text.to_owned()).unwrap();
+            let _ = self.1.recv_timeout(Duration::from_secs(10));
+            Ok(r#"{"items": []}"#.to_owned())
+        }
+    }
+
+    #[test]
+    fn a_note_saved_during_a_run_is_read_next() {
+        // User test finding Y9: its command waited in the channel until the whole run was over.
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(tmp.path().join(format!("notes/{name}.md")), text).unwrap();
+        for name in ["a", "b", "c"] {
+            write(name, name);
+        }
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        let ((said, heard), (go, wait)) = (mpsc::channel(), mpsc::channel());
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&statuses);
+        let handle = Worker::new(vault, conn, Some(Box::new(StepByStep(said, wait))), Box::new(move |s| sink.lock().unwrap().push(s.clone()))).spawn();
+        let next = || heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        let first = next();
+        write("yeni", "YENI");
+        handle.send(Command::Enqueue("notes/yeni.md".into()));
+        go.send(()).unwrap();
+        assert_eq!(next(), "YENI", "before the two notes the run still has");
+        // the user goes on writing it
+        write("yeni", "YENI\n\nDAHA");
+        handle.send(Command::Enqueue("notes/yeni.md".into()));
+        go.send(()).unwrap();
+        assert_eq!(next(), "DAHA");
+        go.send(()).unwrap();
+        let mut rest = vec![first, next()];
+        go.send(()).unwrap();
+        rest.push(next());
+        go.send(()).unwrap();
+        rest.sort();
+        assert_eq!(rest, ["a", "b", "c"]);
+        let (tx, rx) = mpsc::channel();
+        handle.send(Command::DropModel(tx));
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(queued_rows(&data), 0, "its commands queue nothing again");
+        assert!(heard.try_recv().is_err());
     }
 
     #[test]

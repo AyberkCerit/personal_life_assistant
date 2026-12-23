@@ -5,7 +5,9 @@ pub mod blocks;
 pub mod items;
 pub mod matching;
 
-use chrono::{DateTime, FixedOffset, Local, NaiveDate};
+use std::collections::{HashSet, VecDeque};
+
+use chrono::{DateTime, FixedOffset, Local, NaiveDate, TimeDelta};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::extraction::{extract_block, section_of, Source, ValidationSettings, MAY_HOLD_MORE};
@@ -132,23 +134,41 @@ pub fn has_interactive(conn: &Connection) -> rusqlite::Result<bool> {
 pub const NEW_NOTE_DAYS: i64 = 30;
 
 /// Queues every user note (first run, or after the app was closed while notes changed), and every
-/// known note that is no longer on disk, so its items get marked (FR-VLT-019).
+/// known note that is no longer on disk, so its items get marked (FR-VLT-019). The note changed last
+/// goes first (user test finding Y9): the model may need days for a vault that was there before it.
 pub fn enqueue_all(vault: &Vault, conn: &Connection, now: DateTime<FixedOffset>) -> Result<usize, PipelineError> {
-    let mut notes = list_user_notes(vault)?;
-    let known: std::collections::HashSet<String> =
+    let changed = |n: &str| std::fs::metadata(vault.root.join(n)).and_then(|m| m.modified()).ok();
+    let mut notes: Vec<(Option<std::time::SystemTime>, String)> = list_user_notes(vault)?.into_iter().map(|n| (changed(&n), n)).collect();
+    let known: HashSet<String> =
         conn.prepare("SELECT DISTINCT note_path FROM block WHERE missing = 0")?.query_map([], |r| r.get(0))?.collect::<Result<_, _>>()?;
     let since: std::time::SystemTime = (now - chrono::Duration::days(NEW_NOTE_DAYS)).into();
-    let recent = |n: &String| std::fs::metadata(vault.root.join(n)).and_then(|m| m.modified()).is_ok_and(|t| t >= since);
+    // gone from disk, or no longer the user's (moved into templates/, renamed to a conflict copy)
+    let listed: HashSet<&String> = notes.iter().map(|(_, n)| n).collect();
+    let gone = |n: &&String| !listed.contains(n) && (!vault.root.join(n).exists() || is_excluded(n, &vault.config.folders));
+    let gone: Vec<String> = known.iter().filter(gone).cloned().collect();
     // A note PLA wrote itself (FR-EXT-001) that never had blocks has nothing to extract: leaving it
     // out keeps "waiting for the model" honest. One that had blocks is still queued, so its items
     // are marked as having lost their source.
-    notes.retain(|n| known.contains(n) || (recent(n) && !std::fs::read_to_string(vault.root.join(n)).is_ok_and(|t| is_generated(&t))));
-    // gone from disk, or no longer the user's (moved into templates/, renamed to a conflict copy)
-    notes.extend(known.into_iter().filter(|n| !vault.root.join(n).exists() || is_excluded(n, &vault.config.folders)));
-    for note in &notes {
-        enqueue(conn, note, now)?;
-    }
-    Ok(notes.len())
+    let recent = |at: &Option<std::time::SystemTime>| at.is_some_and(|t| t >= since);
+    notes.retain(|(at, n)| known.contains(n) || (recent(at) && !std::fs::read_to_string(vault.root.join(n)).is_ok_and(|t| is_generated(&t))));
+    notes.sort_by(|(at, n), (bt, m)| bt.cmp(at).then_with(|| n.cmp(m)));
+    let order: Vec<String> = gone.into_iter().chain(notes.into_iter().map(|(_, n)| n)).collect();
+    // `QUEUE_ORDER` goes by the time a note was queued: a millisecond each, the last one at `now`, so
+    // an outside change that comes later is behind them. A note still waiting from before takes its new
+    // place; this device's edits stay ahead of all of them.
+    crate::db::atomically(conn, "enqueue_all", || {
+        for (i, note) in order.iter().enumerate() {
+            let place = now - TimeDelta::milliseconds((order.len() - 1 - i) as i64);
+            conn.execute(
+                "INSERT INTO extraction_queue (note_path, queued_at, channel) VALUES (?1, ?2, 'auto')
+                 ON CONFLICT (note_path) DO UPDATE SET generation = generation + 1,
+                     queued_at = CASE WHEN channel = 'auto' THEN excluded.queued_at ELSE queued_at END",
+                params![note, place.to_rfc3339()],
+            )?;
+        }
+        Ok::<_, rusqlite::Error>(())
+    })?;
+    Ok(order.len())
 }
 
 pub fn queued_notes(conn: &Connection) -> rusqlite::Result<Vec<String>> {
@@ -240,17 +260,32 @@ pub fn process_queue(
     settings: &PipelineSettings,
     now: DateTime<FixedOffset>,
 ) -> Result<RunReport, PipelineError> {
-    process_queue_with(vault, conn, extractor, settings, now, &mut |_, _| {})
+    process_queue_with(vault, conn, extractor, settings, now, &mut Vec::new, &mut |_, _| {})
+}
+
+/// The queue as a run takes it: vanished notes first, so a renamed note can take over their blocks
+/// (decision 2026-10-02), without those the run is `done` with.
+fn next_notes(vault: &Vault, conn: &Connection, done: &HashSet<String>) -> rusqlite::Result<VecDeque<String>> {
+    let mut queue = queued_notes(conn)?;
+    queue.retain(|note| !done.contains(note));
+    queue.sort_by_key(|note| vault.root.join(note).exists());
+    Ok(queue.into())
 }
 
 /// `process_queue`, reporting each note's outcomes as soon as the note is done (the UI shows them
 /// with an Undo action while a long run continues, FR-EXT-015).
+///
+/// The queue is read again whenever it may have changed, so what the user writes during a run of
+/// hours is next, not last (user test finding Y9). `edited` gives the notes edited on this device
+/// since it was last asked, before each note. A note is taken once a run, however often it is queued
+/// again, unless the user edited it again.
 pub fn process_queue_with(
     vault: &Vault,
     conn: &mut Connection,
     extractor: &mut dyn Extractor,
     settings: &PipelineSettings,
-    now: DateTime<FixedOffset>,
+    started: DateTime<FixedOffset>,
+    edited: &mut dyn FnMut() -> Vec<String>,
     on_note: &mut dyn FnMut(&str, &[Outcome]),
 ) -> Result<RunReport, PipelineError> {
     let mut report = RunReport::default();
@@ -258,10 +293,26 @@ pub fn process_queue_with(
     if crate::sync::join::extraction_waits(conn)? {
         return Ok(report);
     }
-    let mut queue = queued_notes(conn)?;
-    // Vanished notes first, so a renamed note can take over their blocks (decision 2026-10-02).
-    queue.sort_by_key(|note| vault.root.join(note).exists());
-    for note in queue {
+    let clock = std::time::SystemTime::now(); // an `Instant` stands still while the computer sleeps
+    let mut done: HashSet<String> = HashSet::new();
+    let mut queue: VecDeque<String> = VecDeque::new();
+    let mut read_at: Option<i64> = None;
+    loop {
+        // "Tomorrow" in a note written during the run is counted from the day it was written.
+        let now = started + TimeDelta::from_std(clock.elapsed().unwrap_or_default()).unwrap_or_default();
+        let edits = edited();
+        for note in &edits {
+            enqueue_on(conn, note, Channel::Interactive, now)?;
+            done.remove(note);
+        }
+        // Changes when another connection wrote to the database: reading 2,000 notes after each note would cost more.
+        let version: i64 = conn.query_row("PRAGMA data_version", [], |r| r.get(0))?;
+        if read_at != Some(version) || !edits.is_empty() {
+            queue = next_notes(vault, conn, &done)?;
+            read_at = Some(version);
+        }
+        let Some(note) = queue.pop_front() else { break };
+        done.insert(note.clone());
         // A rename in the UI moves the queue row meanwhile (fileops); the new path is queued under its own name.
         // Another worker holding the note keeps it (Android plan Task 1.4).
         let owner = settings.queue_owner;
@@ -407,7 +458,7 @@ fn adopt_claimed_blocks(
     waited: bool,
     settings: &PipelineSettings,
     now: DateTime<FixedOffset>,
-) -> rusqlite::Result<Option<std::collections::HashSet<String>>> {
+) -> rusqlite::Result<Option<HashSet<String>>> {
     let mut adopted = std::collections::HashSet::new();
     if !crate::sync::outbox::is_enabled(conn)? {
         return Ok(Some(adopted));
@@ -444,6 +495,8 @@ mod tests {
         rejects: HashMap<String, u16>,
         /// Enqueues this note through a second connection during the first call (an edit arriving mid-run).
         side_enqueue: Option<(Connection, String)>,
+        /// The channel of `side_enqueue`.
+        side_channel: Option<Channel>,
     }
 
     impl Scripted {
@@ -454,6 +507,7 @@ mod tests {
                 down: false,
                 rejects: HashMap::new(),
                 side_enqueue: None,
+                side_channel: None,
             }
         }
     }
@@ -464,7 +518,7 @@ mod tests {
                 return Err(LlmError::Http("connection refused".into()));
             }
             if let Some((side, note)) = self.side_enqueue.take() {
-                enqueue(&side, &note, at(T2)).unwrap();
+                enqueue_on(&side, &note, self.side_channel.unwrap_or(Channel::Auto), at(T2)).unwrap();
             }
             if let Some(code) = self.rejects.get(text) {
                 return Err(LlmError::Status(*code));
@@ -860,6 +914,70 @@ mod tests {
         assert_eq!(claim_next(&conn, "a", lease, at(T2)).unwrap().as_deref(), Some("notes/edit.md"));
     }
 
+    /// Notes `a` to `d`, one line each that names its note, and a script that remembers the order.
+    fn four_notes() -> (tempfile::TempDir, Vault, Connection, Scripted) {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        for name in ["a", "b", "c", "d"] {
+            write(&vault, &format!("notes/{name}.md"), name.as_bytes());
+        }
+        (tmp, vault, conn, Scripted::new(&[]))
+    }
+    fn read(x: &Scripted) -> String {
+        x.calls.iter().map(|(_, text)| text.as_str()).collect()
+    }
+
+    #[test]
+    fn a_note_written_during_a_long_run_is_next() {
+        // User test finding Y9: it waited for the 37 notes the run had started with.
+        let (tmp, vault, mut conn, mut x) = four_notes();
+        enqueue_all(&vault, &conn, at(T1)).unwrap();
+        write(&vault, "notes/yeni.md", b"YENI");
+        x.side_enqueue = Some((Connection::open(tmp.path().join(".data/pla.db")).unwrap(), "notes/yeni.md".into()));
+        x.side_channel = Some(Channel::Interactive);
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1)).unwrap();
+        assert_eq!(read(&x), "aYENIbcd");
+        assert!(queued_notes(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_note_is_taken_again_in_one_run_only_when_the_user_edits_it() {
+        let (tmp, vault, mut conn, mut x) = four_notes();
+        enqueue_all(&vault, &conn, at(T1)).unwrap();
+        // "a" is queued again while it is read, as by the folder watcher
+        x.side_enqueue = Some((Connection::open(tmp.path().join(".data/pla.db")).unwrap(), "notes/a.md".into()));
+        let mut asked = 0;
+        let mut edited = || {
+            asked += 1;
+            // after "a" and "b" the user goes on writing "a"
+            if asked == 3 {
+                write(&vault, "notes/a.md", b"a\n\nA2");
+                return vec!["notes/a.md".to_owned()];
+            }
+            Vec::new()
+        };
+        process_queue_with(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1), &mut edited, &mut |_, _| {}).unwrap();
+        assert_eq!(read(&x), "abA2cd");
+        assert!(queued_notes(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn the_catch_up_starts_with_the_note_changed_last() {
+        let (_tmp, vault, mut conn, mut x) = four_notes();
+        for (name, day) in [("a", 1), ("b", 4), ("c", 3), ("d", 5)] {
+            let then = std::time::SystemTime::from(at(&format!("2026-10-0{day}T09:00:00+03:00")));
+            std::fs::File::options().write(true).open(vault.root.join(format!("notes/{name}.md"))).unwrap().set_modified(then).unwrap();
+        }
+        // Queued before the model was there; since then "a" was edited outside PLA.
+        enqueue_all(&vault, &conn, at(T1)).unwrap();
+        assert_eq!(queued_notes(&conn).unwrap(), ["notes/d.md", "notes/b.md", "notes/c.md", "notes/a.md"]);
+        write(&vault, "notes/a.md", b"a");
+        enqueue_all(&vault, &conn, at(T2)).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T2)).unwrap();
+        assert_eq!(read(&x), "adbc");
+    }
+
     #[test]
     fn auto_enqueue_never_demotes_interactive() {
         let tmp = tempfile::tempdir().unwrap();
@@ -1105,7 +1223,7 @@ mod tests {
     }
 
     #[test]
-    fn a_note_renamed_while_queued_is_skipped_not_the_whole_run() {
+    fn a_note_renamed_while_queued_is_taken_under_its_new_name() {
         // code review 2026-11-14: the UI's rename moved the queue row and the run stopped with QueryReturnedNoRows
         let tmp = tempfile::tempdir().unwrap();
         let vault = open_vault(tmp.path()).unwrap();
@@ -1115,20 +1233,25 @@ mod tests {
         write(&vault, "notes/plan.md", DENTIST.as_bytes());
         enqueue_all(&vault, &conn, at(T1)).unwrap();
         let mut x = Scripted::new(&[(DENTIST, DENTIST_JSON)]);
-        // the first note's model call renames the second one's queue row, as fileops::move_note does
-        struct Renaming<'a>(&'a mut Scripted, Option<Connection>);
+        // the first note's model call renames the second one and its queue row, as fileops::move_note does
+        struct Renaming<'a>(&'a mut Scripted, Option<Connection>, std::path::PathBuf);
         impl Extractor for Renaming<'_> {
             fn extract_raw(&mut self, reference: NaiveDate, text: &str) -> Result<String, LlmError> {
                 if let Some(side) = self.1.take() {
+                    std::fs::rename(self.2.join("plan.md"), self.2.join("plan2.md")).unwrap();
                     side.execute("UPDATE extraction_queue SET note_path = 'notes/plan2.md' WHERE note_path = 'notes/plan.md'", []).unwrap();
                 }
                 self.0.extract_raw(reference, text)
             }
         }
         let side = Connection::open(data.join("pla.db")).unwrap();
-        let report = process_queue(&vault, &mut conn, &mut Renaming(&mut x, Some(side)), &PipelineSettings::default(), at(T1)).unwrap();
+        let report =
+            process_queue(&vault, &mut conn, &mut Renaming(&mut x, Some(side), vault.root.join("notes")), &PipelineSettings::default(), at(T1)).unwrap();
         assert_eq!(report.model_error, None);
-        assert_eq!(queued_notes(&conn).unwrap(), vec!["notes/plan2.md"], "the renamed note stays queued under its new name");
+        assert!(queued_notes(&conn).unwrap().is_empty());
+        assert_eq!(tasks(&conn).len(), 1);
+        let note: String = conn.query_row("SELECT b.note_path FROM task t JOIN block b ON b.block_id = t.block_id", [], |r| r.get(0)).unwrap();
+        assert_eq!(note, "notes/plan2.md");
     }
 
     #[test]
@@ -1216,8 +1339,10 @@ mod tests {
         let mut x = Scripted::new(&[(DENTIST, DENTIST_JSON)]);
         enqueue_all(&vault, &conn, at(T1)).unwrap();
         let mut seen: Vec<(String, usize)> = Vec::new();
-        process_queue_with(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1), &mut |note, outcomes| seen.push((note.to_owned(), outcomes.len())))
-            .unwrap();
+        process_queue_with(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1), &mut Vec::new, &mut |note, outcomes| {
+            seen.push((note.to_owned(), outcomes.len()))
+        })
+        .unwrap();
         assert_eq!(seen, vec![("notes/a.md".to_owned(), 1), ("notes/b.md".to_owned(), 1)]);
     }
 
