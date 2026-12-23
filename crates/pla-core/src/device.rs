@@ -15,6 +15,11 @@ use serde::{Deserialize, Serialize};
 const DEVICE_FILE: &str = "device.json";
 /// How long a heartbeat counts as "this device is still in use" (MOB-SYN-007).
 pub const HEARTBEAT_FRESH_DAYS: i64 = 30;
+/// What this PLA reads in the other devices' logs. An older PLA marks an entry for a table it does
+/// not know as applied and never reads it again, so such an entry is written only for a device whose
+/// level can read it (known limit: `recall::inbox::READS_INBOX`). 2: `memory_inbox` (mobile M6). A
+/// heartbeat without a level is older than that.
+pub const SYNC_LEVEL: u32 = 2;
 /// Characters of the id in backup names.
 pub const SHORT_ID_LEN: usize = 8;
 
@@ -41,6 +46,9 @@ pub struct Heartbeat {
     pub platform: String,
     /// RFC 3339.
     pub last_seen: String,
+    /// The device's `SYNC_LEVEL`; 0 when its PLA does not say.
+    #[serde(default)]
+    pub sync_level: u32,
 }
 
 impl Device {
@@ -92,7 +100,13 @@ pub fn write_heartbeat(vault_root: &Path, device: &Device, now: DateTime<FixedOf
     let dir = devices_dir(vault_root);
     std::fs::create_dir_all(&dir)?;
     let file = dir.join(format!("{}.json", device.id));
-    let beat = Heartbeat { device_id: device.id.clone(), name: device.name.clone(), platform: device.platform.clone(), last_seen: now.to_rfc3339() };
+    let beat = Heartbeat {
+        device_id: device.id.clone(),
+        name: device.name.clone(),
+        platform: device.platform.clone(),
+        last_seen: now.to_rfc3339(),
+        sync_level: SYNC_LEVEL,
+    };
     crate::fs_atomic::write_atomic(&file, serde_json::to_string_pretty(&beat).expect("serializes").as_bytes())?;
     Ok(file)
 }
@@ -129,7 +143,7 @@ pub fn other_devices(vault_root: &Path, own_id: &str) -> Vec<Heartbeat> {
         for entry in entries.filter_map(|e| e.ok()).filter(|e| e.file_type().is_ok_and(|t| t.is_dir())) {
             let id = entry.file_name().to_string_lossy().into_owned();
             if is_device_id(&id) && id != own_id && !others.iter().any(|b| b.device_id == id) {
-                others.push(Heartbeat { device_id: id, name: String::new(), platform: String::new(), last_seen: String::new() });
+                others.push(Heartbeat { device_id: id, name: String::new(), platform: String::new(), last_seen: String::new(), sync_level: 0 });
             }
         }
     }
@@ -182,6 +196,18 @@ mod tests {
     }
 
     #[test]
+    fn a_heartbeat_tells_what_its_device_can_read() {
+        let tmp = tempfile::tempdir().unwrap();
+        let device = Device::load_or_create(&tmp.path().join("data")).unwrap();
+        let file = write_heartbeat(tmp.path(), &device, at("2026-12-09T10:00:00+03:00")).unwrap();
+        assert_eq!(heartbeats(tmp.path())[0].sync_level, 2);
+        // written by a PLA from before the level
+        let old = format!(r#"{{"device_id":"{}","name":"PC","platform":"linux","last_seen":"2026-12-09T10:00:00+03:00"}}"#, device.id);
+        std::fs::write(file, old).unwrap();
+        assert_eq!(heartbeats(tmp.path())[0].sync_level, 0);
+    }
+
+    #[test]
     fn a_heartbeat_is_recent_for_thirty_days() {
         let tmp = tempfile::tempdir().unwrap();
         let device = Device::load_or_create(&tmp.path().join("data")).unwrap();
@@ -229,7 +255,13 @@ mod tests {
         assert_eq!(others[0].device_id, stranger);
         assert!(others[0].name.is_empty() && others[0].last_seen.is_empty(), "unknown device");
         // with a heartbeat too, it is listed once, by its heartbeat
-        let beat = Heartbeat { device_id: stranger.into(), name: "Telefon".into(), platform: "android".into(), last_seen: "2026-12-09T10:00:00+03:00".into() };
+        let beat = Heartbeat {
+            device_id: stranger.into(),
+            name: "Telefon".into(),
+            platform: "android".into(),
+            last_seen: "2026-12-09T10:00:00+03:00".into(),
+            sync_level: 0,
+        };
         std::fs::create_dir_all(tmp.path().join(".pla/devices")).unwrap();
         std::fs::write(tmp.path().join(format!(".pla/devices/{stranger}.json")), serde_json::to_string(&beat).unwrap()).unwrap();
         assert_eq!(other_devices(tmp.path(), &own.id), vec![beat]);

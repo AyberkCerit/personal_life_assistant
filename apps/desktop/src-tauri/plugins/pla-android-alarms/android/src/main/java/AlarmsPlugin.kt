@@ -32,7 +32,8 @@ class AlarmsPlugin(private val activity: Activity) : Plugin(activity) {
     val alarms = activity.getSystemService(Context.ALARM_SERVICE) as AlarmManager
     val result = JSObject()
     result.put("notifications", NotificationManagerCompat.from(activity).areNotificationsEnabled())
-    result.put("exact", alarms.canScheduleExactAlarms())
+    // before Android 12 exact alarms need no permission, and the call that asks does not exist
+    result.put("exact", Build.VERSION.SDK_INT < Build.VERSION_CODES.S || alarms.canScheduleExactAlarms())
     return result
   }
 
@@ -58,6 +59,10 @@ class AlarmsPlugin(private val activity: Activity) : Plugin(activity) {
 
   @Command
   fun openExactAlarmSettings(invoke: Invoke) {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) { // no such screen: already allowed
+      invoke.resolve(status())
+      return
+    }
     val forPla = Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.parse("package:" + activity.packageName))
     startActivityForResult(invoke, forPla, "exactResult")
   }

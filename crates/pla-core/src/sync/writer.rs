@@ -9,20 +9,30 @@ use std::path::Path;
 use chrono::{DateTime, FixedOffset};
 use rusqlite::Connection;
 
-use crate::device::{heartbeats, recently_seen, Device};
+use crate::device::{heartbeats, recently_seen, Device, Heartbeat, SYNC_LEVEL};
 
 /// Whether `own` writes the shared background files of this vault.
 pub fn is_writer(conn: &Connection, vault_root: &Path, own: &Device, now: DateTime<FixedOffset>) -> rusqlite::Result<bool> {
+    Ok(other_writer(conn, vault_root, own, now)?.is_none())
+}
+
+/// What the writer device can read in the logs (`device::SYNC_LEVEL`): this device's own level when
+/// it writes itself, 0 for a PLA from before the level. `None`: not known (the database failed).
+pub fn writer_level(conn: &Connection, vault_root: &Path, own: &Device, now: DateTime<FixedOffset>) -> Option<u32> {
+    Some(other_writer(conn, vault_root, own, now).ok()?.map_or(SYNC_LEVEL, |b| b.sync_level))
+}
+
+/// The device that writes instead of `own`; `None` when `own` writes.
+fn other_writer(conn: &Connection, vault_root: &Path, own: &Device, now: DateTime<FixedOffset>) -> rusqlite::Result<Option<Heartbeat>> {
     if !super::outbox::is_enabled(conn)? {
-        return Ok(true);
+        return Ok(None);
     }
     let rank = |platform: &str, id: &str| (platform == "android", id.to_owned());
-    let best_other = heartbeats(vault_root)
+    Ok(heartbeats(vault_root)
         .into_iter()
         .filter(|b| b.device_id != own.id && recently_seen(vault_root, &b.device_id, now))
-        .map(|b| rank(&b.platform, &b.device_id))
-        .min();
-    Ok(best_other.is_none_or(|other| rank(&own.platform, &own.id) < other))
+        .min_by_key(|b| rank(&b.platform, &b.device_id))
+        .filter(|b| rank(&b.platform, &b.device_id) < rank(&own.platform, &own.id)))
 }
 
 #[cfg(test)]
@@ -54,6 +64,24 @@ mod tests {
         }
         assert!(!is_writer(&conn, &vault, &phone, now).unwrap());
         assert!(is_writer(&conn, &vault, &pc, now).unwrap());
+    }
+
+    #[test]
+    fn the_writers_level_comes_from_its_heartbeat() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("kasa");
+        let conn = open_databases(&tmp.path().join("d")).unwrap().pla;
+        let now = at("2026-12-23T10:00:00+03:00");
+        let (phone, pc) = (device('a', "android"), device('b', "linux"));
+        let beat = write_heartbeat(&vault, &pc, now).unwrap();
+        let old = format!(r#"{{"device_id":"{}","name":"PC","platform":"linux","last_seen":"{}"}}"#, pc.id, now.to_rfc3339());
+        std::fs::write(&beat, old).unwrap();
+        assert_eq!(writer_level(&conn, &vault, &phone, now), Some(SYNC_LEVEL), "sync off: this device writes");
+        crate::sync::outbox::set_enabled(&conn, true).unwrap();
+        assert_eq!(writer_level(&conn, &vault, &phone, now), Some(0), "the desktop's PLA is older");
+        assert_eq!(writer_level(&conn, &vault, &pc, now), Some(SYNC_LEVEL), "the writer itself");
+        write_heartbeat(&vault, &pc, now).unwrap();
+        assert_eq!(writer_level(&conn, &vault, &phone, now), Some(2), "the desktop was updated");
     }
 
     #[test]

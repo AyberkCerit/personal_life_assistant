@@ -39,6 +39,12 @@ object AlarmPlan {
   fun zoneOf(named: String?, fallback: ZoneId): ZoneId =
     named?.let { runCatching { ZoneId.of(it) }.getOrNull() } ?: fallback
 
+  /**
+   * Whether exact alarms may be set. Android 11 (API 30, PLA's lowest) needs no permission for them
+   * and lacks the call that asks (`canScheduleExactAlarms`, API 31), so `granted` is not called there.
+   */
+  fun canExact(sdk: Int, granted: () -> Boolean): Boolean = sdk < 31 || granted()
+
   fun mode(canExact: Boolean): AlarmMode = if (canExact) AlarmMode.EXACT else AlarmMode.WINDOW
 
   /** Reminders of the same minute share one notification group (MOB-NTF-007). */

@@ -59,7 +59,7 @@ class StoragePlugin(private val activity: Activity) : Plugin(activity) {
       }
       intent.action == Intent.ACTION_VIEW && intent.data?.scheme == "pla" -> {
         val kind = intent.data?.host
-        if (kind != "today" && kind != "new") return null
+        if (kind != "today" && kind != "new" && kind != "capture") return null
         capture.put("kind", kind)
       }
       else -> return null
