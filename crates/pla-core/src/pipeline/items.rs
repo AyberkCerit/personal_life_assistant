@@ -35,6 +35,8 @@ struct Existing {
     signature: String,
     user_owned: bool,
     claimed: bool,
+    /// From this very block, not from one of the note's that vanished.
+    here: bool,
 }
 
 fn normalize(s: &str) -> String {
@@ -154,6 +156,20 @@ pub fn apply_block_items(
         if pairing[i].is_none() && !existing[j].claimed {
             existing[j].claimed = true;
             pairing[i] = Some(j);
+        }
+    }
+    // 4. one record of a kind left on both sides is the same one on another day: the day is part of
+    // the signature, so an edited paragraph wrote its one night of sleep twice (user test finding O5).
+    // Water and workouts stay apart: they add up, or are named by their exercise.
+    for kind in [MetricKind::Sleep, MetricKind::Steps, MetricKind::Weight] {
+        let is_new = |i: &usize| pairing[*i].is_none() && !rejected[*i] && matches!(&accepted[*i].0, ValidItem::Metric { kind: k, .. } if *k == kind);
+        let group = format!("metric:{}:", kind.as_str());
+        let is_left = |e: &Existing| e.here && !e.claimed && !e.user_owned && e.signature.starts_with(&group);
+        let new: Vec<usize> = (0..accepted.len()).filter(is_new).collect();
+        let left: Vec<usize> = (0..existing.len()).filter(|j| is_left(&existing[*j])).collect();
+        if let ([i], [j]) = (&new[..], &left[..]) {
+            existing[*j].claimed = true;
+            pairing[*i] = Some(*j);
         }
     }
 
@@ -332,25 +348,30 @@ fn load_existing(conn: &Connection, block_id: &str, vanished_since: &str) -> rus
                            WHERE b.block_id = ?1 AND o.missing = 1 AND julianday(o.missing_since) >= julianday(?2)))";
     let mut out: Vec<Existing> = conn
         .prepare(&format!(
-            "SELECT task_id, COALESCE(item_signature, ''), user_modified, status FROM task WHERE origin = 'extracted' AND routine_id IS NULL AND {SOURCES}"
+            "SELECT task_id, COALESCE(item_signature, ''), user_modified, status, block_id = ?1 FROM task WHERE origin = 'extracted' AND routine_id IS NULL AND {SOURCES}"
         ))?
         .query_map([block_id, vanished_since], |r| {
             let status: String = r.get(3)?;
-            Ok(Existing { item: ItemRef::Task(r.get(0)?), signature: r.get(1)?, user_owned: r.get::<_, bool>(2)? || status != "open", claimed: false })
+            let user_owned = r.get::<_, bool>(2)? || status != "open";
+            Ok(Existing { item: ItemRef::Task(r.get(0)?), signature: r.get(1)?, user_owned, claimed: false, here: r.get(4)? })
         })?
         .collect::<Result<_, _>>()?;
     let metrics: Vec<Existing> = conn
-        .prepare(&format!("SELECT metric_id, COALESCE(item_signature, ''), user_modified FROM metric_record WHERE origin = 'extracted' AND {SOURCES}"))?
+        .prepare(&format!(
+            "SELECT metric_id, COALESCE(item_signature, ''), user_modified, block_id = ?1 FROM metric_record WHERE origin = 'extracted' AND {SOURCES}"
+        ))?
         .query_map([block_id, vanished_since], |r| {
-            Ok(Existing { item: ItemRef::Metric(r.get(0)?), signature: r.get(1)?, user_owned: r.get(2)?, claimed: false })
+            Ok(Existing { item: ItemRef::Metric(r.get(0)?), signature: r.get(1)?, user_owned: r.get(2)?, claimed: false, here: r.get(3)? })
         })?
         .collect::<Result<_, _>>()?;
     out.extend(metrics);
     // A routine the user edited or paused is theirs.
     let routines: Vec<Existing> = conn
-        .prepare(&format!("SELECT routine_id, COALESCE(item_signature, ''), user_modified OR paused FROM routine WHERE origin = 'extracted' AND {SOURCES}"))?
+        .prepare(&format!(
+            "SELECT routine_id, COALESCE(item_signature, ''), user_modified OR paused, block_id = ?1 FROM routine WHERE origin = 'extracted' AND {SOURCES}"
+        ))?
         .query_map([block_id, vanished_since], |r| {
-            Ok(Existing { item: ItemRef::Routine(r.get(0)?), signature: r.get(1)?, user_owned: r.get(2)?, claimed: false })
+            Ok(Existing { item: ItemRef::Routine(r.get(0)?), signature: r.get(1)?, user_owned: r.get(2)?, claimed: false, here: r.get(3)? })
         })?
         .collect::<Result<_, _>>()?;
     out.extend(routines);
@@ -645,6 +666,88 @@ mod tests {
         assert_eq!(rows[1].1, r#"{"value":80.0,"exercise":"Squat","sets":3,"reps":8}"#);
         assert_eq!(rows[1].4, format!("metric:workout:{}:squat", rows[1].3));
         assert_eq!(rows[2].4, format!("metric:workout:{}:bench", rows[2].3));
+    }
+
+    fn metric(kind: &str, day_offset: i64, value: f64) -> String {
+        format!(r#"{{"type":"metric","when":{{"day_offset":{day_offset}}},"metric":{{"kind":"{kind}","value":{value}}}}}"#)
+    }
+    /// type, date and value of every record, oldest day first
+    fn records(conn: &Connection) -> Vec<(String, String, f64)> {
+        conn.prepare("SELECT type, date, json_extract(value_json, '$.value') FROM metric_record ORDER BY date, rowid")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+    fn rec(kind: &str, date: &str, value: f64) -> (String, String, f64) {
+        (kind.into(), date.into(), value)
+    }
+
+    #[test]
+    fn a_record_the_edited_note_dates_differently_moves() {
+        // user test finding O5: the paragraph changed and its one night stood on two days
+        let (_t, conn) = setup();
+        apply(&conn, &metric("sleep", 0, 7.0));
+        let out = apply(&conn, &metric("sleep", -1, 7.5));
+        assert!(matches!(&out[..], [Outcome::Updated(ItemRef::Metric(_))]), "{out:?}");
+        assert_eq!(records(&conn), [rec("sleep", "2026-10-05", 7.5)]);
+        // and is found under its new day afterwards
+        assert!(matches!(&apply(&conn, &metric("sleep", -1, 7.5))[..], [Outcome::Updated(_)]));
+        // each kind on its own
+        apply(&conn, &format!("{},{}", metric("sleep", 0, 7.5), metric("weight", 0, 80.0)));
+        apply(&conn, &format!("{},{}", metric("sleep", -1, 7.5), metric("weight", -2, 80.0)));
+        assert_eq!(records(&conn), [rec("weight", "2026-10-04", 80.0), rec("sleep", "2026-10-05", 7.5)]);
+    }
+
+    #[test]
+    fn two_days_of_one_kind_stay_two_records() {
+        // "Pazartesi 6, salı 7 saat uyudum" (metrics final review I1)
+        let (_t, conn) = setup();
+        let both = format!("{},{}", metric("sleep", -2, 6.0), metric("sleep", -1, 7.0));
+        apply(&conn, &both);
+        apply(&conn, &both);
+        assert_eq!(records(&conn), [rec("sleep", "2026-10-04", 6.0), rec("sleep", "2026-10-05", 7.0)]);
+        // a third night is a new one, not one of the two moved
+        let out = apply(&conn, &format!("{both},{}", metric("sleep", 0, 8.0)));
+        assert!(matches!(&out[..], [Outcome::Updated(_), Outcome::Updated(_), Outcome::Added(_)]), "{out:?}");
+        // two left over on either side: nobody can say which is which
+        let out = apply(&conn, &format!("{},{},{}", metric("sleep", -2, 6.0), metric("sleep", -4, 7.0), metric("sleep", -5, 8.0)));
+        assert!(matches!(&out[..], [Outcome::Updated(_), Outcome::Added(_), Outcome::Added(_)]), "{out:?}");
+        // one night first, then two
+        let (_t, conn) = setup();
+        apply(&conn, &metric("sleep", -1, 7.0));
+        apply(&conn, &both);
+        assert_eq!(records(&conn), [rec("sleep", "2026-10-04", 6.0), rec("sleep", "2026-10-05", 7.0)]);
+    }
+
+    #[test]
+    fn only_an_untouched_record_of_this_block_moves() {
+        let (_t, conn) = setup();
+        // water adds up, and a workout is its exercise on its day
+        apply(&conn, &metric("water", 0, 500.0));
+        assert!(matches!(&apply(&conn, &metric("water", -1, 500.0))[..], [Outcome::Added(_)]));
+        let squat =
+            |day: i64| format!(r#"{{"type":"metric","when":{{"day_offset":{day}}},"metric":{{"kind":"workout","exercise":"squat","sets":5,"reps":5}}}}"#);
+        apply(&conn, &squat(0));
+        assert!(matches!(&apply(&conn, &squat(-1))[..], [Outcome::Added(_)]));
+        // what the user corrected stays where they put it
+        apply(&conn, &metric("sleep", 0, 7.0));
+        conn.execute("UPDATE metric_record SET user_modified = 1 WHERE type = 'sleep'", []).unwrap();
+        assert!(matches!(&apply(&conn, &metric("sleep", -1, 7.0))[..], [Outcome::Added(_)]));
+        // a paragraph that was deleted keeps its record; the new one beside it has its own
+        let (_t, conn) = setup();
+        apply(&conn, &metric("sleep", 0, 7.0));
+        conn.execute("UPDATE block SET missing = 1, missing_since = ?1 WHERE block_id = 'b1'", [NOW]).unwrap();
+        conn.execute(
+            "INSERT INTO block (block_id, note_path, position, text, text_hash, first_seen_at, last_seen_at) VALUES ('b2', 'n.md', 0, 'y', 'h2', ?1, ?1)",
+            [NOW],
+        )
+        .unwrap();
+        let ex = parse_extraction(&format!(r#"{{"items": [{}]}}"#, metric("sleep", -1, 6.0))).unwrap();
+        let out = apply_block_items(&conn, "b2", reference(), &ex, &ValidationSettings::default(), None, now()).unwrap();
+        assert!(matches!(&out[..], [Outcome::Added(_)]), "{out:?}");
+        assert_eq!(count(&conn, "metric_record"), 2);
     }
 
     #[test]
