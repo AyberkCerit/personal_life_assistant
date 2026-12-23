@@ -20,6 +20,7 @@
   // an answer goes on, and is seen, while the user looks at the tasks.
   let {
     modelMissing,
+    notesOnly = false,
     paused = false,
     assistantName = "",
     onOpenNote,
@@ -27,6 +28,8 @@
     onShowModel,
   }: {
     modelMissing: boolean;
+    /** The user chose "notes only" here (MOB-VLT-006): that is why there is no model. */
+    notesOnly?: boolean;
     /** Background AI paused: no read-ahead (and none counted, so it comes once resumed). */
     paused?: boolean;
     /** The name the user gave the assistant ("" = the default title). */
@@ -324,8 +327,8 @@
     <footer>
       {#if modelMissing}
         <div class="nomodel">
-          <span>{t("qa.error.no_model")}</span>
-          <Button variant="primary" onclick={onShowModel}>{t("qa.download")}</Button>
+          <span>{t(notesOnly ? "qa.notesOnly" : "qa.error.no_model")}</span>
+          {#if !notesOnly}<Button variant="primary" onclick={onShowModel}>{t("qa.download")}</Button>{/if}
         </div>
       {/if}
       {#if notice}<p class="error" role="alert"><CircleAlert size={14} strokeWidth={2} aria-hidden="true" />{notice}</p>{/if}

@@ -33,6 +33,8 @@
   import QuickOpen from "./lib/QuickOpen.svelte";
   import AssistantPanel from "./lib/AssistantPanel.svelte";
   import MemoryBanner from "./lib/MemoryBanner.svelte";
+  import OtherDeviceBanner from "./lib/OtherDeviceBanner.svelte";
+  import { otherDeviceWarning } from "./lib/otherDevices.svelte";
   import Sparkles from "@lucide/svelte/icons/sparkles";
   import { fold } from "./lib/media";
   import SearchPanel from "./lib/SearchPanel.svelte";
@@ -82,7 +84,10 @@
   let assistant: ReturnType<typeof AssistantPanel> | undefined = $state();
   /** Settings > AI: the assistant's own name, shown on its tab ("" = the default title). */
   let assistantName = $state("");
-  const loadAssistantName = () => void api.settingsGet().then((v) => (assistantName = v.persona.name)).catch(() => {});
+  let notesOnly = $state(false); // MOB-VLT-006: no AI and no reminders on this computer
+  const readSettings = () => void api.settingsGet().then((v) => ((assistantName = v.persona.name), (notesOnly = v.notes_only))).catch(() => {});
+  /** MOB-VLT-006: another device uses this vault and sync is off. Read again when the window comes to the front: the phone may have joined since. */
+  const otherDevices = otherDeviceWarning((e) => (error = failure(e)), readSettings);
   let quickOpen = $state(false);
   let treeDialog = $state(false); // a tree dialog (move, delete, template…) is open
   let memory = $state<{ pending: number; total: number } | null>(null); // FR-MEM-003 progress
@@ -197,7 +202,8 @@
 
   function closeSettings() {
     settingsOpen = false;
-    loadAssistantName();
+    readSettings();
+    void otherDevices.read(); // sync may be on now
     // A language switch re-renders the app, so the element that opened the window may be gone.
     const back = settingsOpener?.isConnected ? settingsOpener : document.querySelector<HTMLElement>(".status .end button");
     back?.focus();
@@ -247,6 +253,7 @@
     restoreOffer = info.restore_offer;
     status = await api.workerStatus(); // the first status may have been sent before we listened
     error = null;
+    void otherDevices.read();
     await refresh();
   }
 
@@ -409,6 +416,7 @@
         inbox = info.inbox ?? "inbox";
         folders = info.folders;
         if (vaultPath) {
+          void otherDevices.read();
           await refresh();
           status = await api.workerStatus(); // F4a M2: do not miss the first status
         }
@@ -438,7 +446,7 @@
     const unPaused = api.onPausedChanged((p) => (status = { ...status, paused: p }));
     const unModel = api.onModelDownload((s) => (modelDownload = s));
     const unSettings = api.onOpenSettings(openSettings);
-    loadAssistantName();
+    readSettings();
     // FR-SCH-007: the weekly report's notification opens the report
     // (only in the vault it was written in: another may be open since, final review M6)
     const unOpen = api.onOpenNote((note) => {
@@ -524,7 +532,7 @@
   });
 </script>
 
-<svelte:window bind:innerWidth={windowWidth} />
+<svelte:window bind:innerWidth={windowWidth} onfocus={() => void (vaultPath && otherDevices.read())} />
 {#key uiLang}
 {#if !loaded}
   <!-- startup: nothing to flash before we know whether the wizard is due -->
@@ -572,6 +580,7 @@
       <MemoryBanner languageModel={status.model !== "not_installed"} />
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
       {#if error}<ErrorBanner {error} onClose={() => (error = null)} />{/if}
+      <OtherDeviceBanner warning={otherDevices} />
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
       {#if center === "metrics"}
         <MetricsView
@@ -605,6 +614,7 @@
           <AssistantPanel
             bind:this={assistant}
             modelMissing={status.model === "not_installed"}
+            {notesOnly}
             paused={status.paused}
             {assistantName}
             onOpenNote={(p) => void openNote(p)}
@@ -619,7 +629,7 @@
         <Backlinks path={center === "editor" ? current : null} onOpen={(p, line) => void openNote(p, line)} />
       {/if}
     </aside>
-    <StatusBar {status} onResume={() => void api.setPaused(false)} download={modelDownload} onShowModel={() => (showModel = true)} onSettings={openSettings} {memory} />
+    <StatusBar {status} {notesOnly} onResume={() => void api.setPaused(false)} download={modelDownload} onShowModel={() => (showModel = true)} onSettings={openSettings} {memory} />
     <AddedToast onChanged={() => tasksVersion++} onRefused={(e) => (error = e)} />
   </div>
 {/if}

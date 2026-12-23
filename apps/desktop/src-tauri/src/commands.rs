@@ -47,6 +47,8 @@ pub struct Session {
     /// Background AI paused (FR-SCH-014): the indexer stops embedding too.
     pub memory_pause: Arc<AtomicBool>,
     pub worker: WorkerHandle,
+    /// "Notes only" on this device (MOB-VLT-006), for the scheduler (`apply_notes_only`).
+    pub notes_only: Arc<AtomicBool>,
     /// FR-SCH-016: when the weekly report is due; the settings screen changes it live.
     pub weekly: Arc<Mutex<pla_core::report::WeeklySchedule>>,
     /// Where this vault's pla.db and cache.db live (`<app root>/vaults/<vault_id>`).
@@ -194,6 +196,12 @@ pub(crate) fn with_pid_dir(cfg: pla_core::llm::ServerConfig) -> pla_core::llm::S
 /// window: a session a background component opened gets it too, and the model permit decides when
 /// it may run (mobile M3 plan, Task 3.3). The desktop finds its bundled server through the window.
 fn extractor(settings: &AppSettings) -> Option<(Box<dyn Extractor + Send>, PathBuf)> {
+    let cfg = server(settings)?;
+    let model = cfg.model.clone();
+    Some((Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)), model))
+}
+
+fn server(settings: &AppSettings) -> Option<pla_core::llm::ServerConfig> {
     if settings.notes_only {
         return None; // MOB-VLT-006: another device uses this vault and the user chose notes only here
     }
@@ -201,9 +209,19 @@ fn extractor(settings: &AppSettings) -> Option<(Box<dyn Extractor + Send>, PathB
     let bundled = crate::model_paths::android_server();
     #[cfg(not(target_os = "android"))]
     let bundled = bundled_server(crate::session::ui()?);
-    let cfg = with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled)?);
-    let model = cfg.model.clone();
-    Some((Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)), model))
+    Some(with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled)?))
+}
+
+/// "Notes only" chosen or lifted in the settings works at once: PLA may stay in the tray for weeks
+/// before it opens again (user test finding B-09). No reminder shows, the model stops as when it is
+/// removed, and it comes back when the choice is lifted.
+pub(crate) fn apply_notes_only(session: &Session, settings: &AppSettings) {
+    let was = session.notes_only.swap(settings.notes_only, Ordering::SeqCst);
+    if settings.notes_only && !was {
+        session.worker.drop_model(std::sync::mpsc::channel().0);
+    } else if let (true, Some(cfg)) = (was, server(settings)) {
+        session.worker.send(Command::UseModel(cfg));
+    }
 }
 
 /// Opens the vault at `root` with PLA's own folder at `app_root`. Needs no window (mobile spec §5.2):
@@ -293,9 +311,11 @@ pub(crate) fn start_session(
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<SchedCommand>();
     let notifier = AppNotifier::new(cmd_tx.clone());
     let weekly = Arc::new(Mutex::new(settings.weekly_report.clone()));
+    let notes_only = Arc::new(AtomicBool::new(settings.notes_only));
     let reports = vault.root.join(&vault.config.folders.reports).join("weekly");
     let mut scheduler = Scheduler::new(vault.root.clone(), sched_db, Box::new(notifier), platform::current(), Box::new(|| Local::now().fixed_offset()))
-        .with_weekly_report(reports, Arc::clone(&weekly));
+        .with_weekly_report(reports, Arc::clone(&weekly))
+        .with_notes_only(Arc::clone(&notes_only));
     if let Some(device) = device {
         scheduler = scheduler.with_device(device);
     }
@@ -327,6 +347,7 @@ pub(crate) fn start_session(
         embeds,
         memory_pause,
         worker: handle,
+        notes_only,
         weekly,
         _running: RunningGuard(dir.clone()),
         data_dir: dir,
@@ -650,12 +671,17 @@ pub fn settings_set(app: AppHandle, state: State<AppState>, key: String, value: 
         crate::notify::set_ui_language(settings.language.as_deref());
         crate::tray::refresh(&app);
     }
+    if key == "notes_only" {
+        if let Some(session) = state.session.lock().expect("session lock").as_ref() {
+            apply_notes_only(session, &settings);
+        }
+    }
     crate::qa_cmds::set_persona(settings.persona.clone());
     Ok(settings_view(&app, &state, &settings))
 }
 
 /// MOB-VLT-006: the other PLA devices whose heartbeat or sync folder is in the open vault, for the
-/// phone's warning. Empty without a vault, and once the user answered the warning.
+/// window's warning. Empty without a vault, and once the user answered the warning.
 #[tauri::command]
 pub fn other_devices(state: State<AppState>) -> Result<Vec<pla_core::device::Heartbeat>, String> {
     let root = app_root()?;

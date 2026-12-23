@@ -8,7 +8,7 @@
   import PenLine from "@lucide/svelte/icons/pen-line";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import type { PluginListener } from "@tauri-apps/api/core";
-  import { api, inTauri, type MetricRecord, type OtherDevice, type TreeEntry, type VaultInfo } from "./lib/api";
+  import { api, inTauri, type MetricRecord, type TreeEntry, type VaultInfo } from "./lib/api";
   import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
   import { applyTheme, type ThemePref } from "./theme/mode";
   import type { RestoreOffer, Section } from "./lib/settings";
@@ -21,7 +21,8 @@
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
-  import OtherDeviceBanner from "./lib/mobile/OtherDeviceBanner.svelte";
+  import OtherDeviceBanner from "./lib/OtherDeviceBanner.svelte";
+  import { otherDeviceWarning } from "./lib/otherDevices.svelte";
   import AlarmPermission from "./lib/mobile/AlarmPermission.svelte";
   import { alarmAsk, readAnswered, withAnswered, type AlarmAsk } from "./lib/alarmPermission";
   import Settings from "./lib/Settings.svelte";
@@ -77,8 +78,7 @@
   let error = $state<string | Failure | null>(null);
   let restoreOffer = $state<RestoreOffer | null>(null);
   // MOB-VLT-006: other PLA devices using this vault, until the user answers the warning
-  let otherDevices = $state<OtherDevice[]>([]);
-  let answeringOtherDevice = $state(false);
+  const otherDevices = otherDeviceWarning((e) => (error = failure(e)));
   // MOB-NTF-005, -006: what the reminders still need from the phone, once one exists
   let alarmCard = $state<AlarmAsk | null>(null);
   let answeringAlarm = $state(false);
@@ -344,7 +344,7 @@
     restoreOffer = info.restore_offer;
     error = null;
     void readStorageMode();
-    void readOtherDevices();
+    void otherDevices.read();
     void readAssistant();
     await refresh();
     await loadToday();
@@ -367,14 +367,6 @@
   $effect(() => {
     if (!assistantEnabled && screen.tab === "assistant") void navigate(() => rootOf("today"));
   });
-
-  async function readOtherDevices() {
-    try {
-      otherDevices = await api.otherDevices();
-    } catch (e) {
-      error = failure(e);
-    }
-  }
 
   async function checkAlarms() {
     try {
@@ -409,30 +401,6 @@
       error = failure(e);
     } finally {
       answeringAlarm = false;
-    }
-  }
-
-  async function syncFromBanner() {
-    answeringOtherDevice = true;
-    try {
-      await api.syncSet(true);
-      otherDevices = [];
-    } catch (e) {
-      error = failure(e);
-    } finally {
-      answeringOtherDevice = false;
-    }
-  }
-
-  async function answerOtherDevice(notesOnly: boolean) {
-    answeringOtherDevice = true;
-    try {
-      await api.setNotesOnly(notesOnly);
-      otherDevices = [];
-    } catch (e) {
-      error = failure(e);
-    } finally {
-      answeringOtherDevice = false;
     }
   }
 
@@ -471,7 +439,7 @@
       // a running vault only needs its tree again; one that failed to start is opened now
       if (vaultPath) {
         await resume();
-        void readOtherDevices();
+        void otherDevices.read();
         void takeCaptures(); // a share that came while the storage screen was up
       }
       else await vaultOpened(await api.openVault(path));
@@ -642,7 +610,7 @@
           void readAssistant();
           // with the storage lost the screen says so, and what reads the vault waits for `regrant`
           if (lostVault === null) {
-            void readOtherDevices();
+            void otherDevices.read();
             await refresh();
             await loadToday();
             void takeCaptures();
@@ -740,7 +708,7 @@
     <div class="banners">
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
       {#if error}<ErrorBanner {error} onClose={() => (error = null)} />{/if}
-      {#if otherDevices.length > 0}<OtherDeviceBanner devices={otherDevices} busy={answeringOtherDevice} onAnswer={(n) => void answerOtherDevice(n)} onSync={() => void syncFromBanner()} />{/if}
+      <OtherDeviceBanner warning={otherDevices} />
       {#if alarmCard}<AlarmPermission ask={alarmCard} busy={answeringAlarm} onAllow={() => void answerAlarm(true)} onLater={() => void answerAlarm(false)} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
       {#if storageMode === "app"}<Banner kind="warning" icon={CircleAlert}>{t("mobile.appStorage.banner")}</Banner>{/if}

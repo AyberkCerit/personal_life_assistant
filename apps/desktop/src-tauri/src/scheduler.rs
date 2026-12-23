@@ -3,6 +3,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -148,6 +149,9 @@ pub struct Scheduler {
     permit: Option<Arc<ModelPermit>>,
     /// When the last sync round ran (M5): at most one a minute (NFR-MOB-SYN-002).
     last_sync: Option<DateTime<FixedOffset>>,
+    /// The user chose "notes only" on this device (MOB-VLT-006): no reminders. The settings change it
+    /// live; the phone's alarms read the settings themselves (`headless::gate_take_due`).
+    notes_only: Arc<AtomicBool>,
 }
 
 /// How often the scheduler runs a sync round while PLA is open (NFR-MOB-SYN-002: a reminder
@@ -174,7 +178,13 @@ impl Scheduler {
             alarm_manager: None,
             permit: None,
             last_sync: None,
+            notes_only: Arc::default(),
         }
+    }
+
+    pub fn with_notes_only(mut self, notes_only: Arc<AtomicBool>) -> Self {
+        self.notes_only = notes_only;
+        self
     }
 
     /// The phone. Leaves showing reminders to its alarms: each tick only says when they changed
@@ -283,7 +293,7 @@ impl Scheduler {
                 Ok(_) => {}
                 Err(e) => crate::applog::error(&format!("reading the next alarms failed: {e}")),
             }
-        } else if let Ok(due) = due_reminders(&self.conn, now) {
+        } else if let (false, Ok(due)) = (self.notes_only.load(Ordering::SeqCst), due_reminders(&self.conn, now)) {
             let late = local_minute(now - TimeDelta::minutes(LATE_AFTER_MINUTES));
             // Marked before anyone hears of it: the banner asks for the list as soon as the event comes.
             let shown: Vec<DueReminder> = due.into_iter().filter(|r| mark_notified(&self.conn, &r.task_id, &r.notify_at, now).is_ok()).collect();
@@ -731,6 +741,19 @@ mod tests {
         assert_eq!(r.seen(), vec!["reminder İlaç"]);
         r.walk("2026-10-06T09:01:40+03:00");
         assert!(r.seen().is_empty(), "not again");
+    }
+
+    #[test]
+    fn notes_only_shows_no_reminder_until_it_is_lifted() {
+        // MOB-VLT-006 on a computer (user test finding B-09)
+        let mut r = rig("2026-10-06T08:59:00+03:00");
+        r.remind("İlaç", "2026-10-06", "09:00");
+        r.sched.notes_only.store(true, Ordering::SeqCst);
+        r.walk("2026-10-06T09:02:00+03:00");
+        assert_eq!(r.seen(), Vec::<String>::new());
+        r.sched.notes_only.store(false, Ordering::SeqCst);
+        r.walk("2026-10-06T09:02:30+03:00");
+        assert_eq!(r.seen(), ["reminder İlaç"]);
     }
 
     #[test]

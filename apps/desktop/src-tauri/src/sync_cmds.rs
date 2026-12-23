@@ -58,6 +58,7 @@ pub fn sync_set(state: State<AppState>, enabled: bool) -> Result<SyncView, Strin
                 settings.other_device_answered = true;
                 save_settings(&root, &settings).map_err(ue)?;
             }
+            crate::commands::apply_notes_only(session, &settings);
         }
         view(session)
     })

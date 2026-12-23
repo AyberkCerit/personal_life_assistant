@@ -12,6 +12,7 @@
 
   let {
     status,
+    notesOnly = false,
     onResume,
     download = null,
     onShowModel = () => {},
@@ -19,6 +20,8 @@
     memory = null,
   }: {
     status: WorkerStatus;
+    /** The user chose "notes only" here (MOB-VLT-006): there is a model, it is not used. */
+    notesOnly?: boolean;
     onResume: () => void;
     download?: DownloadState | null;
     onShowModel?: () => void;
@@ -29,7 +32,7 @@
 </script>
 
 <footer class="status" role="status" aria-live="polite">
-  <span class="model {status.model}" class:busy={status.busy}><span class="dot" aria-hidden="true"></span>{t(`status.model.${status.model}` as Key)}</span>
+  <span class="model {status.model}" class:busy={status.busy}><span class="dot" aria-hidden="true"></span>{t(notesOnly && status.model === "not_installed" ? "settings.notesOnly" : (`status.model.${status.model}` as Key))}</span>
   {#if download?.state === "running" && download.progress.received < download.progress.total}
     <button class="link" onclick={onShowModel}>{t("model.status")} {new Intl.NumberFormat(lang, { style: "percent" }).format(Math.floor((download.progress.received / download.progress.total) * 100) / 100)}</button>
   {/if}
