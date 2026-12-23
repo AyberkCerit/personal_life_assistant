@@ -7,8 +7,9 @@ use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
 use super::context::{self, Context, ANSWER_TOKENS};
+use super::intent::{self, Claim};
 use super::tools::{self, Decision, ToolEnv};
-use super::{intent, ChatModel, ToolRecord, Turn};
+use super::{ChatModel, ToolRecord, Turn};
 use crate::lang::{weekday_name, Lang};
 use crate::llm::LlmError;
 use crate::recall::Recall;
@@ -814,14 +815,16 @@ fn cannot_move(lang: &str, persona: &Persona) -> String {
 }
 
 /// B-03, Y11: what is said when the user asks to delete something; the model said "Tüm görevleriniz
-/// silinmiştir" with every task still there (user test 2026-12-23).
-fn cannot_delete(lang: &str, persona: &Persona) -> String {
+/// silinmiştir" with every task still there (user test 2026-12-23). `wrote`: something else of the
+/// message was done.
+fn cannot_delete(lang: &str, persona: &Persona, wrote: bool) -> String {
     if lang == "en" {
-        return "I can't delete anything from the chat, so nothing was changed. You can delete a task with its Delete button in the Tasks panel, a note from the note list, and a measurement under Measurements."
-            .into();
+        let nothing = if wrote { "deleted" } else { "changed" };
+        return format!("I can't delete anything from the chat, so nothing was {nothing}. You can delete a task with its Delete button in the Tasks panel, a note from the note list, and a measurement under Measurements.");
     }
+    let nothing = if wrote { "silinmedi" } else { "değişmedi" };
     let can = if persona.formality == Formality::Formal { "silebilirsiniz" } else { "silebilirsin" };
-    format!("Sohbetten bir şey silemiyorum, bu yüzden hiçbir şey değişmedi. Bir görevi Görevler panelindeki Sil düğmesiyle, bir notu not listesinden, bir ölçümü de Ölçümler bölümünden {can}.")
+    format!("Sohbetten bir şey silemiyorum, bu yüzden hiçbir şey {nothing}. Bir görevi Görevler panelindeki Sil düğmesiyle, bir notu not listesinden, bir ölçümü de Ölçümler bölümünden {can}.")
 }
 
 /// B-03: what is said when the user asks to complete every task at once; "Hepsini tamamla" completed
@@ -836,6 +839,54 @@ fn cannot_complete_all(lang: &str, persona: &Persona) -> String {
         ("Bitirdiğin görevin adını yaz", "işaretle")
     };
     format!("Görevleri tek tek tamamlıyorum, hepsini birden değil; bu yüzden hiçbir şey değişmedi. {which} ya da onu Görevler panelinde {tick}.")
+}
+
+/// B-03: what is said instead of an answer that claims a change no tool made ("tamamladım", "I have
+/// added it" with nothing written); `None`: the answer stands. `notes`: what the model read of them.
+fn honest(text: &str, q: &Question<'_>, notes: &str, shown: &[ToolRecord], lang: &str) -> Option<String> {
+    let Question { text: question, turns, persona, .. } = *q;
+    let wrote = shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str()));
+    // a question is answered from the data, unless it asks PLA to do something or whether it did
+    let favour = intent::asks_a_favour(question);
+    let looked_up = shown.iter().any(|r| r.ok && READS.contains(&r.tool.as_str())) && intent::only_names(question);
+    let data = !favour && !intent::asks_if_done(question) && (!reports(question) || looked_up);
+    if data && intent::asks_about_own_past(question) {
+        return None; // the model repeats a note in its first person ("raporu tamamladım")
+    }
+    let heard = match (data, crate::index::loose_words(question).iter().any(|w| intent::is_item(w))) {
+        (true, _) => format!("{question} {notes}"),
+        (false, false) => question.to_owned(),
+        (false, true) => String::new(), // said of a task: "Rapor yaz görevi tamamlandı"
+    };
+    // an earlier turn may have done it ("teşekkürler" → "Rica ederim, görevi ekledim")
+    let earlier = !favour && asks(question) || intent::acknowledges(question) || intent::says_already(text);
+    let done_before = |claim: Claim| {
+        earlier
+            && turns.iter().flat_map(|t| &t.tools).any(|r| match claim {
+                Claim::Added => r.ok && ["add_task", "log_metric", "create_note"].contains(&r.tool.as_str()) || r.result["saved"].is_string(),
+                Claim::Completed => r.ok && r.tool == "complete_task",
+                Claim::Deleted | Claim::Changed => false,
+            })
+    };
+    // when something was written the rest of the answer is about that; a deletion is never true
+    let claim = intent::claims(text, &heard, data).into_iter().find(|c| if wrote { *c == Claim::Deleted } else { !done_before(*c) })?;
+    let formal = persona.formality == Formality::Formal;
+    let offered = shown.iter().any(|r| r.ok && r.tool == "suggest_note");
+    let text = match (claim, lang) {
+        (Claim::Deleted, _) => return Some(cannot_delete(lang, persona, wrote)),
+        (Claim::Completed, "en") => "I did not change anything, no task was completed. Write the name of the one you finished, or tick it in the Tasks panel.",
+        (Claim::Completed, _) if formal => {
+            "Bir değişiklik yapmadım, hiçbir görev tamamlanmadı. Bitirdiğiniz görevin adını yazın ya da onu Görevler panelinde işaretleyin."
+        }
+        (Claim::Completed, _) => "Bir değişiklik yapmadım, hiçbir görev tamamlanmadı. Bitirdiğin görevin adını yaz ya da onu Görevler panelinde işaretle.",
+        (_, "en") if offered => "Nothing is saved yet. Press Save to keep this as a note.",
+        (_, _) if offered && formal => "Henüz bir şey kaydetmedim. Bunu not olarak saklamak için Kaydet düğmesine basın.",
+        (_, _) if offered => "Henüz bir şey kaydetmedim. Bunu not olarak saklamak için Kaydet düğmesine bas.",
+        (_, "en") => "I did not change anything, nothing was saved. Could you say a bit more exactly what you want me to do?",
+        (_, _) if formal => "Bir değişiklik yapmadım, hiçbir şey kaydedilmedi. Ne yapmamı istediğinizi biraz daha açık yazar mısınız?",
+        (_, _) => "Bir değişiklik yapmadım, hiçbir şey kaydedilmedi. Ne yapmamı istediğini biraz daha açık yazar mısın?",
+    };
+    Some(text.to_owned())
 }
 
 /// The assistant's lookups: after one of them a question is answered at once on the phone.
@@ -980,7 +1031,7 @@ fn answer_as(
     let lang = super::lang::answer_language(question, turns.last().map(|t| t.question.as_str()), ui_lang);
     // decided before the model may call a tool: asked for either it completed some of the tasks
     let refused = if intent::asks_to_delete(question) {
-        Some(cannot_delete(lang, persona))
+        Some(cannot_delete(lang, persona, false))
     } else {
         intent::asks_to_complete_all(question).then(|| cannot_complete_all(lang, persona))
     };
@@ -997,6 +1048,7 @@ fn answer_as(
     let mut tool_left = ctx.tool_budget;
     let mut refused_once = false;
     let mut batched = false; // the extraction model's tasks were added
+    let mut kept_before = false; // the note asked for was there already
     let stopped = |shown: &[ToolRecord], partial: String| QaError::Stopped { partial, tools: shown.to_vec() };
     while calls.iter().filter(|c| c.error.is_none()).count() < MAX_CALLS {
         on(Progress::Working(None));
@@ -1090,6 +1142,7 @@ fn answer_as(
             // saved already: the model hears where, the user sees no failed tool (real window)
             Err(error) if kept_path.is_some() => {
                 calls.push(ToolRecord { tool, args, ok: false, result: Value::Null, error: Some(error), undo: None });
+                kept_before = true;
                 break;
             }
             Err(error) => {
@@ -1125,11 +1178,17 @@ fn answer_as(
         text.push_str(t);
         on(Progress::Token(t.to_owned()));
     });
+    // the final text takes the place of the streamed one in the panel (`Done`)
+    let notes = format!("{} {} {}", ctx.recent, ctx.found, ctx.memory);
+    let corrected = |text: &str| if kept_before { None } else { honest(text, q, &notes, &shown, lang) };
     match streamed {
-        Err(LlmError::Cancelled) => return Err(stopped(&shown, text)),
+        Err(LlmError::Cancelled) => return Err(stopped(&shown, corrected(&text).unwrap_or(text))),
         Err(error) => return Err(QaError::Model { error, tools: shown }),
         Ok(whole) if text.is_empty() => text = whole,
         Ok(_) => {}
+    }
+    if let Some(text) = corrected(&text) {
+        return Ok(Answer { text, tools: shown, sources: Vec::new() });
     }
     let text = with_hedge(text.trim().to_owned(), recall.unwrap_or(&none), question, lang);
     // FR-QA-010: the notes it cites; when it cites none, the notes its context came from.
@@ -2272,6 +2331,56 @@ Deniz:
 
     fn ask_once(e: &Env, q: &str, id: &str) {
         ask(e, &mut scripted(&[QUERY_ALL, &call_complete(id)], "Tamamladım."), q, &[], &Persona::default());
+    }
+
+    #[test]
+    fn an_answer_does_not_claim_what_no_tool_did() {
+        // user test 2026-12-23, B-03: "tamamladım", "silindi" with no write behind it
+        let e = env();
+        open_task(&e, "Rapor yaz", "2026-10-06");
+        let plain = Persona::default();
+        let formal = Persona { formality: Formality::Formal, ..Persona::default() };
+        let said = |decisions: &[&str], model_says: &str, q: &str, turns: &[Turn], persona: &Persona| {
+            ask(&e, &mut scripted(decisions, model_says), q, turns, persona).text
+        };
+        // the claims
+        let nothing_done = "Bir değişiklik yapmadım, hiçbir görev tamamlanmadı. Bitirdiğin görevin adını yaz ya da onu Görevler panelinde işaretle.";
+        assert_eq!(said(&[], "Bahçe görevi tamamlandı olarak işaretlendi.", "bahçe görevini tamamladım", &[], &plain), nothing_done);
+        assert_eq!(
+            said(&[], "Yarın için annenizi aramayı ekledim.", "yarın annemi arayacağım", &[], &plain),
+            "Bir değişiklik yapmadım, hiçbir şey kaydedilmedi. Ne yapmamı istediğini biraz daha açık yazar mısın?"
+        );
+        assert!(said(&[], "Görev eklendi.", "yarın annemi arayacağım", &[], &formal).ends_with("Ne yapmamı istediğinizi biraz daha açık yazar mısınız?"));
+        assert!(said(&[], "I have added it to your tasks.", "I will call mom tomorrow", &[], &plain).starts_with("I did not change anything"));
+        assert!(said(&[QUERY_ALL], "Evet, tüm görevleriniz silindi.", "görevlerimi sildin mi?", &[], &plain).starts_with("Sohbetten bir şey silemiyorum"));
+        // an offered note is not a saved one
+        let offer = r#"{"tool":"suggest_note","args":{"title":"Ders","body":"Chapter 1"}}"#;
+        let a = said(&[offer], "Bunu notlarınıza kaydettim.", "bugün derste işletim sistemleri öğrendik", &[], &plain);
+        assert_eq!(a, "Henüz bir şey kaydetmedim. Bunu not olarak saklamak için Kaydet düğmesine bas.");
+        // with another write the rest may be true, a deletion never is
+        let add = r#"{"tool":"add_task","args":{"title":"Toplantı","date":"2026-10-07"}}"#;
+        let a = said(&[add], "Toplantıyı ekledim ve eski görevleri sildim.", "eski görevleri sil ve yarına toplantı ekle", &[], &plain);
+        assert!(a.starts_with("Sohbetten bir şey silemiyorum, bu yüzden hiçbir şey silinmedi."), "{a}");
+        assert_eq!(said(&[add], "Toplantıyı ekledim.", "yarın toplantı var", &[], &plain), "Toplantıyı ekledim.");
+        // what a query found, a note says or an earlier turn did is no such claim
+        let mut added = turn("yarın annemi ara");
+        added.tools = vec![ToolRecord { tool: "add_task".into(), args: json!({}), ok: true, result: json!({}), error: None, undo: None }];
+        let completed = r#"{"tool":"query_tasks","args":{"list":"completed"}}"#;
+        for (decisions, answer, q, turns) in [
+            (&[completed][..], "Dün iki görev tamamlandı.", "dün hangi görevler bitti?", &[][..]),
+            (&[completed], "Bu hafta 3 görev tamamladın.", "bu hafta kaç görev bitirdim", &[]),
+            (&[completed], "Son olarak Rapor yaz tamamlandı.", "görevlerim", &[]),
+            (&[], "Dün raporu tamamladım ve notları kaydettim.", "dün ne yaptım?", &[]),
+            (&[], "Toplantıda bütçe onaylandı, sunum tamamlandı.", "toplantı notlarımı özetle", &[]),
+            (&[], "Toplantıda bütçe onaylandı, sunum tamamlandı.", "toplantı notlarımı özetler misin?", &[]),
+            (&[], "Rica ederim, görevi ekledim.", "teşekkürler", std::slice::from_ref(&added)),
+            (&[], "Evet, yarın için ekledim.", "annemi eklemiş miydin, ekledin mi?", std::slice::from_ref(&added)),
+            (&[], "Fotoğraflarının silindiğini duyduğuma üzüldüm.", "telefonumdaki fotoğraflar silindi", &[]),
+        ] {
+            assert_eq!(said(decisions, answer, q, turns, &plain), answer, "{q}");
+        }
+        // the same words for a new request are a claim again
+        assert_ne!(said(&[], "Babanızı aramayı da ekledim.", "cuma da babamı arayacağım", &[added], &plain), "Babanızı aramayı da ekledim.");
     }
 
     #[test]

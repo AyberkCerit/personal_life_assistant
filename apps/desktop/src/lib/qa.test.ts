@@ -29,6 +29,14 @@ describe("assistant panel helpers", () => {
     expect([f.status, f.error?.code]).toEqual(["failed", "no_model"]);
   });
 
+  it("shows the final text in place of what was streamed", () => {
+    // user test 2026-12-23, B-03: an answer that claimed a change nobody made is corrected at its end
+    let t = apply(started("a", "raporu tamamla", false), { kind: "token", turn_id: "a", text: "Görevi tamamladım." });
+    const turn = { turn_id: "a", question: "raporu tamamla", answer: "Bir değişiklik yapmadım.", tools: [], created_at: "x", status: "done" as const, new_topic: false };
+    t = apply(t, { kind: "done", turn_id: "a", turn, sources: [] });
+    expect(t.answer).toBe("Bir değişiklik yapmadım.");
+  });
+
   it("finds the links in an answer", () => {
     // FR-QA-010
     expect(answerParts("Bkz. [[PLA]] ve [[PLA Kararları#Hedef|kararlar]].")).toEqual([
