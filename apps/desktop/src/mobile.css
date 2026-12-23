@@ -52,6 +52,15 @@ html[data-shell="mobile"] .tree-menu {
 /* a new name's field inside a folder stays inside the screen */
 html[data-shell="mobile"] .tree input.create[style] { width: calc(100% - var(--space-4)); }
 
+/* what a row of the task and routine lists offers shows on a mouse's hover; no finger hovers, and
+   unseen it could still be touched */
+html[data-shell="mobile"] :is(.task .del, .routine .tools) { opacity: 1; }
+/* the capture button floats over the lists (tasks, routines, review, the notes tree, the search):
+   scrolled to its end, a list has the button's height of room, so its last row is free */
+html[data-shell="mobile"] .content:has(> .capture) > :is(.panel, .notes) {
+  padding-bottom: calc(var(--size-touch) + var(--space-2) + 2 * var(--space-4));
+}
+
 /* a banner's buttons go under its text where both do not fit; the close button stays beside it */
 html[data-shell="mobile"] .banner { flex-wrap: wrap; }
 html[data-shell="mobile"] .banner .body { flex-basis: 50%; }
