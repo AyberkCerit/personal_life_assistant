@@ -6,6 +6,7 @@
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { api, type BackupStatus, type WeeklyReportView } from "../api";
   import { lang, say, t, tf } from "../i18n";
+  import { buttons } from "../platform";
   import { WEEKDAYS, backupLine, describeError, reportLine } from "../settings";
   import Row from "./Row.svelte";
   import Banner from "../ui/Banner.svelte";
@@ -109,7 +110,7 @@
 {/if}
 <div class="actions">
   <Button variant="primary" disabled={running} onclick={() => void backupNow()}>{running ? t("settings.backup.running") : t("settings.backup.now")}</Button>
-  {#if status && status.backups.length > 0}<Button icon={FolderOpen} onclick={() => void openFolder()}>{t("settings.backup.open")}</Button>{/if}
+  {#if buttons.folders && status && status.backups.length > 0}<Button icon={FolderOpen} onclick={() => void openFolder()}>{t("settings.backup.open")}</Button>{/if}
 </div>
 {#if error}<ErrorBanner {error} />{/if}
 

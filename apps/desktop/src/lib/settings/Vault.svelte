@@ -9,6 +9,7 @@
   import Info from "@lucide/svelte/icons/info";
   import { api, inTauri } from "../api";
   import { t, tf } from "../i18n";
+  import { buttons } from "../platform";
   import { describeError } from "../settings";
   import { folderAdvice, type Advice } from "../wizard";
   import Banner from "../ui/Banner.svelte";
@@ -61,7 +62,7 @@
 </script>
 
 <Row label={t("settings.vault.current")} hint={current ?? "—"}>
-  {#if current}<Button icon={FolderOpen} onclick={() => void show()}>{t("settings.vault.show")}</Button>{/if}
+  {#if current && buttons.folders}<Button icon={FolderOpen} onclick={() => void show()}>{t("settings.vault.show")}</Button>{/if}
 </Row>
 <Row label={t("settings.vault.switch")}>
   <Button onclick={() => void choose()} disabled={busy}>{t("wizard.vault.browse")}</Button>

@@ -8,6 +8,7 @@
   import { onMount } from "svelte";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import { lang, t, tf } from "../i18n";
+  import { buttons } from "../platform";
   import { attempt, backupDay, describeError, longDay } from "../settings";
   import Button from "../ui/Button.svelte";
   import Row from "./Row.svelte";
@@ -94,10 +95,12 @@
     <Button variant="primary" disabled={restoring} onclick={() => void restore()}>{restoring ? t("restore.busy") : t("restore.restore")}</Button>
   </div>
 {/if}
-<div class="actions">
-  <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("app_data"))}>{t("settings.privacy.appData")}</Button>
-  <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("local_data"))}>{t("settings.privacy.localData")}</Button>
-</div>
+{#if buttons.folders}
+  <div class="actions">
+    <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("app_data"))}>{t("settings.privacy.appData")}</Button>
+    <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("local_data"))}>{t("settings.privacy.localData")}</Button>
+  </div>
+{/if}
 {#if error}<ErrorBanner {error} />{/if}
 
 <style>

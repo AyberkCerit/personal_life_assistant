@@ -7,6 +7,7 @@
   import ExternalLink from "@lucide/svelte/icons/external-link";
   import { api } from "../api";
   import { t } from "../i18n";
+  import { buttons } from "../platform";
   import { attempt, describeError } from "../settings";
   import Button from "../ui/Button.svelte";
   import Icon from "../ui/Icon.svelte";
@@ -33,7 +34,9 @@
   <p class="state" class:off={!on} role="status"><Icon icon={on ? Bell : BellOff} />{on ? t("settings.notify.on") : t("settings.notify.off")}</p>
 {/if}
 <div class="actions">
-  <Button icon={ExternalLink} onclick={() => void act(() => api.openPlace("notification_settings"))}>{t("settings.notify.openWindows")}</Button>
+  {#if buttons.notificationSettings}
+    <Button icon={ExternalLink} onclick={() => void act(() => api.openPlace("notification_settings"))}>{t("settings.notify.openWindows")}</Button>
+  {/if}
   <Button onclick={() => void act(async () => { await api.sendTestNotification(); sent = true; })}>{t("settings.notify.test")}</Button>
 </div>
 {#if sent}<p class="hint" role="status">{t("settings.notify.sent")}</p>{/if}

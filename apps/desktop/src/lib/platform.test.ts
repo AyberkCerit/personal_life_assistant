@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { shellFor, systemFor } from "./platform";
+import { shellFor, systemButtons, systemFor } from "./platform";
 
 describe("shellFor", () => {
   it("uses the phone shell on Android and iOS", () => {
@@ -31,5 +31,13 @@ describe("systemFor", () => {
     expect(systemFor("android", "")).toBe("phone");
     expect(systemFor(undefined, "")).toBe("windows"); // a plain browser, and the tests
     expect(systemFor("linux", "?shell=mobile")).toBe("phone"); // a preview of the phone
+  });
+});
+
+describe("systemButtons", () => {
+  it("leaves out what the system cannot open", () => {
+    expect(systemButtons("windows")).toEqual({ folders: true, notificationSettings: true, autostart: true });
+    expect(systemButtons("linux")).toEqual({ folders: true, notificationSettings: false, autostart: true });
+    expect(systemButtons("phone")).toEqual({ folders: false, notificationSettings: false, autostart: false });
   });
 });

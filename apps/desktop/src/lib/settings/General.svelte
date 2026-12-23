@@ -4,6 +4,7 @@
   import { onMount, tick } from "svelte";
   import { api, type SettingsView } from "../api";
   import { lang, t, type Lang } from "../i18n";
+  import { buttons } from "../platform";
   import { describeError } from "../settings";
   import type { ThemePref } from "../../theme/mode";
   import Checkbox from "../ui/Checkbox.svelte";
@@ -80,9 +81,11 @@
       />
     </Row>
   {/if}
-  <Row label={t("settings.autostart")} hint={t("settings.autostart.hint")}>
-    <Checkbox checked={view.autostart} label={t("settings.autostart")} hideLabel onchange={(on) => void run(() => api.setAutostart(on))} />
-  </Row>
+  {#if buttons.autostart}
+    <Row label={t("settings.autostart")} hint={t("settings.autostart.hint")}>
+      <Checkbox checked={view.autostart} label={t("settings.autostart")} hideLabel onchange={(on) => void run(() => api.setAutostart(on))} />
+    </Row>
+  {/if}
   {/key}
 {/if}
 {#if error}<ErrorBanner {error} />{/if}

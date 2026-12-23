@@ -7,6 +7,7 @@
   import { api, type ModelStatus, type Persona, type PersonaKey } from "../api";
   import { lang, t, tf } from "../i18n";
   import { formatBytes } from "../modelText";
+  import { buttons } from "../platform";
   import { attempt, describeError, memoryCardShown } from "../settings";
   import ModelCard from "../ModelCard.svelte";
   import ModelSetup from "../mobile/ModelSetup.svelte";
@@ -99,7 +100,9 @@
     </div>
   {:else}
     <div class="actions">
-      <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("model_folder"))}>{t("settings.vault.show")}</Button>
+      {#if buttons.folders}
+        <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("model_folder"))}>{t("settings.vault.show")}</Button>
+      {/if}
       <Button icon={Trash2} onclick={() => (confirming = true)}>{t("settings.ai.remove")}</Button>
     </div>
   {/if}
