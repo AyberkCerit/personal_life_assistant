@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mobileSetupError, mobileStep, onResume, storageLostSuspect, storageModeOf, storageOptions, storageReady, validName, vaultPathFor, type StorageStatus } from "./storageChoice";
+import { lostAtStart, mobileSetupError, mobileStep, onResume, storageLostSuspect, storageModeOf, storageOptions, storageReady, validName, vaultPathFor, type StorageStatus } from "./storageChoice";
 
 const status: StorageStatus = {
   all_files: false,
@@ -79,6 +79,23 @@ describe("storageLostSuspect", () => {
     expect(storageLostSuspect("disk_full|x|", vault)).toBeNull();
     expect(storageLostSuspect(undefined, vault)).toBeNull();
     expect(storageLostSuspect("permission||", null)).toBeNull();
+  });
+});
+
+describe("lostAtStart", () => {
+  const vault = "/storage/emulated/0/Documents/PLA Vault";
+  it("names the vault whose access went away before PLA started (user test Y4)", async () => {
+    const asked: string[] = [];
+    const lost = await lostAtStart(vault, async (path) => (asked.push(path), `storage_lost|${path}|all-files access is off`));
+    expect(lost).toBe(vault);
+    expect(asked).toEqual([vault]);
+  });
+  it("lets the start go on when the vault can be read, or the question fails", async () => {
+    expect(await lostAtStart(vault, async () => null)).toBeNull();
+    expect(await lostAtStart(vault, async () => { throw "storage_plugin||"; })).toBeNull();
+  });
+  it("asks nothing while no vault is open", async () => {
+    expect(await lostAtStart(null, async () => { throw new Error("asked"); })).toBeNull();
   });
 });
 

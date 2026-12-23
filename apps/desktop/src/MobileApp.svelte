@@ -12,7 +12,7 @@
   import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
   import { applyTheme, type ThemePref } from "./theme/mode";
   import type { RestoreOffer, Section } from "./lib/settings";
-  import { DEFAULT_VAULT_NAME, onResume, storageLostSuspect, storageModeOf, type MobileProgress, type StorageMode } from "./lib/storageChoice";
+  import { DEFAULT_VAULT_NAME, lostAtStart, onResume, storageLostSuspect, storageModeOf, type MobileProgress, type StorageMode } from "./lib/storageChoice";
   import type { MetricKind } from "./lib/metrics";
   import { fold } from "./lib/media";
   import type { Folders, TreeActions } from "./lib/tree";
@@ -421,6 +421,7 @@
       // a running vault only needs its tree again; one that failed to start is opened now
       if (vaultPath) {
         await resume();
+        void readOtherDevices();
         void takeCaptures(); // a share that came while the storage screen was up
       }
       else await vaultOpened(await api.openVault(path));
@@ -579,12 +580,16 @@
         inbox = info.inbox ?? "inbox";
         folders = info.folders;
         if (vaultPath) {
+          lostVault = await lostAtStart(vaultPath, api.mobileStorageLost);
           void readStorageMode();
-          void readOtherDevices();
           void readAssistant();
-          await refresh();
-          await loadToday();
-          void takeCaptures();
+          // with the storage lost the screen says so, and what reads the vault waits for `regrant`
+          if (lostVault === null) {
+            void readOtherDevices();
+            await refresh();
+            await loadToday();
+            void takeCaptures();
+          }
         }
       } catch (e) {
         error = failure(e);

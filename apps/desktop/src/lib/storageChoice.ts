@@ -84,6 +84,17 @@ export function storageLostSuspect(raw: string | undefined, vaultPath: string | 
 }
 
 /**
+ * MOB-VLT-007 at start: without the all-files access Android still lists the vault's folder, but
+ * only part of its files and without an error, so the phone asks before it trusts the tree.
+ * Returns the vault that lost its storage; a question that fails stops nothing.
+ */
+export async function lostAtStart(vaultPath: string | null, ask: (path: string) => Promise<string | null>): Promise<string | null> {
+  if (!vaultPath) return null;
+  const lost = await ask(vaultPath).catch(() => null);
+  return lost === null ? null : vaultPath;
+}
+
+/**
  * MOB-VLT-003/-008: coming back to the front, the open note is saved first and only then is the
  * vault rescanned, so the rescan never reads a note older than the screen. A failed save is
  * reported and the rescan still runs: it only reads.
