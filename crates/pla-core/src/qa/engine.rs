@@ -978,15 +978,15 @@ fn may_hold_several(question: &str) -> bool {
 /// when it finds two or more; `None` leaves the decision model's call as it is.
 fn planned_tasks(model: &mut dyn ChatModel, question: &str, now: DateTime<FixedOffset>, cancel: &AtomicBool) -> Result<Option<Vec<Value>>, LlmError> {
     let today = now.date_naive();
-    let raw = match model.complete(&crate::extraction::request_body(today, question), cancel) {
+    let source = crate::extraction::Source { block: question, section: question, reference: today };
+    let found = match crate::extraction::extract_block(&source, &mut |text| model.complete(&crate::extraction::request_body(today, text), cancel)) {
         Err(LlmError::Cancelled) => return Err(LlmError::Cancelled),
         Err(_) => return Ok(None), // the decision model's call still stands
-        Ok(raw) => raw,
+        Ok(found) => found,
     };
-    let Ok(extraction) = crate::extraction::parse_extraction(&raw) else { return Ok(None) };
-    let extraction = crate::extraction::guard(&crate::extraction::Source { block: question, section: question, reference: today }, extraction);
     let settings = crate::extraction::ValidationSettings::default();
-    let tasks: Vec<Value> = extraction
+    let tasks: Vec<Value> = found
+        .extraction
         .items
         .iter()
         .filter_map(|item| match crate::extraction::validate(item, today, &settings) {
@@ -2837,6 +2837,37 @@ Deniz:
         // the answer is written knowing both were added
         let last = model.bodies.last().unwrap()["messages"].to_string();
         assert!(last.contains("Kahvaltıya git") && last.contains("Annemi ara"));
+    }
+
+    #[test]
+    fn more_plans_than_one_answer_holds_are_all_added() {
+        // user test finding Y10: the extraction model's answer ends at five items
+        struct Planner(Scripted);
+        impl ChatModel for Planner {
+            fn complete(&mut self, body: &Value, cancel: &AtomicBool) -> Result<String, LlmError> {
+                if body["response_format"]["json_schema"]["name"] == "extraction" {
+                    let asked = body["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap();
+                    let note = asked.split_once("Note: ").unwrap().1;
+                    let plans: Vec<Value> = note
+                        .split_terminator('.')
+                        .take(crate::extraction::max_items())
+                        .map(|s| json!({ "type": "task", "title": s.trim(), "when": { "day_offset": 1 } }))
+                        .collect();
+                    self.0.extraction = json!({ "items": plans }).to_string();
+                }
+                self.0.complete(body, cancel)
+            }
+            fn stream(&mut self, body: &Value, cancel: &AtomicBool, on_token: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
+                self.0.stream(body, cancel, on_token)
+            }
+        }
+        let e = env();
+        let q = "Yarın faturayı ödeyeceğim. Yarın annemi arayacağım. Yarın çöpü çıkaracağım. Yarın arabayı yıkatacağım. Yarın kargoyu göndereceğim. Yarın rapor yazacağım. Yarın çiçekleri sulayacağım.";
+        let mut m = Planner(scripted(&[r#"{"tool":"add_task","args":{"title":"Faturayı öde","date":"2026-10-07"}}"#], "Ekledim."));
+        let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
+        let q = Question { text: q, turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() };
+        answer(&mut m, &tool_env, &q, &AtomicBool::new(false), &mut |_| {}).unwrap();
+        assert_eq!(e.pla.query_row("SELECT COUNT(*) FROM task", [], |r| r.get::<_, i64>(0)).unwrap(), 7);
     }
 
     #[test]

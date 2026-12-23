@@ -346,20 +346,26 @@ fn every_day(sentence: &str) -> bool {
     every && !names_a_day
 }
 
-/// The sentences of `text`: split at ".", "!", "?" and line ends, but not inside "7.30".
+/// The sentences of `text`, without the marks that end them.
 fn sentences(text: &str) -> Vec<&str> {
+    sentences_whole(text).into_iter().map(|s| s.trim_end_matches(['.', '!', '?', '\n'])).collect()
+}
+
+/// The sentences of `text` with their end marks: split at ".", "!", "?" and line ends, but not inside "7.30".
+pub(super) fn sentences_whole(text: &str) -> Vec<&str> {
     let mut out = Vec::new();
     let mut start = 0;
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     for (k, &(i, c)) in chars.iter().enumerate() {
         let decimal = c == '.' && k > 0 && chars[k - 1].1.is_ascii_digit() && chars.get(k + 1).is_some_and(|n| n.1.is_ascii_digit());
         if ".!?\n".contains(c) && !decimal {
-            out.push(&text[start..i]);
-            start = i + c.len_utf8();
+            let end = i + c.len_utf8();
+            out.push(&text[start..end]);
+            start = end;
         }
     }
     out.push(&text[start..]);
-    out.into_iter().filter(|s| !s.trim().is_empty()).collect()
+    out.into_iter().filter(|s| s.chars().any(char::is_alphanumeric)).collect()
 }
 
 /// The sentence of `block` an item titled `title` comes from: the one sharing the most word stems
@@ -385,12 +391,15 @@ pub struct Source<'a> {
     pub reference: NaiveDate,
 }
 
-/// The items of `extraction` that the block supports: no workout from a program or plan, no workout
-/// weight the block does not state, no body weight that is a goal, no steps without a step word; a time, a day and a reminder as
-/// the item's own sentence gives them. A list item is judged with its
-/// list; any other block on its own ("Sabah squat 5x5 100 kg yaptım" beside "akşam sinemaya
-/// gideceğim" in one paragraph stays, final review I4).
-pub fn guard(source: &Source<'_>, mut extraction: RawExtraction) -> RawExtraction {
+/// The items of `extraction`, the model's answer for `piece`, that the note supports. The piece is
+/// the whole block or some of its lines (`extract_block`).
+///
+/// The block tells what kind of text it is: no workout from a program or plan, no workout weight it
+/// does not state, no body weight that is a goal, no steps without a step word. A list item is judged
+/// with its list; any other block on its own ("Sabah squat 5x5 100 kg yaptım" beside "akşam sinemaya
+/// gideceğim" in one paragraph stays, final review I4). A time, a day and a reminder are kept as the
+/// item's own sentence gives them.
+pub fn guard(piece: &str, source: &Source<'_>, mut extraction: RawExtraction) -> RawExtraction {
     let Source { block, section, reference } = *source;
     let context = if is_list_item(block) { section } else { block };
     let program = has_rep_range(context) || names_a_plan(context) || is_future(block);
@@ -398,10 +407,10 @@ pub fn guard(source: &Source<'_>, mut extraction: RawExtraction) -> RawExtractio
     // window made a task "Güç" for Monday
     let program_section = section.lines().any(is_list_item) && (has_rep_range(section) || names_a_plan(section));
     let weight_named = names_a_weight(block);
-    let own_sentence = |item: &RawItem| sentence_of(block, item.title.as_deref().unwrap_or_default());
+    let own_sentence = |item: &RawItem| sentence_of(piece, item.title.as_deref().unwrap_or_default());
     let taken: Vec<&str> = extraction.items.iter().map(own_sentence).collect();
     // "Yarın 2 toplantım var. İlki 10'da": a sentence no item comes from may hold the time
-    let others: Vec<&str> = sentences(block).into_iter().filter(|s| !taken.contains(s)).collect();
+    let others: Vec<&str> = sentences(piece).into_iter().filter(|s| !taken.contains(s)).collect();
     extraction.items.retain_mut(|item| {
         let own = own_sentence(item);
         if let Some(when) = item.when.as_mut() {
@@ -421,7 +430,7 @@ pub fn guard(source: &Source<'_>, mut extraction: RawExtraction) -> RawExtractio
                 }
                 // only a reminder rings. A day the note does not give ("Faturayı ödemeyi hatırlat",
                 // which the model puts on today) stays a task: a reminder without a date goes to Review
-                let guessed = when.day_offset == Some(0) && when.time.is_none() && !names_today(block);
+                let guessed = when.day_offset == Some(0) && when.time.is_none() && !names_today(piece);
                 let dated = when.day_offset.is_some() || when.weekday.is_some() || when.date.is_some() || when.time.is_some();
                 if item.kind == ItemType::Task && when.repeat.is_none() && dated && !guessed && asks_to_be_reminded(own) {
                     item.kind = ItemType::Reminder;
@@ -464,7 +473,7 @@ mod tests {
     }
 
     fn guard(block: &str, section: &str, e: RawExtraction) -> RawExtraction {
-        super::guard(&Source { block, section, reference: reference() }, e)
+        super::guard(block, &Source { block, section, reference: reference() }, e)
     }
 
     fn guard_one(text: &str, e: RawExtraction) -> RawExtraction {

@@ -8,7 +8,7 @@ pub mod matching;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::extraction::{guard, parse_extraction, section_of, Source, ValidationSettings};
+use crate::extraction::{extract_block, section_of, Source, ValidationSettings};
 use crate::llm::LlmError;
 use crate::notes::{daily_note_date, is_checked_item, is_excluded, is_generated, list_user_notes, split_blocks};
 use crate::vault::Vault;
@@ -332,11 +332,12 @@ pub fn process_queue_with(
                     blocks::mark_extracted(conn, &block.block_id)?;
                     continue;
                 }
-                let answer = if block.text.chars().count() > MAX_BLOCK_CHARS {
+                let found = if block.text.chars().count() > MAX_BLOCK_CHARS {
                     Err("block too long for the model".to_owned())
                 } else {
-                    match extractor.extract_raw(block.reference_date, &block.text) {
-                        Ok(answer) => Ok(answer),
+                    let source = Source { block: &block.text, section: section_of(&text, &block.text), reference: block.reference_date };
+                    match extract_block(&source, &mut |piece| extractor.extract_raw(block.reference_date, piece)) {
+                        Ok(found) => Ok(found),
                         // The server refused or gave up on this block: its problem, not the run's (FR-EXT-022 covers outages).
                         Err(e @ (LlmError::Status(400..=499) | LlmError::Timeout | LlmError::BadResponse)) => Err(e.to_string()),
                         Err(e) => {
@@ -355,20 +356,23 @@ pub fn process_queue_with(
                     }
                 };
                 let tx = write_tx(conn)?;
-                let outcomes = match answer {
+                let outcomes = match found {
                     Err(problem) => vec![items::record_block_problem(&tx, &block.block_id, &problem, now)?],
-                    Ok(answer) => match parse_extraction(&answer) {
-                        Ok(extraction) => items::apply_block_items(
+                    Ok(found) => {
+                        let mut outcomes = items::apply_block_items(
                             &tx,
                             &block.block_id,
                             block.reference_date,
-                            &guard(&Source { block: &block.text, section: section_of(&text, &block.text), reference: block.reference_date }, extraction), // nl-quality: programs, unstated weights, goals
+                            &found.extraction,
                             &settings.validation,
                             block.first_sight.then(|| now.date_naive()),
                             now,
-                        )?,
-                        Err(e) => vec![items::record_unreadable_answer(&tx, &block.block_id, &answer, &e.to_string(), now)?],
-                    },
+                        )?;
+                        for bad in &found.unreadable {
+                            outcomes.push(items::record_unreadable_answer(&tx, &block.block_id, &bad.answer, &bad.reason, now)?);
+                        }
+                        outcomes
+                    }
                 };
                 blocks::mark_extracted(&tx, &block.block_id)?;
                 tx.commit()?;
@@ -658,6 +662,88 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(notify, [("Dişçi".to_owned(), None), ("Faturayı öde".to_owned(), Some("2026-10-07T15:00".to_owned()))]);
+    }
+
+    /// What the model answers for lines that are one task each: a task per line, `max_items` at most.
+    fn task_per_line(text: &str) -> String {
+        let items: Vec<_> = text.lines().take(crate::extraction::max_items()).map(|l| serde_json::json!({ "type": "task", "title": l })).collect();
+        serde_json::json!({ "items": items }).to_string()
+    }
+
+    /// Answers every text with `answer`, and with an error from call `fails_at` on.
+    struct Answering {
+        answer: fn(&str) -> String,
+        calls: Vec<(NaiveDate, String)>,
+        fails_at: Option<(usize, fn() -> LlmError)>,
+    }
+
+    impl Answering {
+        fn new(answer: fn(&str) -> String) -> Self {
+            Self { answer, calls: Vec::new(), fails_at: None }
+        }
+    }
+
+    impl Extractor for Answering {
+        fn extract_raw(&mut self, reference: NaiveDate, text: &str) -> Result<String, LlmError> {
+            if let Some((_, error)) = self.fails_at.filter(|(n, _)| self.calls.len() >= *n) {
+                return Err(error());
+            }
+            self.calls.push((reference, text.to_owned()));
+            Ok((self.answer)(text))
+        }
+    }
+
+    const TEN: &str = "Faturayı öde\nAnnemi ara\nÇöpü çıkar\nKitapları iade et\nBerberden randevu al\nArabayı yıkat\nKargoyu gönder\nPasaport başvurusu yap\nÇiçekleri sula\nRapor yaz";
+
+    fn extract_note(text: &str, x: &mut Answering) -> (tempfile::TempDir, Connection, RunReport) {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let mut conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        write(&vault, "inbox/a.md", text.as_bytes());
+        enqueue_all(&vault, &conn, at(T1)).unwrap();
+        let report = process_queue(&vault, &mut conn, x, &PipelineSettings::default(), at(T1)).unwrap();
+        (tmp, conn, report)
+    }
+
+    #[test]
+    fn ten_tasks_in_one_block_are_ten_tasks() {
+        // user test finding Y10: the answer holds five, and the other five were lost without a word
+        let mut x = Answering::new(task_per_line);
+        let (_tmp, conn, report) = extract_note(TEN, &mut x);
+        assert_eq!(tasks(&conn).len(), 10);
+        assert_eq!(report.blocks_extracted, 1);
+        assert_eq!(x.calls.iter().map(|c| c.1.lines().count()).collect::<Vec<_>>(), [10, 4, 4, 2], "the block, then four lines at a time");
+        assert!(x.calls.iter().all(|c| c.0 == d("2026-10-06")), "the same reference date");
+        let blocks: i64 = conn.query_row("SELECT COUNT(DISTINCT block_id) FROM task WHERE block_id = (SELECT block_id FROM block)", [], |r| r.get(0)).unwrap();
+        assert_eq!(blocks, 1, "every item belongs to the whole block");
+        assert!(queued_notes(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn an_answer_cut_off_is_asked_for_in_pieces() {
+        // more than `max_tokens` of JSON is no JSON; it went to Review as a whole
+        let mut x = Answering::new(|text| if text.lines().count() > 4 { r#"{"items": [{"type": "ta"#.into() } else { task_per_line(text) });
+        let (_tmp, conn, _) = extract_note(TEN, &mut x);
+        assert_eq!(tasks(&conn).len(), 10);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM review_item", [], |r| r.get::<_, i64>(0)).unwrap(), 0);
+        // one line that stays unreadable goes to Review; the others are kept
+        let mut x = Answering::new(|text| if text.contains("Rapor") { r#"{"items": [{"type": "ta"#.into() } else { task_per_line(text) });
+        let (_tmp, conn, _) = extract_note(TEN, &mut x);
+        assert_eq!(tasks(&conn).len(), 9);
+        assert_eq!(conn.query_row("SELECT COUNT(*) FROM review_item", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+    }
+
+    #[test]
+    fn a_stop_or_an_error_between_the_pieces_applies_nothing() {
+        let mut x = Answering { fails_at: Some((2, || LlmError::Cancelled)), ..Answering::new(task_per_line) };
+        let (_tmp, conn, report) = extract_note(TEN, &mut x);
+        assert!(tasks(&conn).is_empty());
+        assert!(report.model_error.is_some());
+        assert_eq!(queued_notes(&conn).unwrap(), ["inbox/a.md"], "the note waits for the next run");
+        let mut x = Answering { fails_at: Some((2, || LlmError::Timeout)), ..Answering::new(task_per_line) };
+        let (_tmp, conn, report) = extract_note(TEN, &mut x);
+        assert!(tasks(&conn).is_empty());
+        assert!(matches!(&report.outcomes[..], [(_, Outcome::Review { .. })]), "{:?}", report.outcomes);
     }
 
     #[test]
