@@ -7,7 +7,7 @@ use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
 use super::context::{self, Context, ANSWER_TOKENS};
-use super::done::{in_the_past, is_light, own_words, past_stem, Did, IRREGULAR};
+use super::done::{in_the_past, is_getting, is_light, own_words, past_stem, Did, IRREGULAR};
 use super::intent::{self, one_of, Act, Claim, Form, Kind, Message};
 use super::period;
 use super::tools::{self, Decision, ToolEnv};
@@ -582,7 +582,12 @@ fn says_done(m: &Message, title: &str) -> bool {
 fn does(did: &Did, title: &str) -> bool {
     let its_verb = |light: bool| did.own.iter().any(|w| is_light(w) == light && is_its_verb(w, title));
     let named = |title: &str| did.own.iter().any(|w| !in_the_past(w) && names(w, title));
-    named(title) && (did.finishes || its_verb(false))
+    // "süt bitti" is why "Süt al" is there; "süt alma işi bitti" is the end of it
+    let ran_out = did.over && !did.own.iter().any(|w| is_getting(w)) && {
+        let title = crate::index::loose_words(title);
+        title.iter().any(|w| is_getting(w)) && !title.iter().any(|w| intent::is_finishing(w))
+    };
+    named(title) && (did.finishes && !ran_out || its_verb(false))
         || its_verb(true) && object_of(title).is_some_and(|object| named(&object))
         || its_verb(false) && did.own.iter().all(|w| in_the_past(w))
 }
@@ -3052,6 +3057,38 @@ Deniz:
             ("Do my taxes | Pay the rent", "I did my best"),
         ] {
             assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [""; 0], "{q}");
+        }
+    }
+
+    #[test]
+    fn what_ran_out_is_still_to_be_bought() {
+        // final review of the user test fixes, I3: "we are out of milk" completed "Süt al"
+        for (open, q) in [
+            ("Süt al", "Süt bitti"),
+            ("Süt al | Rapor yaz", "Evde süt bitti"),
+            ("İlaç al | Rapor yaz", "İlacım bitti"),
+            ("Süt satın al | Rapor yaz", "sütü bitirdim"),
+            ("Buy milk | Write the report", "The milk is finished"),
+            ("Get some coffee | Write the report", "I finished the coffee"),
+            ("Order printer paper | Write the report", "printer paper finished"),
+        ] {
+            assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [""; 0], "{q}");
+        }
+        for (open, q, done) in [
+            ("Alışveriş yap | Rapor yaz", "Alışveriş bitti", "Alışveriş yap"),
+            ("Market alışverişi | Rapor yaz", "market alışverişi bitti", "Market alışverişi"),
+            ("Süt al | Rapor yaz", "Süt al görevi bitti", "Süt al"),
+            ("Süt al | Rapor yaz", "Süt al bitti", "Süt al"),
+            ("Süt al | Rapor yaz", "süt alma işi bitti", "Süt al"),
+            ("Süt al | Rapor yaz", "sütü aldım", "Süt al"),
+            ("Süt al | Rapor yaz", "sütü hallettim", "Süt al"),
+            ("Süt al | Rapor yaz", "süt bitti, tamamla", "Süt al"),
+            ("Süt al | Ekmek al", "süt bitti, ekmek aldım", "Ekmek al"),
+            ("Buy milk | Write the report", "I finished buying the milk", "Buy milk"),
+            ("Get the report finished | Buy milk", "the report is finished", "Get the report finished"),
+            ("Rapor yaz | Süt al", "rapor bitti", "Rapor yaz"),
+        ] {
+            assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [done], "{q}");
         }
     }
 

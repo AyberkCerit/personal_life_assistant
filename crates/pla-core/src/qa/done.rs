@@ -79,6 +79,19 @@ pub(super) fn is_light(w: &str) -> bool {
     one_of(w, "yaptim did")
 }
 
+/// Whether a clause says no more than that something is over: "süt bitti", "I finished the coffee". It
+/// may be used up; "hallettim" and "Süt al görevi bitti" say that a task is done.
+fn is_over(c: &[String]) -> bool {
+    let over = |w: &String| begins(w, "bitti bitir") || w == "finished";
+    c.iter().any(over) && !c.iter().any(|w| is_item(w) || is_finishing(w) && !over(w))
+}
+
+/// Whether a word speaks of getting something: "al", "satın", "buy". What ran out is still to be got.
+pub(super) fn is_getting(w: &str) -> bool {
+    const WORDS: &str = "al alma almak almayi alim alimi satin temin ismarla ismarlama buy buying get getting order ordering purchase purchasing grab";
+    one_of(w, WORDS) || w.starts_with("siparis")
+}
+
 /// What one clause of a message says was done.
 #[derive(Debug, Default)]
 pub(super) struct Did {
@@ -86,6 +99,8 @@ pub(super) struct Did {
     pub own: Vec<String>,
     /// It says that something is finished, or asks to mark it so.
     pub finishes: bool,
+    /// It says only that something is over (`is_over`).
+    pub over: bool,
 }
 
 /// What the clauses say was done, and the words of what they leave open ("faturayı ödemedim", "will
@@ -138,7 +153,9 @@ pub(super) fn done_and_open(clauses: &[Vec<String>], joined: &[bool], asks: &[Op
                     match parts[i - 1] {
                         Part::Says => names.extend(own(&clauses[i - 1])),
                         Part::Did if finishes[i] => {
-                            did.last_mut().expect("the clause before").finishes = true;
+                            let said = did.last_mut().expect("the clause before");
+                            said.finishes = true;
+                            said.over &= is_over(c); // "süt bitti, tamamla"
                             before = Part::Did;
                             continue;
                         }
@@ -153,7 +170,7 @@ pub(super) fn done_and_open(clauses: &[Vec<String>], joined: &[bool], asks: &[Op
                 if !names.is_empty() {
                     names.extend(c.iter().filter(|w| is_light(w)).cloned());
                 }
-                did.push(Did { own: names, finishes: finishes[i] });
+                did.push(Did { own: names, finishes: finishes[i], over: is_over(c) });
             }
             Part::Open => {
                 for w in &names {
