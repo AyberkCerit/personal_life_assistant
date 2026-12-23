@@ -283,6 +283,11 @@ pub(super) struct Message<'a> {
     /// Asks for something to be done to what PLA keeps, maybe in words not known here ("görevlerimi
     /// uçur", "bump the report to Friday"): see `may_claim`.
     pub orders: bool,
+    /// Asks for a text to be written or translated ("hocama rapor bitti diye bir mail yaz"). What the
+    /// text is to say is no report, and what the answer says in it no claim.
+    pub drafts: bool,
+    /// Asks for something to be sent, or whether it was; PLA sends nothing.
+    pub sends: bool,
     said: Vec<(Act, Form)>,
 }
 
@@ -305,23 +310,45 @@ impl<'a> Message<'a> {
             let pair = |at: usize| c.get(at..at + 2).is_some_and(|p| title_words.iter().any(|t| t.windows(2).any(|q| p == q)));
             pair(i) || i > 0 && pair(i - 1)
         };
-        let (clauses, joined) = clauses(text);
+        let (mut clauses, mut joined) = clauses(text);
         let words = loose_words(text);
         let item = words.iter().any(|w| is_item(w));
+        // "görev: eski notları sil", "note: …"
+        let labelled = text.split_once(':').is_some_and(|(label, _)| {
+            let l = loose_words(label);
+            l.len() <= 3 && l.last().is_some_and(|w| one_of(w, "gorev hatirlatma hatirlatici not task todo reminder note"))
+        });
+        let sends = clauses.iter().any(|c| (0..c.len()).any(|i| asks_to_send(c, i)));
+        let content = if labelled { None } else { what_a_text_says(text, &clauses) };
+        let drafts = content.is_some();
+        if let Some(content) = content {
+            let mut left = content.iter().map(|says| !says);
+            clauses.retain(|_| left.next().unwrap_or(true));
+            let mut left = content.iter().map(|says| !says);
+            joined.retain(|_| left.next().unwrap_or(true));
+        }
         let sees = clauses.iter().any(|c| (0..c.len()).any(|i| wants_to_see(c, i)));
         let long_ago = words.iter().any(|w| one_of(w, "dun gecen gectigimiz yesterday last"));
         let asks = sees
             || text.trim_end().ends_with('?')
             || words.iter().any(|w| one_of(w, ASKING))
             || clauses.iter().any(|c| one_of(&c[0], "is are was were does did") && !did_it(c) || names_what_is_finished(c));
-        // "görev: eski notları sil", "note: …"
-        let labelled = text.split_once(':').is_some_and(|(label, _)| {
-            let l = loose_words(label);
-            l.len() <= 3 && l.last().is_some_and(|w| one_of(w, "gorev hatirlatma hatirlatici not task todo reminder note"))
-        });
         let (did, open, said) = (Vec::new(), Vec::new(), Vec::new());
-        let mut m =
-            Message { text, kind: Kind::Report, item, keep: labelled, delete: false, complete_all: false, finishes: false, did, open, orders: false, said };
+        let mut m = Message {
+            text,
+            kind: Kind::Report,
+            item,
+            keep: labelled,
+            delete: false,
+            complete_all: false,
+            finishes: false,
+            did,
+            open,
+            orders: false,
+            drafts,
+            sends: sends || drafts,
+            said,
+        };
         let (mut asked, mut finished) = (Vec::new(), Vec::new());
         for c in &clauses {
             let not_done = !asks && is_open(c);
@@ -368,7 +395,7 @@ impl<'a> Message<'a> {
         (m.did, m.open) = done_and_open(&clauses, &joined, &asked, &finished);
         let favour = !sees && asks_a_favour(&words);
         m.kind = match () {
-            _ if favour || m.keep || m.said.iter().any(|(_, f)| *f == Form::Asks) => Kind::Request,
+            _ if favour || drafts || m.keep || m.said.iter().any(|(_, f)| *f == Form::Asks) => Kind::Request,
             _ if asks => Kind::Question,
             _ if !m.finishes && only_names(text, &words, &m.said) => Kind::Names,
             _ => Kind::Report,
@@ -442,6 +469,60 @@ fn wants_to_see(c: &[String], i: usize) -> bool {
         || turkish("hazirla cikar ver") && c.iter().any(|w| w == "bana")
         || english("make write give prepare create") && summary
         || english("tell give") && at(i + 1) == "me"
+}
+
+/// A text written for somebody: "maili", "mesaj", "e-posta" (two words), "letter".
+fn is_a_text(w: &str) -> bool {
+    begins(w, "mail eposta posta mesaj metin metn mektup mektub taslak taslag") || one_of(w, "email emails message messages letter draft text")
+}
+
+/// Whether the word at `i` asks to send something ("Ali'ye gönder", "mesaj at"), or whether it was sent.
+fn asks_to_send(c: &[String], i: usize) -> bool {
+    let turkish = |stems: &str| stems.split(' ').any(|s| in_turkish(c, i, s, Act::Add) == Some(Form::Asks));
+    turkish("gonder yolla ilet")
+        || i > 0 && is_a_text(&c[i - 1]) && turkish("at cek")
+        || one_of(&c[i], "send forward email text message") && (asked_in_english(c, i, true) || c[0] == "did")
+        || one_of(&c[i], "gonderdin gonderdiniz yolladin yolladiniz ilettin ilettiniz")
+}
+
+/// Which clauses say what a text is to say, when the message asks for one: the one that asks, what
+/// follows it but for a request of its own ("ve raporu tamamla"), and what "diye" ties to it; of a
+/// translation all. `None`: it asks for no text. "yarın hocaya mail yaz" is a plan, "Hocaya mail yaz
+/// bitti" a title.
+fn what_a_text_says(text: &str, clauses: &[Vec<String>]) -> Option<Vec<bool>> {
+    let quoted = text.contains(['"', '“', '«']);
+    let given = quoted || text.contains(": ") || text.contains(":\n");
+    let marks = |w: &String| one_of(w, "diye that saying") || begins(w, "soyleyen bildiren belirten");
+    let says = given || clauses.iter().flatten().any(marks);
+    let asks = |c: &[String], i: usize| {
+        let turkish = |stems: &str| stems.split(' ').any(|s| in_turkish(c, i, s, Act::Add) == Some(Form::Asks));
+        let help = i > 1 && c[i - 1] == "me" && c[i - 2] == "help";
+        let english = |verbs: &str| one_of(&c[i], verbs) && (help || asked_in_english(c, i, true));
+        let has = |list: &str| c.iter().any(|w| begins(w, list));
+        let planned =
+            !says && (has("yarin aksam sabah haftaya pazar sali carsamba persembe cuma bugun") || c.iter().any(|w| one_of(w, "today tomorrow tonight")));
+        let title = c.get(i + 1).is_some_and(|w| is_finishing(w) || w == "tamam");
+        let written =
+            turkish("yaz hazirla olustur") || english("write draft compose prepare") || says && (turkish("at cek gonder yolla ilet") || english("send"));
+        !planned && !title && (written && c.iter().any(|w| is_a_text(w)) || says && c.len() > i + 1 && english("email text message"))
+    };
+    let translates = |c: &[String], i: usize| {
+        let turkish = |stems: &str| stems.split(' ').any(|s| in_turkish(c, i, s, Act::Add) == Some(Form::Asks));
+        let language = || c.iter().any(|w| begins(w, "ingilizce turkce almanca fransizca ispanyolca italyanca rusca arapca") || is_a_text(w));
+        turkish("cevir") && (given || language())
+            || i > 0 && c[i - 1] == "tercume" && turkish("et ed")
+            || c[i] == "translate" && asked_in_english(c, i, true)
+            || given && !c.iter().any(|w| is_item(w)) && (turkish("ozetle") || one_of(&c[i], "summarize summarise") && asked_in_english(c, i, true))
+    };
+    let at = clauses.iter().position(|c| (0..c.len()).any(|i| asks(c, i) || translates(c, i)))?;
+    let keeps = |c: &Vec<String>| (0..c.len()).any(|i| wants_to_keep(c, i));
+    if clauses[..at].iter().any(keeps) {
+        return None; // "görevlerime ekle: Ali'ye mesaj yaz"
+    }
+    let all = quoted || (0..clauses[at].len()).any(|i| translates(&clauses[at], i));
+    let own = |c: &Vec<String>| keeps(c) || (0..c.len()).any(|i| verb(c, i).is_some_and(|(_, _, form)| form == Form::Asks));
+    let tied = |k: usize| clauses[k..at].iter().any(|c| c.last().is_some_and(|w| w == "diye"));
+    Some((0..clauses.len()).map(|k| all || k == at || k > at && (given || !own(&clauses[k])) || k < at && tied(k)).collect())
 }
 
 /// Whether the delete verb at `i` has something PLA keeps as its object, by name or by a pronoun.
@@ -669,6 +750,31 @@ pub(super) fn may_claim(answer: &str, m: &Message) -> bool {
         };
         !w.is_empty() && !w.iter().any(open) && (w.len() <= 5 || w.iter().any(|w| is_item(w) || asked.iter().any(|a| super::tools::same_word(w, a))))
     })
+}
+
+/// Whether an answer to `m` says that something was sent ("Maili gönderdim.", "I sent it"). A line of
+/// the text it wrote does not: "Raporu ekte gönderdim", "size bir mail gönderdim", "I sent you …".
+pub(super) fn says_sent(answer: &str, m: &Message) -> bool {
+    answer.split_inclusive(['.', '!', '?', ';', '\n']).filter(|s| !s.trim_end().ends_with('?')).any(|sentence| {
+        let c = loose_words(&without_quotes(sentence));
+        let Some(at) = c.iter().position(|w| begins(w, "gonderdim gonderildi gonderilmis yolladim yollandi ilettim iletildi") || w == "sent") else {
+            return false;
+        };
+        let before = &c[..at];
+        let to_the_reader = c.iter().enumerate().any(|(i, w)| one_of(w, "size sana sizlere") || w == "you" && (i == 0 || c[i - 1] != "for"));
+        let of_the_text = c.iter().any(|w| one_of(w, "bir ekte ekteki dun gecen attached last yesterday ago"));
+        let it = c.iter().any(|w| is_a_text(w) || one_of(w, "bunu onu it")) || c.len() <= 2;
+        let done = c[at] != "sent" || at == 0 || before.iter().any(|w| one_of(w, "i ve have has been was is")) || is_a_text(&before[at - 1]);
+        let denied = before.iter().any(|w| one_of(w, "not t never nothing if"));
+        done && !denied && (!m.drafts || it && !to_the_reader && !of_the_text)
+    })
+}
+
+/// Whether a sentence speaks of the reader's own list or notes: "notlarına kaydettim", "added to your
+/// tasks".
+pub(super) fn of_yours(sentence: &str) -> bool {
+    let c = loose_words(sentence);
+    c.iter().any(|w| is_item(w)) && c.iter().any(|w| w == "your" || is_item(w) && ["ine", "ina", "ene"].iter().any(|e| w.ends_with(e)))
 }
 
 /// Whether `text` says this change was made ("abonelik iptal edildi"); with `title` also as a title

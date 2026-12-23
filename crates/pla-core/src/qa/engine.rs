@@ -798,7 +798,7 @@ fn asks_to_move(m: &Message, turns: &[Turn]) -> bool {
             .any(|v| x.starts_with(v))
             || ["olsun", "yap", "change"].contains(&x.as_str())
     });
-    !turns.is_empty() && m.kind != Kind::Question && w.len() <= 6 && when && moving
+    !turns.is_empty() && !m.drafts && m.kind != Kind::Question && w.len() <= 6 && when && moving
 }
 
 /// What is said instead of the model's answer when it was asked to move a task and wrote nothing.
@@ -822,6 +822,15 @@ fn cannot_delete(lang: &str, persona: &Persona, wrote: bool) -> String {
     let nothing = if wrote { "silinmedi" } else { "değişmedi" };
     let can = if persona.formality == Formality::Formal { "silebilirsiniz" } else { "silebilirsin" };
     format!("Sohbetten bir şey silemiyorum, bu yüzden hiçbir şey {nothing}. Bir görevi Görevler panelindeki Sil düğmesiyle, bir notu not listesinden, bir ölçümü de Ölçümler bölümünden {can}.")
+}
+
+/// What is said instead of an answer that says something was sent: PLA has no tool for that.
+fn cannot_send(lang: &str, persona: &Persona) -> String {
+    if lang == "en" {
+        return "I can't send messages or emails from here, so nothing was sent. I can write the text, and you send it.".into();
+    }
+    let you = if persona.formality == Formality::Formal { "siz gönderirsiniz" } else { "sen gönderirsin" };
+    format!("Buradan mesaj ya da e-posta gönderemiyorum, bu yüzden hiçbir şey gönderilmedi. Metni ben yazarım, {you}.")
 }
 
 /// B-03: what is said when the user asks to complete every task at once; "Hepsini tamamla" completed
@@ -894,7 +903,9 @@ fn false_claim<'t>(text: &'t str, m: &Message, turns: &[Turn], env: &ToolEnv<'_>
             Act::Delete | Act::Change => in_notes || question && ran(&["search_notes"]),
         }
     };
-    intent::claims(text, m).into_iter().find(|c| !made(c) && (m.asks(c.act) || !told(c) && !read(c)))
+    // the text the user asked for may say anything ("toplantı iptal edildi")
+    let drafted = |c: &Claim| m.drafts && !(c.act == Act::Add && intent::of_yours(c.sentence));
+    intent::claims(text, m).into_iter().find(|c| !made(c) && (m.asks(c.act) || !drafted(c) && !told(c) && !read(c)))
 }
 
 /// Whether a claim has its words from what the model read ("Wifi şifresi 12 Eylül'de güncellendi"): most
@@ -1325,6 +1336,9 @@ fn answer_as(
     let corrected = |text: &str| {
         if !wrote && intent::asks_for_an_id(text) {
             return Some(which_task(lang, persona));
+        }
+        if message.sends && intent::says_sent(text, &message) {
+            return Some(cannot_send(lang, persona));
         }
         false_claim(text, &message, turns, env, &notes, &shown, kept_before).map(|c| correction(&c, &message, &shown, persona, lang))
     };
@@ -3153,6 +3167,73 @@ Deniz:
     fn a_plan_to_read_or_find_something_is_no_question() {
         for q in each("yarın ders notlarını oku | kitap oku | anahtarı bul | yeni bir not aç | read a book | open a bank account | check the oven") {
             assert_ne!(Message::read(q).kind, Kind::Question, "{q}");
+        }
+    }
+
+    #[test]
+    fn a_text_written_for_the_user_is_no_claim_and_no_report() {
+        // final review of the user test fixes, I5: the draft was replaced by the denial
+        let answered = |q: &str, answer: &str| {
+            let e = env();
+            open_task(&e, "Rapor yaz", "2026-10-06");
+            open_task(&e, "Fatura öde", "2026-10-06");
+            let text = ask(&e, &mut scripted(&[QUERY_ALL], answer), q, &[], &Persona::default()).text;
+            (text, done_titles(&e).join(" | "))
+        };
+        for (q, draft) in [
+            ("Write a message to Ali that the meeting is cancelled", "Hi Ali, the meeting has been cancelled."),
+            ("Can you help me write an email to my team that the report is done?", "Hi all, I finished the report and updated the budget."),
+            ("Send Ali a message saying I finished all my tasks", "Hi Ali, I finished all my tasks."),
+            ("Translate to English: rapor tamamlandı, eski görevleri sildim", "The report is completed, I deleted the old tasks."),
+            ("Toplantının iptal edildiğini söyleyen bir mesaj yaz", "Merhaba, yarınki toplantı iptal edildi."),
+            ("Hocama rapor bitti diye bir mail yaz", "Hocam merhaba, raporu tamamladım, ekte gönderdim."),
+            ("Hocama e-posta yazar mısın, raporu bitirdim", "Hocam merhaba, raporu bitirdim."),
+            ("Ali'ye bütün görevleri bitirdim diye mesaj at", "Selam Ali, bütün görevleri tamamladım."),
+            ("Bunu İngilizceye çevir: rapor tamamlandı", "The report is completed."),
+            ("Şunu özetle: rapor bitti, fatura ödendi.", "Rapor tamamlandı, fatura ödendi."),
+        ] {
+            assert_eq!(answered(q, draft), (draft.to_owned(), String::new()), "{q}");
+        }
+        // nothing is sent from the chat
+        for (q, answer) in [
+            ("Hocama rapor bitti diye bir mail yaz", "Mesajı gönderdim."),
+            ("Hocama rapor bitti diye bir mail yaz", "Hocam merhaba, rapor bitti.\n\nMaili hocanıza gönderdim."),
+            ("Ali'ye mesaj gönder", "Ali'ye mesaj gönderildi."),
+            ("Raporu Ali'ye gönderir misin?", "Raporu Ali'ye gönderdim."),
+            ("mesajı gönderdin mi?", "Evet, gönderdim."),
+        ] {
+            let (text, _) = answered(q, answer);
+            assert!(text.starts_with("Buradan mesaj ya da e-posta gönderemiyorum, bu yüzden hiçbir şey gönderilmedi."), "{q} → {text}");
+        }
+        for answer in ["I sent it.", "Done, I've sent the message to Ali.", "Your message has been sent."] {
+            let (text, _) = answered("Write a message to Ali that the meeting is cancelled", answer);
+            assert!(text.starts_with("I can't send messages or emails from here, so nothing was sent."), "{answer} → {text}");
+        }
+        // what stands beside the text is read as ever
+        for (q, done) in [
+            ("Raporu bitirdim, hocama bir mail yaz", "Rapor yaz"),
+            ("Hocama mail yaz ve raporu tamamla", "Rapor yaz"),
+            ("Write a message to Ali and mark the rapor task as done", "Rapor yaz"),
+        ] {
+            assert_eq!(answered(q, "Tamam.").1, done, "{q}");
+        }
+        for (q, claim) in [
+            ("Ali'ye bir mesaj yaz ve eski görevleri sil", "Eski görevler silindi."),
+            ("Hocama bir mail yaz", "Maili notlarına kaydettim."),
+            ("yarın Ali'ye mesaj yaz", "Yarın için ekledim."),
+            ("görevlerime ekle: Ali'ye mesaj yaz", "Görev eklendi."),
+        ] {
+            let (text, _) = answered(q, claim);
+            assert!(!text.contains(claim), "{q} → {text}");
+        }
+        // titles and reports with the same words
+        for (open, q) in [
+            ("Hocaya mail yaz | Fatura öde", "Hocaya mail yaz görevini tamamladım"),
+            ("Hocaya mail yaz | Fatura öde", "Hocaya mail yaz bitti"),
+            ("Hocaya mail yaz | Fatura öde", "hocaya maili yazdım"),
+            ("Raporu gönder | Fatura öde", "raporu gönderdim"),
+        ] {
+            assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [each(open).next().unwrap()], "{q}");
         }
     }
 
