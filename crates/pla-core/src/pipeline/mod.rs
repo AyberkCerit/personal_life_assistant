@@ -641,6 +641,26 @@ mod tests {
     }
 
     #[test]
+    fn a_note_that_asks_for_a_reminder_gets_one() {
+        // user test finding B-02: the model calls it a task, and a task never rings
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let mut conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        let asked = "Yarın saat 15:00'te faturayı ödemeyi hatırlat";
+        write(&vault, "inbox/a.md", format!("{asked}\n\n{DENTIST}").as_bytes());
+        let bill = r#"{"items": [{"type": "task", "title": "Faturayı öde", "when": {"day_offset": 1, "time": "15:00"}}]}"#;
+        run(&vault, &mut conn, &mut Scripted::new(&[(asked, bill), (DENTIST, DENTIST_JSON)]), T1);
+        let notify: Vec<(String, Option<String>)> = conn
+            .prepare("SELECT title, notify_at FROM task ORDER BY title")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
+        assert_eq!(notify, [("Dişçi".to_owned(), None), ("Faturayı öde".to_owned(), Some("2026-10-07T15:00".to_owned()))]);
+    }
+
+    #[test]
     fn a_daily_note_becomes_a_task_once() {
         let tmp = tempfile::tempdir().unwrap();
         let vault = open_vault(tmp.path()).unwrap();

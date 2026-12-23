@@ -203,6 +203,37 @@ fn is_sometime(sentence: &str) -> bool {
     w.iter().any(|x| x == "sometime" || x == "someday") || has_pair(&w, &[("bir", "ara"), ("bi", "ara"), ("bir", "gun"), ("one", "day"), ("some", "day")])
 }
 
+/// Whether `sentence` asks PLA to remind the user: "hatırlat", "bana hatırlatır mısın", "unutma",
+/// "remind me", "don't forget". Not a report ("hatırladım", "unuttum"), someone else's reminder
+/// ("Ali hatırlattı", "Ali'ye hatırlatmam lazım") or the noun ("hatırlatma ekranı").
+fn asks_to_be_reminded(sentence: &str) -> bool {
+    const VERBS: [&str; 5] = ["hatirlat", "hatirlatin", "hatirlatsana", "hatirlativer", "hatirlatirsin"];
+    const PAIRS: [(&str, &str); 13] = [
+        ("hatirlatir", "misin"),
+        ("hatirlatir", "misiniz"),
+        ("hatirlatabilir", "misin"),
+        ("hatirlatma", "kur"),
+        ("hatirlatma", "ekle"),
+        ("hatirlatma", "ayarla"),
+        ("hatirlatici", "kur"),
+        ("hatirlatici", "ekle"),
+        ("remind", "me"),
+        ("remind", "us"),
+        ("t", "forget"),
+        ("dont", "forget"),
+        ("not", "forget"),
+    ];
+    // unutma, unutmayın, unutmayalım, unutmayayım, unutmasın, unutmamalıyım, unutmamam (lazım), unutmamak
+    const FORGET_NOT: [&str; 9] = ["", "yin", "yalim", "yayim", "sin", "mali", "maliyim", "mam", "mak"];
+    let w = words(sentence);
+    let label = crate::index::loose(sentence.trim_start());
+    VERBS.iter().any(|v| w.iter().any(|x| x == v))
+        || w.iter().any(|x| x.strip_prefix("unutma").is_some_and(|end| FORGET_NOT.contains(&end)))
+        || has_pair(&w, &PAIRS) && !has_pair(&w, &[("did", "not"), ("didn", "t")])
+        || ["hatirlatma:", "reminder:"].iter().any(|l| label.starts_with(l))
+        || w.windows(3).any(|p| ["set", "add", "create"].contains(&p[0].as_str()) && p[1] == "a" && p[2] == "reminder")
+}
+
 const ALL_DAYS: [Weekday; 7] = [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri, Weekday::Sat, Weekday::Sun];
 
 /// A habit sentence that names no day ("Her akşam yatmadan kelime tekrarı"): every day. The model
@@ -273,7 +304,8 @@ pub struct Source<'a> {
 }
 
 /// The items of `extraction` that the block supports: no workout from a program or plan, no workout
-/// weight the block does not state, no body weight that is a goal. A list item is judged with its
+/// weight the block does not state, no body weight that is a goal; a time, a day and a reminder as
+/// the item's own sentence gives them. A list item is judged with its
 /// list; any other block on its own ("Sabah squat 5x5 100 kg yaptım" beside "akşam sinemaya
 /// gideceğim" in one paragraph stays, final review I4).
 pub fn guard(source: &Source<'_>, mut extraction: RawExtraction) -> RawExtraction {
@@ -301,6 +333,13 @@ pub fn guard(source: &Source<'_>, mut extraction: RawExtraction) -> RawExtractio
                 let written = when.date.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
                 if let Some(coming) = written.filter(|d| !states_a_year(own, d.year())).and_then(|d| coming_date(d, reference)) {
                     when.date = Some(coming.to_string());
+                }
+                // only a reminder rings. A day the note does not give ("Faturayı ödemeyi hatırlat",
+                // which the model puts on today) stays a task: a reminder without a date goes to Review
+                let guessed = when.day_offset == Some(0) && when.time.is_none() && !names_today(block);
+                let dated = when.day_offset.is_some() || when.weekday.is_some() || when.date.is_some() || when.time.is_some();
+                if item.kind == ItemType::Task && when.repeat.is_none() && dated && !guessed && asks_to_be_reminded(own) {
+                    item.kind = ItemType::Reminder;
                 }
             }
         }
@@ -548,6 +587,60 @@ Pazartesi dişçi var.";
     fn when_of(text: &str, when: &str) -> crate::extraction::RawWhen {
         let task = format!(r#"{{"items":[{{"type":"task","title":"x","when":{when}}}]}}"#);
         guard_one(text, parse_extraction(&task).unwrap()).items.remove(0).when.unwrap()
+    }
+
+    fn kind_of(text: &str, title: &str, when: &str) -> ItemType {
+        let task = format!(r#"{{"items":[{{"type":"task","title":"{title}","when":{when}}}]}}"#);
+        guard_one(text, parse_extraction(&task).unwrap()).items[0].kind
+    }
+
+    #[test]
+    fn a_dated_task_the_note_asks_to_be_reminded_of_is_a_reminder() {
+        // user test finding B-02: a task without `notify_at`, so nothing ever rang
+        for (text, title, when) in [
+            ("Yarın saat 15:00'te faturayı ödemeyi hatırlat", "Faturayı öde", r#"{"day_offset":1,"time":"15:00"}"#),
+            ("Bana cuma 10:00'da Ali'yi aramayı hatırlat", "Ali'yi ara", r#"{"weekday":"fri","which":"this","time":"10:00"}"#),
+            ("Yarın 9'da toplantıyı hatırlat bana", "Toplantıyı hatırlat", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("YARIN 9'DA TOPLANTIYI HATIRLAT", "Toplantı", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Yarın 9'da dişçi var, bana hatırlatır mısın?", "Dişçi", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Yarın 9'a toplantı için hatırlatma kur", "Toplantı", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Hatırlatma: yarın 15:00 fatura", "Fatura öde", r#"{"day_offset":1,"time":"15:00"}"#),
+            ("Yarın akşam 8'de çöpü çıkarmayı unutma.", "Çöpü çıkar", r#"{"day_offset":1,"time":"20:00"}"#),
+            ("Cuma kirayı yatırmayı unutmayalım", "Kirayı yatır", r#"{"weekday":"fri"}"#),
+            ("15 Ocak'ta pasaportu almayı unutmamam lazım", "Pasaportu al", r#"{"date":"2027-01-15"}"#),
+            ("21:30'da ilaç, unutma!", "İlaç", r#"{"time":"21:30"}"#),
+            ("Bugün faturayı ödemeyi hatırlat", "Faturayı öde", r#"{"day_offset":0}"#),
+            ("Remind me to call the bank tomorrow at 11 am.", "Bankayı ara", r#"{"day_offset":1,"time":"11:00"}"#),
+            ("Set a reminder for the meeting tomorrow at 9", "Meeting", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Reminder: pay the bill tomorrow at 3 pm", "Pay the bill", r#"{"day_offset":1,"time":"15:00"}"#),
+            ("Don't forget to pay the rent on Friday.", "Pay the rent", r#"{"weekday":"fri"}"#),
+            ("Do not forget the dentist on Friday.", "Dentist", r#"{"weekday":"fri"}"#),
+        ] {
+            assert_eq!(kind_of(text, title, when), ItemType::Reminder, "{text}");
+        }
+        for (text, title, when) in [
+            ("Hatırlatma uygulaması yazıyorum, cuma teslim", "Uygulamayı teslim et", r#"{"weekday":"fri"}"#),
+            ("Cuma 14:00'te hatırlatma ekranını Ali'ye göstereceğim.", "Hatırlatma ekranını göster", r#"{"weekday":"fri","time":"14:00"}"#),
+            ("Geçen yıl hatırladığım gibi cuma dişçi var.", "Dişçi", r#"{"weekday":"fri"}"#),
+            ("Toplantıyı hatırladım, cuma 10'da.", "Toplantı", r#"{"weekday":"fri","time":"10:00"}"#),
+            ("Ali bana cuma günkü toplantıyı hatırlattı.", "Toplantı", r#"{"weekday":"fri"}"#),
+            ("Yarın Ali'ye toplantıyı hatırlatmam lazım.", "Ali'ye toplantıyı hatırlat", r#"{"day_offset":1}"#),
+            ("Faturayı unuttum, yarın öde.", "Faturayı öde", r#"{"day_offset":1}"#),
+            ("Unutmadan yazayım: yarın dişçi var.", "Dişçi", r#"{"day_offset":1}"#),
+            ("I forgot the bill, pay it tomorrow.", "Pay the bill", r#"{"day_offset":1}"#),
+            ("I did not forget the exam on Friday.", "Exam", r#"{"weekday":"fri"}"#),
+            ("Remind Ali about the invoice tomorrow", "Remind Ali", r#"{"day_offset":1}"#),
+            ("Fix the reminder screen on Friday", "Fix the reminder screen", r#"{"weekday":"fri"}"#),
+            // another sentence asks, this one does not
+            ("Yarın 9'da dişçi var. Cuma faturayı ödemeyi hatırlat.", "Dişçi", r#"{"day_offset":1,"time":"09:00"}"#),
+            // no day in the note: "today" is the model's guess, and a dateless reminder would go to Review
+            ("Faturayı ödemeyi hatırlat", "Faturayı öde", r#"{"day_offset":0}"#),
+            ("Faturayı ödemeyi hatırlat", "Faturayı öde", "{}"),
+            // a habit is a routine, and its occurrences ring anyway
+            ("Her gün 22'de vitamin almayı hatırlat", "Vitamin al", r#"{"repeat":["mon","tue"],"time":"22:00"}"#),
+        ] {
+            assert_eq!(kind_of(text, title, when), ItemType::Task, "{text}");
+        }
     }
 
     #[test]
