@@ -785,7 +785,7 @@
         />
       {:else if screen.tab === "tasks"}
         <div class="panel">
-          <TaskPanel version={tasksVersion} onOpenSource={(p, text) => void openSource(p, text)} onChanged={() => panelEdits++} />
+          <TaskPanel phone version={tasksVersion} onOpenSource={(p, text) => void openSource(p, text)} onChanged={() => panelEdits++} />
         </div>
       {:else if screen.tab === "metrics"}
         <div class="panel">

@@ -40,7 +40,14 @@
     version,
     onOpenSource,
     onChanged = () => {},
-  }: { version: number; onOpenSource: (path: string, blockText: string | null) => void; onChanged?: () => void } = $props();
+    phone = false,
+  }: {
+    version: number;
+    onOpenSource: (path: string, blockText: string | null) => void;
+    onChanged?: () => void;
+    /** The phone shell: the add form gets a button, as a phone's keyboard shows no Enter key for it. */
+    phone?: boolean;
+  } = $props();
 
   type Tab = TaskList | "routines" | "review";
   const TABS: Tab[] = ["today", "upcoming", "completed", "routines", "review"];
@@ -182,6 +189,7 @@
         <span title={newDate ? undefined : t("tasks.remindNeedsDate")}>
           <Checkbox bind:checked={newRemind} label={t("tasks.remind")} disabled={!newDate} />
         </span>
+        {#if phone}<Button type="submit" variant="primary">{t("tasks.add")}</Button>{/if}
       </form>
     {/if}
     {#each groups as group (group.key)}
