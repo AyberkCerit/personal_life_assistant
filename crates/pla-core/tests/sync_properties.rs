@@ -105,10 +105,12 @@ fn proposals(conn: &Connection) -> i64 {
     conn.query_row("SELECT COUNT(*) FROM memory_inbox", [], |r| r.get(0)).unwrap()
 }
 
-/// The active line of each topic in the writer's memory.
-fn active_lines(vault: &Vault) -> BTreeMap<String, String> {
+/// Every active line in the writer's memory, by topic: a list, so a second line on a topic shows.
+fn active_lines(vault: &Vault) -> Vec<(String, String)> {
     let file = vault.root.join(&vault.config.folders.memory).join(Role::About.file_name(Lang::Tr));
-    parse(Role::About, &std::fs::read_to_string(file).unwrap_or_default()).into_iter().map(|e| (e.topic, e.text)).collect()
+    let mut lines: Vec<_> = parse(Role::About, &std::fs::read_to_string(file).unwrap_or_default()).into_iter().map(|e| (e.topic, e.text)).collect();
+    lines.sort();
+    lines
 }
 
 /// How often each line stands in the writer's memory files, replaced ones in the archive included.
@@ -279,7 +281,7 @@ fn run(seed: u64, devices: usize, iters: u64) {
     }
     assert_eq!(lines.len(), proposed.len(), "seed {seed}: and nothing else is there");
     assert!(!proposed.is_empty() || iters < 200, "seed {seed}: nothing was proposed");
-    assert_eq!(active_lines(&writer), last_said, "seed {seed}: what was said last is not what is remembered");
+    assert_eq!(active_lines(&writer), last_said.into_iter().collect::<Vec<_>>(), "seed {seed}: what was said last is not what is remembered");
     // 2. No lost update: each plain field holds what the entry with the greatest clock wrote; a
     // deleted row is gone. (status and completed_at follow the earliest-completion rule, not the clock.)
     let entries = all_entries(&devs[0].vault);

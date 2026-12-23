@@ -154,6 +154,8 @@ pub fn drain(vault: &Vault, conn: &Connection, now: DateTime<FixedOffset>, lang:
         return Ok(Vec::new());
     }
     reconcile(vault, conn)?;
+    // An edit noticed just now may carry this moment: it must not lie after `now`, or it counts for nothing.
+    let now = now.max(chrono::Local::now().with_timezone(now.offset()));
     let mut written: Vec<Entry> = Vec::new();
     for Waiting { id, said_at, changes } in waiting {
         let step = || {
@@ -697,5 +699,23 @@ mod tests {
         let lines = drain(&p.vault, &p.desk, at(2), Lang::Tr, &round).unwrap();
         assert_eq!(lines.len(), 1);
         assert_eq!(p.lines(Role::About), ["Kahveyi sütsüz içer."]);
+    }
+
+    #[test]
+    fn a_proposal_is_weighed_against_when_the_user_edited_the_line() {
+        // the edit is noticed by the drain itself; a clock ahead on the other device's file counts as now
+        let real = chrono::Local::now().fixed_offset();
+        let ago = |h: i64| real - TimeDelta::hours(h);
+        for (edited, said_ago, wins) in [(24, 48, false), (24, 1, true), (-24, 48, false)] {
+            let p = pair();
+            apply_said(&p.vault, &p.desk, &[said("kahve", "Kahveyi sütsüz içer.")], ago(72), ago(72), Lang::Tr, &|_| {}).unwrap();
+            let file = p.path(Role::About);
+            std::fs::write(&file, std::fs::read_to_string(&file).unwrap().replace("sütsüz", "şekersiz")).unwrap();
+            std::fs::File::options().write(true).open(&file).unwrap().set_modified(ago(edited).into()).unwrap();
+            propose(&p.desk, &[said("kahve", "Kahve içmeyi bıraktı.")], ago(said_ago)).unwrap();
+            drain(&p.vault, &p.desk, real, Lang::Tr, &|_| {}).unwrap();
+            let expected = if wins { "Kahve içmeyi bıraktı." } else { "Kahveyi şekersiz içer." };
+            assert_eq!(p.lines(Role::About), [expected], "edited {edited} h ago, said {said_ago} h ago");
+        }
     }
 }

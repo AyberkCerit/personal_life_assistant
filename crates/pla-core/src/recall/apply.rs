@@ -73,7 +73,7 @@ pub fn apply(
     lang: Lang,
     wrote: &dyn Fn(&str),
 ) -> Result<Vec<Entry>, RecallError> {
-    apply_with(vault, db, changes, now, &Later::default(), lang, wrote, &mut || {})
+    apply_with(vault, db, changes, now, now.date_naive(), &Later::default(), lang, wrote, &mut || {})
 }
 
 /// `apply` for the user's own words, which may arrive long after they were said: what was said
@@ -91,7 +91,7 @@ pub fn apply_said(
 ) -> Result<Vec<Entry>, RecallError> {
     let at = said_at.min(now).with_timezone(now.offset());
     let later = said_later(db, at, now)?;
-    apply_with(vault, db, changes, at, &later, lang, wrote, &mut || {})
+    apply_with(vault, db, changes, at, now.date_naive(), &later, lang, wrote, &mut || {})
 }
 
 /// What the user said after the words being written.
@@ -127,6 +127,7 @@ fn said_later(db: &Connection, at: DateTime<FixedOffset>, now: DateTime<FixedOff
     Ok(later)
 }
 
+/// `now` is the time the changes get, `real_day` the day it is (later, for words that waited).
 /// `between` runs after the new text is built and before the files are read again (tests edit a
 /// file there, as the user would in Obsidian).
 #[allow(clippy::too_many_arguments)]
@@ -135,6 +136,7 @@ fn apply_with(
     db: &Connection,
     changes: &[Change],
     now: DateTime<FixedOffset>,
+    real_day: NaiveDate,
     later: &Later,
     lang: Lang,
     wrote: &dyn Fn(&str),
@@ -167,6 +169,7 @@ fn apply_with(
             vault,
             lang,
             today: now.date_naive(),
+            real_day,
             stamp: now.to_rfc3339(),
             known: known.clone(),
             out: Outcome::default(),
@@ -194,7 +197,10 @@ fn apply_with(
 /// An unreadable file stops it, so its lines are not taken for deleted ones.
 ///
 /// A line's `changed_at` is when it was said (`apply_said`). One this database does not know, or
-/// that another device dated anew, gets the start of its own day; an edited one was changed now.
+/// that another device dated anew, gets the start of its own day. An edited one, or one copied back from the archive, was changed when its file
+/// was: PLA may notice it long after, and what the user said in between is later than the edit.
+/// The file has one time for all its lines, so a later change elsewhere in it moves this one too;
+/// words said between the two then go to the archive.
 pub fn reconcile(vault: &Vault, db: &Connection) -> Result<(), RecallError> {
     let mut files = read_files(&vault.root.join(&vault.config.folders.memory))?;
     // Active files first: a line copied back from the archive is active again.
@@ -209,6 +215,7 @@ pub fn reconcile(vault: &Vault, db: &Connection) -> Result<(), RecallError> {
     }
     let now = chrono::Local::now().fixed_offset();
     let at = now.to_rfc3339();
+    let edited = |f: &File| f.modified.map_or(now, |t| t.with_timezone(now.offset()).min(now)).to_rfc3339();
     let own_day = |e: &Entry| e.date.and_time(chrono::NaiveTime::MIN).and_local_timezone(*now.offset()).single().map_or(now, |t| t.min(now));
     crate::db::atomically(db, "recall_reconcile", || -> Result<(), RecallError> {
         let mut present: HashSet<String> = HashSet::new();
@@ -221,7 +228,7 @@ pub fn reconcile(vault: &Vault, db: &Connection) -> Result<(), RecallError> {
                 if f.role != Role::Archive {
                     match row {
                         None => upsert(db, &e, f.role, "active", None, &own_day(&e).to_rfc3339())?,
-                        Some((state, text, _)) if state != "active" || *text != e.text => upsert(db, &e, f.role, "active", None, &at)?,
+                        Some((state, text, _)) if state != "active" || *text != e.text => upsert(db, &e, f.role, "active", None, &edited(f))?,
                         Some((_, _, changed_at)) => {
                             let dated_anew = DateTime::parse_from_rfc3339(changed_at).is_ok_and(|t| t.date_naive() < e.date);
                             if dated_anew && e.date <= now.date_naive() {
@@ -350,11 +357,13 @@ impl Why {
     }
 }
 
-/// A memory file as read; `hash` is `None` for one PLA is about to create.
+/// A memory file as read; `hash` is `None` for one PLA is about to create. `modified` is `None`
+/// when the file system does not tell.
 struct File {
     role: Role,
     name: String,
     hash: Option<String>,
+    modified: Option<DateTime<chrono::Utc>>,
     doc: Doc,
     dirty: bool,
 }
@@ -374,7 +383,9 @@ fn read_files(dir: &Path) -> Result<Vec<File>, RecallError> {
             continue;
         }
         let text = std::fs::read_to_string(e.path()).map_err(|error| RecallError::Unreadable { file: name.clone(), error })?;
-        files.push(File { role, hash: Some(content_hash(text.as_bytes())), doc: parse_doc(role, &text), name, dirty: false });
+        // After the text: when the file changes in between, the next `reconcile` meets the new text and its time.
+        let modified = std::fs::metadata(e.path()).and_then(|m| m.modified()).ok().map(DateTime::from);
+        files.push(File { role, hash: Some(content_hash(text.as_bytes())), modified, doc: parse_doc(role, &text), name, dirty: false });
     }
     files.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(files)
@@ -466,7 +477,10 @@ struct Plan<'a> {
     later: &'a Later,
     vault: &'a Vault,
     lang: Lang,
+    /// The day the changes get.
     today: NaiveDate,
+    /// The day it is: a line dated after it has a wrong date.
+    real_day: NaiveDate,
     stamp: String,
     /// Every id in use (files, database, this write), so a new one is unique.
     known: HashSet<String>,
@@ -496,7 +510,7 @@ impl Plan<'_> {
             return i;
         }
         let doc = parse_doc(role, &render(role, &[], self.lang));
-        self.files.push(File { role, name: name.to_string(), hash: None, doc, dirty: false });
+        self.files.push(File { role, name: name.to_string(), hash: None, modified: None, doc, dirty: false });
         self.files.len() - 1
     }
 
@@ -536,12 +550,15 @@ impl Plan<'_> {
             self.archive_loser(p.role, key, text, person, &found);
             return;
         }
-        // Said again in the same words: the line stays, only its date moves.
+        // Said again in the same words: the line stays, only its date moves; back only from a day
+        // that has not come yet.
         if let [(f, b, e)] = found.as_slice() {
             if e.kind == p.kind && e.text == text && e.source == p.source && self.files[*f].role == p.role {
                 if let Block::Entry(line) = &mut self.files[*f].doc.blocks[*b] {
-                    let moved = line.date < self.today;
-                    line.date = line.date.max(self.today);
+                    let moved = line.date < self.today || line.date > self.real_day;
+                    if moved {
+                        line.date = self.today;
+                    }
                     self.out.again.push((p.role, line.clone()));
                     self.files[*f].dirty |= moved;
                 }
@@ -893,7 +910,7 @@ mod tests {
         let path = f.path("Hakkımda.md");
         let mut edited = false;
         let changes = [said("spor zamanı", "Akşamları spor yapıyor."), said("kahve", "Kahveyi sütsüz içer.")];
-        let added = apply_with(&f.vault, &f.db, &changes, at(23), &Later::default(), Lang::Tr, &|_| {}, &mut || {
+        let added = apply_with(&f.vault, &f.db, &changes, at(23), at(23).date_naive(), &Later::default(), Lang::Tr, &|_| {}, &mut || {
             if !edited {
                 edited = true;
                 let text = std::fs::read_to_string(&path).unwrap().replace("Sabahları spor", "Sabah 7'de spor");
@@ -1207,5 +1224,76 @@ mod tests {
             f.db.execute("DELETE FROM memory_entry WHERE state = 'active'", []).unwrap();
             f.db.execute(row, []).unwrap();
         }
+    }
+
+    fn hours_ago(h: i64) -> DateTime<FixedOffset> {
+        chrono::Local::now().fixed_offset() - chrono::TimeDelta::hours(h)
+    }
+
+    impl Fixture {
+        fn say(&self, change: Change, said: i64) -> usize {
+            apply_said(&self.vault, &self.db, &[change], hours_ago(said), hours_ago(0), Lang::Tr, &|_| {}).unwrap().len()
+        }
+
+        /// The user writes `text` into the file at that hour; PLA notices only now.
+        fn edited(&self, name: &str, text: &str, hours: i64) {
+            std::fs::write(self.path(name), text).unwrap();
+            std::fs::File::options().write(true).open(self.path(name)).unwrap().set_modified(hours_ago(hours).into()).unwrap();
+            reconcile(&self.vault, &self.db).unwrap();
+        }
+
+        fn about_texts(&self) -> Vec<String> {
+            self.about().into_iter().map(|(text, _)| text).collect()
+        }
+    }
+
+    #[test]
+    fn an_edit_counts_from_when_the_file_changed_not_from_when_pla_noticed() {
+        let f = Fixture::new(&[]);
+        f.say(said("kahve", "Kahveyi sütsüz içer."), 48);
+        f.edited("Hakkımda.md", &f.read("Hakkımda.md").replace("sütsüz", "şekersiz"), 24);
+        assert_eq!(f.say(said("kahve", "Kahveyi sütlü içer."), 30), 0, "said before the edit");
+        assert_eq!(f.about_texts(), ["Kahveyi şekersiz içer."]);
+        assert_eq!(f.say(said("kahve", "Kahve içmeyi bıraktı."), 1), 1, "said after the edit");
+        assert_eq!(f.about_texts(), ["Kahve içmeyi bıraktı."]);
+    }
+
+    #[test]
+    fn a_forget_said_after_an_edit_works_and_one_said_before_does_not() {
+        let f = Fixture::new(&[]);
+        let forget = || Change::Forget { topic: "kahve".into(), reason: "kahveyle ilgili yazdığını unut".into() };
+        f.say(said("kahve", "Kahveyi sütsüz içer."), 48);
+        f.edited("Hakkımda.md", &f.read("Hakkımda.md").replace("sütsüz", "şekersiz"), 24);
+        f.say(forget(), 30);
+        assert_eq!(f.about_texts(), ["Kahveyi şekersiz içer."]);
+        f.say(forget(), 1);
+        assert!(f.about().is_empty());
+        assert_eq!(rejected(&f.db).len(), 1);
+    }
+
+    #[test]
+    fn a_line_copied_back_from_the_archive_counts_from_the_copy() {
+        let f = Fixture::new(&[]);
+        f.say(said("kahve", "Kahveyi sütsüz içer."), 72);
+        let old = f.read("Hakkımda.md");
+        f.say(said("kahve", "Kahveyi sütlü içer."), 48);
+        f.edited("Hakkımda.md", &old, 24);
+        assert_eq!(f.say(said("kahve", "Kahveyi şekerli içer."), 30), 0, "said before the copy");
+        assert_eq!(f.about_texts(), ["Kahveyi sütsüz içer."]);
+        assert_eq!(f.say(said("kahve", "Kahve içmeyi bıraktı."), 1), 1, "said after it");
+        assert_eq!(f.about_texts(), ["Kahve içmeyi bıraktı."]);
+    }
+
+    #[test]
+    fn a_date_in_the_future_is_reset_when_the_line_is_said_again() {
+        let f = Fixture::new(&[]);
+        f.apply_said(&[said("kahve", "Kahveyi sütsüz içer.")], 18, 18);
+        std::fs::write(f.path("Hakkımda.md"), f.read("Hakkımda.md").replace("tarih=2026-10-18", "tarih=2099-01-01")).unwrap();
+        f.apply_said(&[said("kahve", "Kahveyi sütsüz içer.")], 20, 22);
+        assert_eq!(f.about(), dated(&[("Kahveyi sütsüz içer.", "2026-10-20")]));
+        // a day after the words that has come already is kept
+        std::fs::write(f.path("Hakkımda.md"), f.read("Hakkımda.md").replace("tarih=2026-10-20", "tarih=2026-10-21")).unwrap();
+        f.apply_said(&[said("kahve", "Kahveyi sütsüz içer.")], 20, 22);
+        assert_eq!(f.about(), dated(&[("Kahveyi sütsüz içer.", "2026-10-21")]));
     }
 }

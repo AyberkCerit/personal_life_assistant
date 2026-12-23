@@ -36,7 +36,8 @@ pub(crate) const MODEL_IDLE_AFTER: Duration = if cfg!(target_os = "android") { P
 /// Longer than `PHONE_CONVERSATION_QUIET`: the memory step starts while the model is still up.
 const PHONE_MODEL_IDLE_AFTER: Duration = Duration::from_secs(90);
 /// How long the memory step waits after its result could not be kept: each try costs a model call.
-const MEMORY_RETRY_AFTER: Duration = Duration::from_secs(60);
+/// Longer than the model's idle time, so with a full disk the model still stops.
+const MEMORY_RETRY_AFTER: Duration = MODEL_IDLE_AFTER.saturating_add(Duration::from_secs(30));
 /// How often this device looks for memory another device learned (MOB-MEM-001).
 const DRAIN_EVERY: Duration = Duration::from_secs(60);
 
