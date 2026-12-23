@@ -544,6 +544,7 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-SYN-009 | U | Log entries shall reference blocks by signature (note path, text hash) and items by id; applying an entry whose block does not exist yet shall wait, not fail. | Y | T | M5 |
 | MOB-SYN-010 | U | Conflicts shall be resolved as in the table of §9.4-6. | Y | T | M5 |
 | MOB-SYN-011 | U | With sync on, only the writer device shall write memory lines that PLA produces (conversation, inference, Undo). Files the user edits or opens by hand are theirs. | Y | T | M6 |
+| MOB-MEM-001 | E | WHEN a device that is not the writer learns something from the conversation, the system shall hand it to the writer device through the sync log, and the writer shall add it to the memory files once; what the user said later on a topic shall win, whatever order the logs arrive in. | Y | T | M6 |
 
 ### 12.9 Gizlilik (MOB-PRV)
 | Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |
@@ -552,11 +553,6 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-PRV-002 | U | The About screen and the Play listing shall link the same bilingual privacy policy. | Y | İ | M4 |
 | MOB-PRV-003 | O | WHERE the user enables app lock, the system shall require device biometrics or PIN when the app returns from background. | D | T | v1.1 |
 | MOB-PRV-004 | U | Assistant answers and AI-created items shall offer a Report action that opens a pre-filled e-mail draft to the developer and sends nothing automatically. | O | G | M3 |
-
-### 12.10 Hafıza (MOB-MEM)
-| Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |
-|---|---|---|---|---|---|
-| MOB-MEM-001 | E | WHEN a device that is not the writer learns something from the conversation, the system shall hand it to the writer device through the sync log, and the writer shall add it to the memory files once; what the user said later on a topic shall win, whatever order the logs arrive in. | Y | T | M6 |
 
 ---
 
