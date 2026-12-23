@@ -1,5 +1,6 @@
 //! The properties strip and images in notes (FR-EDT-006/007/016/017). Errors are `<code>|<detail>|`.
 
+use std::borrow::Cow;
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -62,6 +63,15 @@ pub fn image_bytes(state: State<'_, AppState>, target: String) -> Result<Respons
     Ok(Response::new(bytes))
 }
 
+/// A file sent as the request's body: its bytes, or the list of numbers Tauri writes instead where
+/// the page cannot send bytes (always on Android; elsewhere when its own protocol is refused).
+fn body_bytes(body: &InvokeBody) -> Option<Cow<'_, [u8]>> {
+    match body {
+        InvokeBody::Raw(bytes) => Some(Cow::Borrowed(bytes)),
+        InvokeBody::Json(json) => json.as_array()?.iter().map(|n| n.as_u64().and_then(|n| u8::try_from(n).ok())).collect::<Option<Vec<u8>>>().map(Cow::Owned),
+    }
+}
+
 #[derive(Serialize)]
 pub struct SavedImage {
     path: String,
@@ -73,10 +83,10 @@ pub struct SavedImage {
 /// in the `x-name` header (URI-encoded), a pasted image has none.
 #[tauri::command(async)]
 pub fn save_image(app: AppHandle, state: State<'_, AppState>, request: Request<'_>) -> Result<SavedImage, String> {
-    let InvokeBody::Raw(bytes) = request.body() else { return Err(own_code("not_image", "", "")) };
+    let bytes = body_bytes(request.body()).ok_or_else(|| own_code("not_image", "", ""))?;
     let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(percent_decode).filter(|n| !n.trim().is_empty());
     let vault = vault_of(&state)?;
-    let path = media::save_attachment(&vault, bytes, name.as_deref(), Local::now().fixed_offset()).map_err(media_code)?;
+    let path = media::save_attachment(&vault, &bytes, name.as_deref(), Local::now().fixed_offset()).map_err(media_code)?;
     *IMAGES.lock().expect("images lock") = None; // the new image is found at once
     let saved = SavedImage { embed: media::embed_target(&vault, &path), path };
     let _ = app.emit("tree-changed", ());
@@ -111,10 +121,10 @@ fn pdfium_dir(app: &AppHandle) -> PathBuf {
 #[cfg(desktop)]
 #[tauri::command(async)]
 pub fn import_pdf(app: AppHandle, state: State<'_, AppState>, request: Request<'_>) -> Result<Imported, String> {
-    let InvokeBody::Raw(bytes) = request.body() else { return Err(own_code("not_pdf", "", "")) };
+    let bytes = body_bytes(request.body()).ok_or_else(|| own_code("not_pdf", "", ""))?;
     let name = request.headers().get("x-name").and_then(|v| v.to_str().ok()).map(percent_decode).filter(|n| !n.trim().is_empty());
     let vault = vault_of(&state)?;
-    let imported = pdf::import(&vault, &pdfium_dir(&app), bytes, name.as_deref().unwrap_or("PDF.pdf")).map_err(pdf_code)?;
+    let imported = pdf::import(&vault, &pdfium_dir(&app), &bytes, name.as_deref().unwrap_or("PDF.pdf")).map_err(pdf_code)?;
     let _ = app.emit("tree-changed", ());
     Ok(imported)
 }
@@ -154,6 +164,16 @@ mod tests {
         assert_eq!(percent_decode("Ekran%20g%C3%B6r%C3%BCnt%C3%BCs%C3%BC.png"), "Ekran görüntüsü.png");
         assert_eq!(percent_decode("a%2"), "a%2", "a broken escape stays as it is");
         assert_eq!(media_code(MediaError::TooBig), "too_big|20|");
+    }
+
+    #[test]
+    fn a_file_arrives_as_bytes_or_as_a_list_of_numbers() {
+        // user test finding B-07: Tauri's fallback (always used on Android) writes the bytes as JSON
+        let raw = [0x89, b'P', 0, 255];
+        assert_eq!(body_bytes(&InvokeBody::Raw(raw.to_vec())).as_deref(), Some(&raw[..]));
+        assert_eq!(body_bytes(&InvokeBody::Json(serde_json::json!([0x89, b'P', 0, 255]))).as_deref(), Some(&raw[..]));
+        assert_eq!(body_bytes(&InvokeBody::Json(serde_json::json!([1, 256]))), None);
+        assert_eq!(body_bytes(&InvokeBody::Json(serde_json::json!({ "bytes": [1] }))), None);
     }
 
     #[cfg(desktop)]

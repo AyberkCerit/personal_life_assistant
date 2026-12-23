@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fold, frontmatterLines, ImageCache, imageEmbeds, isImageFile, mediaError } from "./media";
+import { fold, frontmatterLines, ImageCache, imageEmbeds, isImageFile, mediaError, pastedImages } from "./media";
 import { errorText } from "./i18n";
 
 describe("media helpers", () => {
@@ -22,6 +22,19 @@ describe("media helpers", () => {
     expect(isImageFile({ type: "image/png", name: "" })).toBe(true);
     expect(isImageFile({ type: "", name: "Foto.JPEG" })).toBe(true);
     expect(isImageFile({ type: "application/pdf", name: "a.pdf" })).toBe(false);
+  });
+
+  it("says so when a paste brings nothing it can read", () => {
+    // user test finding B-07: WebKitGTK hides a pasted picture from the page (no type, no file)
+    const png = { type: "image/png", name: "image.png" } as File;
+    const clip = (types: string[], files: File[] = [], text = "") => ({ types, files, getData: () => text }) as unknown as DataTransfer;
+    expect(pastedImages(clip(["Files"], [png]))).toEqual([png]);
+    expect(pastedImages(clip([]))).toBe("unreadable");
+    // the editor's own paste handles these
+    expect(pastedImages(clip(["text/plain", "Files"], [png], "hücre"))).toEqual([]);
+    expect(pastedImages(clip(["text/html"]))).toEqual([]);
+    expect(pastedImages(null)).toEqual([]);
+    expect(mediaError("clipboard||")).toEqual({ key: "image.error.clipboard", reason: "" });
   });
 
   it("folds like the index (Turkish İ and I are i)", () => {

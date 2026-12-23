@@ -263,6 +263,17 @@ mod tests {
     }
 
     #[test]
+    fn the_page_may_reach_its_own_commands_and_nothing_else() {
+        // User test finding B-07: without connect-src the IPC falls back to messages with a JSON body
+        // on Linux, and pasted images and PDFs do not arrive (Tauri's CSP page names these sources)
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let of = |name: &str| csp.split(';').find_map(|d| d.trim().strip_prefix(name)).map(|v| v.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(of("connect-src "), Some(vec!["'self'", "ipc:", "http://ipc.localhost"]));
+        assert_eq!(of("default-src "), Some(vec!["'self'"]), "NFR-SEC-006: nothing from the network");
+    }
+
+    #[test]
     fn the_window_may_be_closed() {
         // Final review C1: with a close-requested listener, closing needs permission to destroy the window
         let caps: serde_json::Value = serde_json::from_str(include_str!("../capabilities/default.json")).unwrap();

@@ -1,7 +1,7 @@
 /** The editor's frontmatter and images (FR-EDT-006/016/017): dim YAML, previews, paste and drop. */
 import { RangeSetBuilder, StateEffect, StateField, type EditorState, type Extension, type Text } from "@codemirror/state";
 import { Decoration, EditorView, WidgetType, type DecorationSet } from "@codemirror/view";
-import { frontmatterLines, imageEmbeds, isImageFile, MAX_IMAGE, type ImageCache } from "./media";
+import { frontmatterLines, imageEmbeds, isImageFile, MAX_IMAGE, pastedImages, type ImageCache } from "./media";
 
 export interface MediaConfig {
   cache: ImageCache;
@@ -129,7 +129,6 @@ export function mediaExtension(config: MediaConfig): Extension {
     view.focus();
   }
 
-  const images = (list: FileList | undefined | null) => [...(list ?? [])].filter(isImageFile);
   return [
     field,
     EditorView.updateListener.of((u) => {
@@ -137,11 +136,13 @@ export function mediaExtension(config: MediaConfig): Extension {
     }),
     EditorView.domEventHandlers({
       paste: (event, view) => {
-        // copied cells (Excel, Word) carry text and a picture of it: the text is what was meant (M8)
-        if (event.clipboardData?.getData("text/plain")) return false;
-        const files = images(event.clipboardData?.files);
+        const files = pastedImages(event.clipboardData);
         if (!files.length || view.state.readOnly) return false;
         event.preventDefault();
+        if (files === "unreadable") {
+          config.onError("clipboard||");
+          return true;
+        }
         void insertImages(view, files, true, view.state.selection.main.head);
         return true;
       },
