@@ -75,11 +75,14 @@ fn periods(w: &[String]) -> Vec<(usize, usize, Period)> {
 }
 
 /// Whether the message names a span of its own, which a calendar word beside it only places: "bugün
-/// dahil son 7 günde", "since last week", "geçen sene bu ay".
+/// dahil son 7 günde", "since last week", "geçen sene bu ay". A period with "from" is where a span
+/// begins: "geçen haftadan bu yana", "from last week to now".
 fn spans(w: &[String]) -> bool {
     let number =
         |w: &str| w.parse::<u32>().is_ok() || one_of(w, "iki uc dort bes alti yedi on otuz birkac two three four five six seven ten thirty few couple");
-    w.iter().any(|w| one_of(w, "beri itibaren since until till"))
+    let from = w.iter().position(|w| w == "from");
+    w.iter().any(|w| one_of(w, "beri itibaren since until till haftadan aydan dunden"))
+        || from.is_some_and(|at| w[at..].iter().any(|w| w == "to"))
         || w.windows(2).any(|p| match p[0].as_str() {
             "son" | "last" | "past" => number(&p[1]) || p[1] == "year",
             "gecen" | "gectigimiz" => begins(&p[1], "sene yil"),
@@ -132,7 +135,10 @@ mod tests {
              haftaya kaç işim var | kaç kiloyum?
              Bugün dahil son 7 günde ortalama kaç saat uyudum? | bugün itibarıyla son 30 günde kaç adım attım | over the last 30 days as of today
              geçen haftadan beri kaç adım attım | how much have I slept since last week? | geçen sene bu ay kaç kiloydum | bugün dahil son yedi günde
-             geçen haftaya kadar kaç adım attım | this month last year",
+             geçen haftaya kadar kaç adım attım | this month last year
+             geçen haftadan bu yana kaç adım attım | geçen haftadan bugüne kaç adım attım | how much have I slept from last week to now
+             geçen aydan şimdiye kadar uykum | dünden bugüne ne kadar su içtim | my steps from last week to today | geçen haftadan bugüne dek adımlarım
+             steps from last month up to now",
         ) {
             assert_eq!(named(q), None, "{q}");
         }
