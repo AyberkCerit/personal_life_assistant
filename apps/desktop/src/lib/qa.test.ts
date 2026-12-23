@@ -37,6 +37,14 @@ describe("assistant panel helpers", () => {
     expect(t.answer).toBe("Bir değişiklik yapmadım.");
   });
 
+  it("keeps no unchecked words of a failed answer", () => {
+    // review 1, I5: "Görevi tamamladım." stayed on screen when the model failed after it; the stored turn has no text
+    let t = apply(started("a", "raporu tamamla", false), { kind: "tool", turn_id: "a", record: added });
+    t = apply(t, { kind: "token", turn_id: "a", text: "Görevi tamamladım." });
+    t = apply(t, { kind: "failed", turn_id: "a", code: "model", detail: "" });
+    expect([t.answer, t.tools.length, t.status]).toEqual(["", 1, "failed"]);
+  });
+
   it("finds the links in an answer", () => {
     // FR-QA-010
     expect(answerParts("Bkz. [[PLA]] ve [[PLA Kararları#Hedef|kararlar]].")).toEqual([
@@ -62,8 +70,8 @@ describe("assistant panel helpers", () => {
     // B-08: a week or month the user named is not "7 days"
     const metrics = { tool: "query_metrics", args: { kind: "sleep", days: 7 }, ok: true, result: { kind: "sleep" }, error: null, undo: null };
     expect(toolLine(metrics)).toEqual({ key: "qa.tool.metrics", values: { kind: t("metrics.kind.sleep"), days: "7" } });
-    const lastWeek = toolLine({ ...metrics, result: { kind: "sleep", period: "geçen hafta" } });
-    expect(lastWeek).toEqual({ key: "qa.tool.metricsPeriod", values: { kind: t("metrics.kind.sleep"), period: "geçen hafta" } });
+    const lastWeek = toolLine({ ...metrics, result: { kind: "sleep", period: "last week" } });
+    expect(lastWeek).toEqual({ key: "qa.tool.metricsPeriod", values: { kind: t("metrics.kind.sleep"), period: t("qa.period.last_week") } });
     expect(qaError("no_model")).toBe("qa.error.no_model");
     expect(qaError("weird")).toBe("qa.error.model");
   });

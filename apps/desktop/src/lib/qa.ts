@@ -56,7 +56,8 @@ export function apply(turn: ShownTurn, e: QaEvent): ShownTurn {
     case "done":
       return { ...shown(e.turn), sources: e.sources };
     case "failed":
-      return { ...turn, status: "failed", working: undefined, error: { code: e.code, detail: e.detail } };
+      // what was streamed is not checked yet and may claim a change nobody made; it is not stored either
+      return { ...turn, answer: "", status: "failed", working: undefined, error: { code: e.code, detail: e.detail } };
   }
 }
 
@@ -77,6 +78,9 @@ export function answerParts(text: string): { text: string; link: string | null }
 
 const KINDS = ["sleep", "water", "steps", "weight", "workout"];
 const kindName = (k: string) => (KINDS.includes(k) ? t(`metrics.kind.${k}` as Key) : k);
+
+/** A calendar period as the tools name it ("last week"), in the panel's language (B-08). */
+const periodName = (p: string) => lookup(`qa.period.${p.replace(" ", "_")}`) ?? p;
 
 const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
@@ -103,7 +107,7 @@ export function toolLine(r: ToolRecord): { key: Key; values: Record<string, stri
     case "query_tasks":
       return { key: "qa.tool.tasks", values: { n: s(res.count) } };
     default:
-      if (res.period) return { key: "qa.tool.metricsPeriod", values: { kind: kindName(s(res.kind)), period: s(res.period) } };
+      if (res.period) return { key: "qa.tool.metricsPeriod", values: { kind: kindName(s(res.kind)), period: periodName(s(res.period)) } };
       return { key: "qa.tool.metrics", values: { kind: kindName(s(res.kind)), days: s(r.args.days) } };
   }
 }
