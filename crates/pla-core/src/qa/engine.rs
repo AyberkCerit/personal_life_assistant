@@ -890,7 +890,10 @@ fn false_claim<'t>(text: &'t str, m: &Message, turns: &[Turn], env: &ToolEnv<'_>
         // a bare noun may be a request in words not known here ("wipe my tasks")
         let told_there = question || !asked && !c.item && (about_data || quotes(c, notes));
         let in_notes = told_there && intent::mentions(notes, c.act, false);
+        // "\"Annemi ara\" zaten görevlerine eklendi": the query of this question shows it
+        let there = || listed(shown).any(|(title, done)| !done && tools::title_matches(c.sentence, title));
         match c.act {
+            Act::Add if !asked && (c.form != Form::Own || intent::says_already(c.sentence)) && there() => true,
             // a note's own "tamamladım"
             _ if c.form == Form::Own => about_data && !asked && (intent::asks_about_own_past(m.text) || words(notes).contains(&c.word)),
             _ if !asked && c.sentence.contains("[[") => true,
@@ -3234,6 +3237,51 @@ Deniz:
             ("Raporu gönder | Fatura öde", "raporu gönderdim"),
         ] {
             assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [each(open).next().unwrap()], "{q}");
+        }
+    }
+
+    #[test]
+    fn a_look_at_the_data_is_no_order() {
+        // final review of the user test fixes, M3 and M6: "hiçbir şey değişmedi" followed plain lookups
+        let e = env();
+        open_task(&e, "Rapor yaz", "2026-10-06");
+        for (q, said) in [
+            ("Can you check my tasks?", "You have one task: Rapor yaz."),
+            ("check my tasks", "You have one task: Rapor yaz."),
+            ("Görevlerime bakar mısın?", "Bugün bir görevin var: Rapor yaz."),
+            ("Görevlerimi kontrol et", "Bugün bir görevin var: Rapor yaz."),
+            ("Uyku kayıtlarımı analiz et", "Uyku kayıtların 7 saat ortalama gösteriyor."),
+            ("Geçen haftaki uykum nasıldı", "Geçen hafta ortalama 7 saat uyudun."),
+        ] {
+            assert_eq!(ask(&e, &mut scripted(&[QUERY_ALL], said), q, &[], &Persona::default()).text, said, "{q}");
+            assert_eq!(Message::read(q).kind, Kind::Question, "{q}");
+        }
+        // a real order, with or without a look first
+        for (q, said) in [("görevlerime bak ve raporu cumaya koy", "Rapor artık cumada."), ("please bump my tasks", "All bumped!")] {
+            let text = ask(&e, &mut scripted(&[QUERY_ALL], said), q, &[], &Persona::default()).text;
+            assert!(text != said && text.starts_with(said), "{q} → {text}");
+        }
+        for q in each("yarın görevlerime bak | check them all off | kardeşime bak") {
+            assert_ne!(Message::read(q).kind, Kind::Question, "{q}");
+        }
+    }
+
+    #[test]
+    fn a_task_said_to_be_there_already_is_there() {
+        // final review of the user test fixes, M4
+        let e = env();
+        open_task(&e, "Annemi ara", "2026-10-06");
+        for said in ["\"Annemi ara\" zaten görevlerine eklendi.", "Annemi ara görevini zaten ekledim.", "\"Annemi ara\" görevi bugün için eklendi."] {
+            assert_eq!(ask(&e, &mut scripted(&[QUERY_ALL], said), "Bugün annemi arayacağım", &[], &Persona::default()).text, said);
+        }
+        for (decisions, said) in [
+            (&[QUERY_ALL][..], "Görev eklendi."),
+            (&[QUERY_ALL], "\"Babamı ziyaret et\" görevlerine eklendi."),
+            (&[QUERY_ALL], "Annemi ara görevini ekledim."), // this message added nothing
+            (&[], "\"Annemi ara\" görevlerine eklendi."),   // nobody looked
+        ] {
+            let text = ask(&e, &mut scripted(decisions, said), "Bugün annemi arayacağım", &[], &Persona::default()).text;
+            assert!(text.starts_with("Bu soruda bir değişiklik yapmadım."), "{said} → {text}");
         }
     }
 

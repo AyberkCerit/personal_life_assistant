@@ -292,7 +292,7 @@ pub(super) struct Message<'a> {
 }
 
 /// Question words, folded.
-const ASKING: &str = "ne neler neleri neydi nelerdi kac kacta hangi hangisi hangileri nasil nerede nerde neden niye kim mi mu miydi muydu \
+const ASKING: &str = "ne neler neleri neydi nelerdi kac kacta hangi hangisi hangileri nasil nasildi nerede neredeydi nerde neden niye kim mi mu miydi muydu \
                       what which how when where who why";
 
 impl<'a> Message<'a> {
@@ -458,7 +458,11 @@ fn wants_to_see(c: &[String], i: usize) -> bool {
     // "notunu aç", but not "yeni bir not aç"
     let named =
         i > 0 && begins(at(i - 1), "not liste kay") && (at(i - 1) == "notu" || ["ni", "nu", "mi", "mu", "yi", "yu"].iter().any(|e| at(i - 1).ends_with(e)));
-    kept && (turkish("oku bul getir") || named && turkish("ac") || english("read"))
+    let looks = turkish("oku bul getir bak incele karsilastir degerlendir")
+        || i > 0 && one_of(at(i - 1), "kontrol analiz") && turkish("et ed")
+        || english("read analyze analyse review compare")
+        || english("check") && !c.iter().any(|w| w == "off");
+    kept && (looks || named && turkish("ac"))
         || kept && (english("open") && one_of(at(i + 1), "my the this that up") || english("look") && one_of(at(i + 1), "up at for through"))
         || !planned && turkish("bahset")
         || english("read") && at(i + 1) == "me"
