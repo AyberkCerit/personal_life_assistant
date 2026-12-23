@@ -67,7 +67,7 @@ mod android {
             self.0.run_mobile_plugin("networkStatus", ()).map_err(|e| e.to_string())
         }
 
-        /// `BatteryManager`'s charging state and level (MOB-BG-009).
+        /// Whether a charger is connected, and the battery level (MOB-BG-009).
         pub fn power_status(&self) -> Result<PowerStatus, String> {
             self.0.run_mobile_plugin("powerStatus", ()).map_err(|e| e.to_string())
         }

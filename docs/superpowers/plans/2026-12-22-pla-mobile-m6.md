@@ -101,7 +101,7 @@ Aynı anda en çok iki kol yürür: arayüz kolu (6.3 → 6.8 → 6.9; hepsi `Mo
 
 **Interfaces:**
 - Produces: `pub struct PhoneProbe<P: Fn() -> bool + Send>(pub P)`, `impl SystemProbe`: `idle_seconds` `DesktopProbe` ile aynı `LAST_ACTIVE`'den, `on_ac_power` = `P()`. Her platformda derlenir ve test edilir; `current()` onu yalnız Android'de döndürür.
-- Produces: `pla_android_runtime::PowerStatus { charging: bool, battery_pct: u8 }`, `RuntimeService::power_status()`; Kotlin `powerStatus` komutu `BatteryManager.isCharging` ve `BATTERY_PROPERTY_CAPACITY` okur. Pencere yoksa ya da çağrı hata verirse şarjda değil sayılır.
+- Produces: `pla_android_runtime::PowerStatus { charging: bool, battery_pct: u8 }`, `RuntimeService::power_status()`; Kotlin `powerStatus` komutu takılı şarj aletini (`EXTRA_PLUGGED`; `isCharging` geç kalıyor) ve `BATTERY_PROPERTY_CAPACITY` okur. Pencere yoksa ya da çağrı hata verirse şarjda değil sayılır.
 - Produces: `pub fn self_started_work_ok(charging: bool, allows: bool, service: bool, idle_seconds: u64) -> bool` (`permit.rs`, saf): `charging && allows && (service || idle_seconds >= IDLE_FOR_REPORT_SECS)`.
 - Zamanlayıcıda telefonda günlük bakımın model işi (özet + hafıza çıkarımı, `notifier.maintenance()`) yedekten ayrılır: kendi başarı anahtarı `DAILY_MODEL = "daily_model"`, günde bir. Yedek WorkManager'da ya da açılışta günü tüketse de model işi o gün koşul oluşunca çalışır. Masaüstünde tek adım kalır.
 - Produces: `Worker::with_memory_writer(self, Box<dyn Fn(&Connection) -> bool + Send>) -> Self`; `writes_memory()` bunu çağırır. Varsayılan bugünkü `is_writer` yolu; testler kendi cevabını verir.

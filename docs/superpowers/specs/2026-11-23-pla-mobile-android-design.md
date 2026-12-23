@@ -516,7 +516,7 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-BG-006 | W | IF starting the foreground service is refused by the system, THEN the system shall keep the queued work for the next foreground-service session without losing it (İK-19). | Y | T | M3 |
 | MOB-BG-007 | E | WHEN the foreground service time limit is reached (`onTimeout`), the system shall stop at the next block boundary within 3 s, stop the service, and keep the rest queued for the next session (İK-19). | Y | T | M3 |
 | MOB-BG-008 | E | WHEN an interactive job (an edit made on this device) is queued while the app is in the foreground and the foreground service is not running, the system shall start it; the foreground service shall process interactive jobs first and then queued automatic jobs within the session limit (İK-19). | Y | T | M3 |
-| MOB-BG-009 | U | The phone shall start daily summaries, memory inference and the weekly report by itself only while it is charging and model work is permitted (İK-19), and either PLA is in front and untouched for 1 minute or the foreground service is running. | Y | T | M6 |
+| MOB-BG-009 | U | The phone shall start daily summaries, memory inference and the weekly report by itself only while it is charging (a charger is connected) and model work is permitted (İK-19), and either PLA is in front and untouched for 1 minute or the foreground service is running. | Y | T | M6 |
 
 ### 12.7 Hatırlatıcılar ve bildirimler (MOB-NTF)
 | Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |
