@@ -581,7 +581,7 @@ fn says_done(m: &Message, title: &str) -> bool {
 /// bitirdim" is not about "Babamı ziyaret et").
 fn does(did: &Did, title: &str) -> bool {
     let its_verb = |light: bool| did.own.iter().any(|w| is_light(w) == light && is_its_verb(w, title));
-    let named = |title: &str| did.own.iter().any(|w| !in_the_past(w) && names(w, title));
+    let named = |title: &str| did.own.iter().any(|w| !in_the_past(w) && names(w, title) && !did.only_part_of(w, title));
     // "süt bitti" is why "Süt al" is there; "süt alma işi bitti" is the end of it
     let ran_out = did.over && !did.own.iter().any(|w| is_getting(w)) && {
         let title = crate::index::loose_words(title);
@@ -3282,6 +3282,26 @@ Deniz:
         ] {
             let text = ask(&e, &mut scripted(decisions, said), "Bugün annemi arayacağım", &[], &Persona::default()).text;
             assert!(text.starts_with("Bu soruda bir değişiklik yapmadım."), "{said} → {text}");
+        }
+    }
+
+    #[test]
+    fn a_part_of_a_thing_is_not_the_whole() {
+        // final review of the user test fixes, M5
+        for q in each("Raporun ilk bölümünü bitirdim | Raporun taslağını bitirdim | raporun girişi bitti | raporun taslağının tamamını bitirdim") {
+            assert_eq!(completed_by(q, &["Rapor yaz", "Fatura öde"]), [""; 0], "{q}");
+        }
+        for (open, q, done) in [
+            ("Rapor yaz | Fatura öde", "Raporun tamamını bitirdim", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporun hepsini bitirdim", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporun yazımını bitirdim", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporun işini hallettim", "Rapor yaz"),
+            ("Raporun taslağını yaz | Fatura öde", "raporun taslağını bitirdim", "Raporun taslağını yaz"),
+            ("Rapor taslağı yaz | Fatura öde", "raporun taslağını bitirdim", "Rapor taslağı yaz"),
+            ("Fatura öde | Rapor yaz", "faturanın ödemesini hallettim", "Fatura öde"),
+            ("Rapor yaz | Fatura öde", "raporun bitti", "Rapor yaz"),
+        ] {
+            assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [done], "{q}");
         }
     }
 

@@ -101,6 +101,28 @@ pub(super) struct Did {
     pub finishes: bool,
     /// It says only that something is over (`is_over`).
     pub over: bool,
+    /// Whose part it names, and the part: "raporun taslağını".
+    parts: Vec<(String, String)>,
+}
+
+impl Did {
+    /// Whether `word` names only what the finished thing is a part of: "raporun taslağını bitirdim" is
+    /// not "Rapor yaz". "Raporun yazımını" and "faturanın ödemesini" are what their titles say.
+    pub fn only_part_of(&self, word: &str, title: &str) -> bool {
+        let title = crate::index::loose_words(title);
+        let mut parts = self.parts.iter().filter(|(owner, _)| owner == word).map(|(_, part)| part).peekable();
+        parts.peek().is_some() && parts.all(|part| !title.iter().any(|t| t.len() > 1 && part.starts_with(t.as_str())))
+    }
+}
+
+/// The nouns of a clause in the genitive, each with the noun that is a part of it. "Tamamı" and
+/// "hepsi" are the thing itself.
+fn parts_of(c: &[String]) -> Vec<(String, String)> {
+    const WHOLE: &str = "hepsi hepsini tamami tamamini tumu tumunu butunu butununu";
+    let of = |w: &String| w.len() > 4 && (w.ends_with("in") || w.ends_with("un"));
+    let names: Vec<String> = own(c).collect();
+    let part = |w: &&String| (w.ends_with(['i', 'u']) || of(w)) && !one_of(w, WHOLE);
+    names.iter().enumerate().filter(|(_, w)| of(w)).filter_map(|(i, w)| Some((w.clone(), names[i + 1..].iter().find(part)?.clone()))).collect()
 }
 
 /// What the clauses say was done, and the words of what they leave open ("faturayı ödemedim", "will
@@ -170,7 +192,7 @@ pub(super) fn done_and_open(clauses: &[Vec<String>], joined: &[bool], asks: &[Op
                 if !names.is_empty() {
                     names.extend(c.iter().filter(|w| is_light(w)).cloned());
                 }
-                did.push(Did { own: names, finishes: finishes[i], over: is_over(c) });
+                did.push(Did { own: names, finishes: finishes[i], over: is_over(c), parts: parts_of(c) });
             }
             Part::Open => {
                 for w in &names {
