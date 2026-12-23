@@ -3,8 +3,6 @@
 //! it did not do (user test 2026-12-23). `Message::read` decides once what the message is; every
 //! check asks it. Narrow on purpose: when a sentence is not clearly one of these, the model decides.
 
-use chrono::{Datelike, Duration, NaiveDate};
-
 use crate::index::loose_words;
 
 /// Whether `w` is one of the words of `list`.
@@ -13,7 +11,7 @@ pub(super) fn one_of(w: &str, list: &str) -> bool {
 }
 
 /// Whether `w` begins like one of the words of `list`.
-fn begins(w: &str, list: &str) -> bool {
+pub(super) fn begins(w: &str, list: &str) -> bool {
     list.split(' ').any(|x| w.starts_with(x))
 }
 
@@ -173,7 +171,6 @@ fn in_english(c: &[String], i: usize, base: &str, past: &str, act: Act) -> Optio
     match subject {
         "i" | "we" => Some(Form::Own),
         // "Added to your list."; "completed tasks: …" is a heading, "Noted." and "All set!" are manners
-        "" if c[..i].iter().any(|w| one_of(w, "i we")) => Some(Form::Own),
         "" => (!one_of(w, "noted set") && !is_item(next)).then_some(Form::Passive),
         "you" => Some(Form::You),
         "they" | "he" | "she" | "not" | "never" | "t" | "nothing" | "none" => None,
@@ -244,6 +241,7 @@ impl<'a> Message<'a> {
         let words = loose_words(text);
         let item = words.iter().any(|w| is_item(w));
         let sees = clauses.iter().any(|c| (0..c.len()).any(|i| wants_to_see(c, i)));
+        let long_ago = words.iter().any(|w| one_of(w, "dun gecen gectigimiz yesterday last"));
         let asks = sees
             || text.trim_end().ends_with('?')
             || words.iter().any(|w| one_of(w, ASKING))
@@ -268,8 +266,7 @@ impl<'a> Message<'a> {
                     (Act::Complete, Form::Own | Form::Passive) => {
                         m.finishes |= is_told(c, i, verb);
                         let of_tasks = c.iter().any(|w| is_item(w)) || words.len() <= 3;
-                        m.complete_all |=
-                            !asks && !in_the_past(&words) && is_told(c, i, verb) && of_tasks && whole(c) && !(form == Form::Passive && everything(c));
+                        m.complete_all |= !asks && !long_ago && is_told(c, i, verb) && of_tasks && whole(c) && !(form == Form::Passive && everything(c));
                     }
                     _ => {}
                 }
@@ -389,10 +386,6 @@ fn names_what_is_finished(c: &[String]) -> bool {
     let past = c.iter().position(|w| one_of(w, "finished completed done"));
     c.last().is_some_and(those_done)
         || past.is_some_and(|i| has(&c[..i], "tasks todos reminders things") && (has(&c[..i], "that which") || !has(&c[..i], "are were all")))
-}
-
-fn in_the_past(words: &[String]) -> bool {
-    words.iter().any(|w| one_of(w, "dun gecen gectigimiz yesterday last"))
 }
 
 /// Whether the pronoun at `i` is of a thing PLA does not keep: "fotoğrafların hepsini". "görevlerin
@@ -570,112 +563,10 @@ pub(super) fn says_already(text: &str) -> bool {
     w.iter().any(|w| one_of(w, "zaten already")) || w.windows(2).any(|p| p[0] == "daha" && p[1] == "once")
 }
 
-/// A calendar period a message names, up to today.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Period {
-    Yesterday,
-    Today,
-    ThisWeek,
-    LastWeek,
-    ThisMonth,
-    LastMonth,
-}
-
-impl Period {
-    /// First and last day. A week starts on Monday (ISO).
-    pub(super) fn days(self, today: NaiveDate) -> (NaiveDate, NaiveDate) {
-        let monday = today - Duration::days(today.weekday().num_days_from_monday().into());
-        let first = today - Duration::days(today.day0().into());
-        let last_month = first - Duration::days(1);
-        match self {
-            Period::Yesterday => (today - Duration::days(1), today - Duration::days(1)),
-            Period::Today => (today, today),
-            Period::ThisWeek => (monday, today),
-            Period::LastWeek => (monday - Duration::days(7), monday - Duration::days(1)),
-            Period::ThisMonth => (first, today),
-            Period::LastMonth => (last_month - Duration::days(last_month.day0().into()), last_month),
-        }
-    }
-
-    /// Its name in the tool result; the panel says it in its own language (`qa.period.*`).
-    pub(super) fn name(self) -> &'static str {
-        match self {
-            Period::Yesterday => "yesterday",
-            Period::Today => "today",
-            Period::ThisWeek => "this week",
-            Period::LastWeek => "last week",
-            Period::ThisMonth => "this month",
-            Period::LastMonth => "last month",
-        }
-    }
-}
-
-/// The periods named in the words, each with how many of them it takes. "Dün gece" is a night whose
-/// sleep is written on either day, "geçen hafta sonu" two days of a week, and "the last week" the
-/// last seven days: none of them is one of these.
-fn periods(w: &[String]) -> Vec<(usize, usize, Period)> {
-    let at = |i: usize| w.get(i).map_or("", String::as_str);
-    (0..w.len())
-        .filter_map(|i| {
-            let (next, then) = (at(i + 1), at(i + 2));
-            let week = next.starts_with("hafta") && !next.starts_with("haftalik") && !then.starts_with("sonu");
-            let month = one_of(next, "ay ayki ayin ayda aya aydan");
-            let the_last = i > 0 && one_of(at(i - 1), "the past");
-            match at(i) {
-                "dun" | "dunku" | "yesterday" if !next.starts_with("gece") && next != "night" => Some((i, 1, Period::Yesterday)),
-                "bugun" | "bugunku" | "today" => Some((i, 1, Period::Today)),
-                "bu" if week => Some((i, 2, Period::ThisWeek)),
-                "gecen" | "gectigimiz" if week => Some((i, 2, Period::LastWeek)),
-                "bu" if month => Some((i, 2, Period::ThisMonth)),
-                "gecen" | "gectigimiz" if month => Some((i, 2, Period::LastMonth)),
-                "this" if next == "week" => Some((i, 2, Period::ThisWeek)),
-                "this" if next == "month" => Some((i, 2, Period::ThisMonth)),
-                "last" if next == "week" && !the_last => Some((i, 2, Period::LastWeek)),
-                "last" if next == "month" && !the_last => Some((i, 2, Period::LastMonth)),
-                _ => None,
-            }
-        })
-        .collect()
-}
-
-/// Whether the message names a span of its own, which a calendar word beside it only places: "bugün
-/// dahil son 7 günde", "since last week", "geçen sene bu ay".
-fn spans(w: &[String]) -> bool {
-    let number =
-        |w: &str| w.parse::<u32>().is_ok() || one_of(w, "iki uc dort bes alti yedi on otuz birkac two three four five six seven ten thirty few couple");
-    w.iter().any(|w| one_of(w, "beri itibaren since until till"))
-        || w.windows(2).any(|p| match p[0].as_str() {
-            "son" | "last" | "past" => number(&p[1]) || p[1] == "year",
-            "gecen" | "gectigimiz" => begins(&p[1], "sene yil"),
-            before => p[1] == "kadar" && !one_of(before, "ne o bu su"),
-        })
-}
-
-/// B-08: the calendar period the message names. Two of them ("geçen haftaya göre bu hafta") are the
-/// model's to query one by one.
-pub(super) fn period(text: &str) -> Option<Period> {
-    let words = loose_words(text);
-    let named = periods(&words);
-    let (_, _, first) = *named.first()?;
-    (!spans(&words) && named.iter().all(|(_, _, p)| *p == first)).then_some(first)
-}
-
-/// Whether the message is only a period, as a follow-up is: "peki geçen hafta?", "and last month?".
-pub(super) fn only_a_period(text: &str) -> bool {
-    const AROUND: &str = "peki ya ve e ee tamam nasil nasildi ne kadar kac kacti icin da de ok and what how about for was it then";
-    let w = loose_words(text);
-    let named = periods(&w);
-    !named.is_empty() && (0..w.len()).all(|i| one_of(&w[i], AROUND) || named.iter().any(|(at, n, _)| (*at..at + n).contains(&i)))
-}
-
 #[cfg(test)]
 mod tests {
+    use super::super::each;
     use super::*;
-
-    /// The sentences of a table, several in a line.
-    fn each(table: &str) -> impl Iterator<Item = &str> {
-        table.split(['|', '\n']).map(str::trim).filter(|s| !s.is_empty())
-    }
 
     #[test]
     fn a_request_to_delete_is_told_from_what_only_sounds_like_one() {
@@ -875,40 +766,5 @@ mod tests {
         assert!(asks_about_own_past("dün ne yaptım?") && asks_about_own_past("what did I do today?") && !asks_about_own_past("yarın ne işim var?"));
         assert!(acknowledges("teşekkürler, çok iyi") && acknowledges("thanks a lot") && !acknowledges("tamam, raporu da ekle"));
         assert!(says_already("Zaten ekledim.") && says_already("daha önce ekledim") && !says_already("Ekledim."));
-    }
-
-    #[test]
-    fn a_calendar_period_is_read_from_the_message() {
-        let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
-        for (q, today, from, to) in [
-            ("geçen hafta kaç saat uyudum?", "2026-10-06", "2026-09-28", "2026-10-04"),
-            ("Gecen haftaki uykum", "2026-10-05", "2026-09-28", "2026-10-04"),
-            ("how did I sleep last week?", "2026-10-11", "2026-09-28", "2026-10-04"),
-            ("bu hafta kaç adım attım", "2026-10-09", "2026-10-05", "2026-10-09"),
-            ("steps this week", "2026-10-05", "2026-10-05", "2026-10-05"),
-            ("geçen ay ortalama kilom", "2026-03-31", "2026-02-01", "2026-02-28"),
-            ("last month's water", "2027-01-15", "2026-12-01", "2026-12-31"),
-            ("bu ay ne kadar su içtim", "2026-10-09", "2026-10-01", "2026-10-09"),
-            ("dün kaç adım attım?", "2026-10-01", "2026-09-30", "2026-09-30"),
-            ("bugün ne kadar su içtim", "2026-10-09", "2026-10-09", "2026-10-09"),
-        ] {
-            assert_eq!(period(q).map(|p| p.days(d(today))), Some((d(from), d(to))), "{q}");
-        }
-        for q in each(
-            "son 7 günde kaç saat uyudum? | last 7 days | over the last week | in the last month | dün gece kaç saat uyudum? | how long did I sleep last night?
-             geçen hafta sonu kaç adım attım? | bu hafta geçen haftaya göre nasıl uyudum? | dün ve bugün ne kadar su içtim | bugüne kadar kaç adım attım
-             haftaya kaç işim var | kaç kiloyum?
-             Bugün dahil son 7 günde ortalama kaç saat uyudum? | bugün itibarıyla son 30 günde kaç adım attım | over the last 30 days as of today
-             geçen haftadan beri kaç adım attım | how much have I slept since last week? | geçen sene bu ay kaç kiloydum | bugün dahil son yedi günde
-             geçen haftaya kadar kaç adım attım | this month last year",
-        ) {
-            assert_eq!(period(q), None, "{q}");
-        }
-        for q in each("Peki geçen hafta? | ya geçen ay | bu hafta ne kadar? | and last month? | what about yesterday?") {
-            assert!(only_a_period(q), "{q}");
-        }
-        for q in each("peki geçen hafta ne yaptım? | peki son 3 günde? | geçen hafta toplantı nasıldı | peki") {
-            assert!(!only_a_period(q), "{q}");
-        }
     }
 }

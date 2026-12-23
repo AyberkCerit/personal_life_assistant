@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 
 use super::context::{self, Context, ANSWER_TOKENS};
 use super::intent::{self, one_of, Act, Claim, Form, Kind, Message};
+use super::period;
 use super::tools::{self, Decision, ToolEnv};
 use super::{ChatModel, ToolRecord, Turn};
 use crate::lang::{weekday_name, Lang};
@@ -614,11 +615,11 @@ fn look_up(env: &ToolEnv<'_>, done: &[String]) -> Value {
 /// hafta" is Monday to Sunday, not the last 7 days). "son 7 gün" stays the model's `days`.
 fn with_period(tool: &str, mut args: Value, question: &str, today: chrono::NaiveDate) -> Value {
     if tool == "query_metrics" {
-        if let Some(period) = intent::period(question) {
-            let (from, to) = period.days(today);
+        if let Some(named) = period::named(question) {
+            let (from, to) = named.days(today);
             args["from"] = json!(from.to_string());
             args["to"] = json!(to.to_string());
-            args["period"] = json!(period.name());
+            args["period"] = json!(named.name());
         }
     }
     args
@@ -756,7 +757,7 @@ fn fallback(env: &ToolEnv<'_>, m: &Message, turns: &[Turn], meant: &[String], do
         return Some(("query_metrics".into(), json!({ "kind": "all", "days": 7 })));
     }
     // "peki geçen hafta?" after a question about measurements: the same query for that period (B-08)
-    if intent::only_a_period(m.text) && !ran(&READS) {
+    if period::alone(m.text) && !ran(&READS) {
         if let Some(earlier) = turns.last().and_then(|t| t.tools.iter().rev().find(|r| r.ok && r.tool == "query_metrics")) {
             return Some(("query_metrics".into(), json!({ "kind": earlier.args["kind"], "days": earlier.args["days"] })));
         }
@@ -1333,6 +1334,7 @@ fn answer_as(
 
 #[cfg(test)]
 mod tests {
+    use super::super::each;
     use super::*;
     use crate::extraction::ValidationSettings;
     use std::collections::VecDeque;
@@ -2598,11 +2600,6 @@ Deniz:
         for model_says in ["Hangi görev? Adını yazar mısın?", "Kimlik kartını yenilemen gerekiyor."] {
             assert_eq!(ask(&e, &mut scripted(&[], model_says), "görevi tamamla", &[], &Persona::default()).text, model_says);
         }
-    }
-
-    /// Sentences of a table, several in a line.
-    fn each(table: &str) -> impl Iterator<Item = &str> {
-        table.split(['|', '\n']).map(str::trim).filter(|s| !s.is_empty())
     }
 
     #[test]

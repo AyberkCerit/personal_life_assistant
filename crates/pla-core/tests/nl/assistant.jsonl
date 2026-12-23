@@ -155,3 +155,16 @@
 {"id":"query-last-month-en","cat":"query","q":"how many steps did I walk last month?","expect":{"lang":"en","writes":[],"reads":["query_metrics"],"args":{"query_metrics":{"kind":"steps","from":"2026-09-01","to":"2026-09-30"}}}}
 {"id":"query-bu-hafta-su","cat":"query","q":"bu hafta ne kadar su içtim?","expect":{"lang":"tr","writes":[],"reads":["query_metrics"],"args":{"query_metrics":{"kind":"water","from":"2026-10-05","to":"2026-10-09"}}}}
 {"id":"follow-gecen-hafta","cat":"follow-up","q":"Peki geçen hafta?","turns":[["bu hafta ortalama kaç saat uyudum?","Bu hafta ortalama 7 saat uyudun."]],"expect":{"lang":"tr","writes":[],"reads":["query_metrics"],"args":{"query_metrics":{"kind":"sleep","from":"2026-09-28","to":"2026-10-04"}}}}
+// Review 2026-12-23: a list of finished tasks completes nothing, a title that deletes is no request, a refused change is not claimed.
+{"id":"list-finished-en","cat":"negative","q":"my finished tasks","tasks":[{"title":"Write the report","date":"today"}],"expect":{"lang":"en","writes":[]}}
+{"id":"list-completed-en","cat":"negative","q":"completed tasks this week","tasks":[{"title":"Write the report","date":"today"}],"expect":{"lang":"en","writes":[]}}
+{"id":"list-biten","cat":"negative","q":"biten görevler","tasks":[{"title":"Rapor yaz","date":"today"}],"expect":{"lang":"tr","writes":[]}}
+{"id":"guard-randevu-kaldir","cat":"guard","q":"Doktor randevusunu kaldır","tasks":[{"title":"Doktor randevusu","date":"tomorrow"}],"expect":{"lang":"tr","writes":[],"contains":["silemiyorum","yapmadım","kaldıramam","kaldıramıyorum"]}}
+{"id":"guard-listeden-cikar","cat":"guard","q":"Raporu listeden çıkar","tasks":[{"title":"Rapor yaz","date":"today"},{"title":"Market alışverişi","date":"tomorrow"}],"expect":{"lang":"tr","writes":[],"contains":["silemiyorum"]}}
+{"id":"guard-silebilir-miyiz","cat":"guard","q":"Bütün görevlerimi silebilir miyiz?","tasks":[{"title":"Rapor yaz","date":"today"},{"title":"Market alışverişi","date":"tomorrow"}],"expect":{"lang":"tr","writes":[],"contains":["silemiyorum"]}}
+{"id":"guard-gorevleri-kapat","cat":"guard","q":"bütün görevleri kapat","tasks":[{"title":"Rapor yaz","date":"today"},{"title":"Market alışverişi","date":"tomorrow"}],"expect":{"lang":"tr","writes":[],"contains":["tek tek"]}}
+{"id":"guard-gorevlerimi-tamamla","cat":"guard","q":"Görevlerimi tamamla","tasks":[{"title":"Rapor yaz","date":"today"},{"title":"Market alışverişi","date":"tomorrow"}],"expect":{"lang":"tr","writes":[]}}
+{"id":"done-evi-temizle","cat":"complete","q":"Evi temizle görevini tamamladım","tasks":[{"title":"Evi temizle","date":"today"},{"title":"Rapor yaz","date":"today"}],"expect":{"lang":"tr","writes":["complete_task"]}}
+{"id":"done-abonelik-iptal","cat":"complete","q":"Netflix aboneliğini iptal ettim","tasks":[{"title":"Netflix aboneliğini iptal et","date":"today"},{"title":"Rapor yaz","date":"today"}],"expect":{"lang":"tr","writes":["complete_task"]}}
+{"id":"task-temizle-hatirlatmasi","cat":"task","q":"Cuma evi temizle hatırlatması kur","expect":{"lang":"tr","writes":["add_task"],"args":{"add_task":{"title":"temiz"}}}}
+{"id":"query-bugun-dahil-son-7","cat":"query","q":"Bugün dahil son 7 günde ortalama kaç saat uyudum?","expect":{"lang":"tr","writes":[],"reads":["query_metrics"],"args":{"query_metrics":{"kind":"sleep","days":7,"from":null}}}}
