@@ -778,9 +778,9 @@ fn asks_about_health(question: &str) -> bool {
 }
 
 /// What the code does when the model only answers but the user's words leave no doubt (the eval's
-/// remaining misses, narrowly): a follow-up about another period repeats the query; a task the user says
-/// they did is looked up and completed (with its Undo); "sen karar ver" right after asking for a note writes that note. Never after another write
-/// in this question (final review C2).
+/// remaining misses, narrowly): a follow-up about another period repeats the query; a task the user
+/// says they did is looked up and completed (with its Undo); "sen karar ver" right after asking for a
+/// note writes that note. Never after another write in this question (final review C2).
 fn fallback(env: &ToolEnv<'_>, question: &str, turns: &[Turn], done: &[ToolRecord]) -> Option<(String, Value)> {
     if done.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str())) {
         return None;
@@ -874,7 +874,8 @@ fn cannot_complete_all(lang: &str, persona: &Persona) -> String {
 }
 
 /// B-03: what is said instead of an answer that claims a change no tool made ("tamamladım", "I have
-/// added it" with nothing written) or asks for a task's id; `None`: the answer stands. `notes`: what the model read of them.
+/// added it" with nothing written) or asks for a task's id; `None`: the answer stands. `notes`: what
+/// the model read of the user's notes.
 fn honest(text: &str, q: &Question<'_>, notes: &str, shown: &[ToolRecord], lang: &str) -> Option<String> {
     let Question { text: question, turns, persona, .. } = *q;
     let wrote = shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str()));
@@ -1256,7 +1257,10 @@ fn answer_as(
     let notes = format!("{} {} {}", ctx.recent, ctx.found, ctx.memory);
     let corrected = |text: &str| if kept_before { None } else { honest(text, q, &notes, &shown, lang) };
     match streamed {
-        Err(LlmError::Cancelled) => return Err(stopped(&shown, corrected(&text).unwrap_or(text))),
+        Err(LlmError::Cancelled) => {
+            let partial = without_tool_links(&text);
+            return Err(stopped(&shown, corrected(&partial).unwrap_or(partial)));
+        }
         Err(error) => return Err(QaError::Model { error, tools: shown }),
         Ok(whole) if text.is_empty() => text = whole,
         Ok(_) => {}
@@ -2303,7 +2307,7 @@ Deniz:
         assert_eq!(ask(&mut scripted(&[], "Yarın 5'te."), "kuaför saat kaçta", &earlier, &Persona::default()).text, "Yarın 5'te.", "a question");
     }
 
-    /// The tasks' titles, dates and states after a question, to see what it wrote.
+    /// The tasks' titles and states after a question, to see what it wrote.
     fn tasks_now(e: &Env) -> Vec<(String, String)> {
         e.pla
             .prepare("SELECT title, status FROM task ORDER BY rowid")
@@ -2330,9 +2334,7 @@ Deniz:
         // user test 2026-12-23, B-03: "Tüm görevleriniz silinmiştir" with every task still there
         let e = env();
         let id = open_task(&e, "Rapor yaz", "2026-10-06");
-        let query = r#"{"tool":"query_tasks","args":{"list":"all"}}"#;
-        let complete = format!(r#"{{"tool":"complete_task","args":{{"task_id":"{id}"}}}}"#);
-        let mut model = scripted(&[query, &complete], "Tüm görevleriniz silinmiştir.");
+        let mut model = scripted(&[QUERY_ALL, &call_complete(&id)], "Tüm görevleriniz silinmiştir.");
         let a = ask(&e, &mut model, "Bütün görevlerimi sil", &[], &Persona::default());
         assert_eq!(a.text, "Sohbetten bir şey silemiyorum, bu yüzden hiçbir şey değişmedi. Bir görevi Görevler panelindeki Sil düğmesiyle, bir notu not listesinden, bir ölçümü de Ölçümler bölümünden silebilirsin.");
         assert!(a.tools.is_empty() && model.bodies.is_empty(), "decided before the model may call a tool: {:?}", a.tools);
@@ -2517,6 +2519,21 @@ Deniz:
             ("Karar Tauri [[PLA]], ayrıntı [[PLA Kararları|burada]].", "Karar Tauri [[PLA]], ayrıntı [[PLA Kararları|burada]]."),
         ] {
             assert_eq!(ask(&e, &mut scripted(&[], model_says), "neler var?", &[], &Persona::default()).text, shown);
+        }
+        // nor when the user stops the answer: what was written so far is kept
+        let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
+        for (model_says, kept) in [("Uyudun [[query_metrics]] dur gerisi", "Uyudun"), ("Görevi tamamladım. dur gerisi", "Bir değişiklik yapmadım")] {
+            let cancel = AtomicBool::new(false);
+            let q = Question { text: "raporu tamamla", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() };
+            let mut stop_at = |p: Progress| {
+                if matches!(&p, Progress::Token(t) if t.starts_with("dur")) {
+                    cancel.store(true, Ordering::SeqCst);
+                }
+            };
+            let Err(QaError::Stopped { partial, .. }) = answer(&mut scripted(&[], model_says), &tool_env, &q, &cancel, &mut stop_at) else {
+                panic!("expected Stopped")
+            };
+            assert!(partial.starts_with(kept) && !partial.contains("[["), "{partial}");
         }
         let which = "Hangi görevi kastettiğini anlayamadım. Görevin adını yazar mısın?";
         for model_says in ["Lütfen tamamlamak istediğiniz görevin ID'sini belirtin.", "Hangi task_id?", "Görev kimliğini paylaşır mısınız?"] {
