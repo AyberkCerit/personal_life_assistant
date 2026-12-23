@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Failure } from "../i18n";
   import ErrorBanner from "../ui/ErrorBanner.svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { pick } from "../dialog";
   import Download from "@lucide/svelte/icons/download";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { api, inTauri } from "../api";
@@ -24,7 +24,7 @@
     error = null;
     busy = true;
     try {
-      const dir = inTauri ? await open({ directory: true }) : "C:/Belgeler";
+      const dir = inTauri ? await pick({ directory: true }) : "C:/Belgeler";
       if (typeof dir !== "string") return;
       saved = await api.exportData(dir, lang);
     } catch (e) {

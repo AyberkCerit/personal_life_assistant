@@ -2,7 +2,7 @@
   import type { Failure } from "../i18n";
   import ErrorBanner from "../ui/ErrorBanner.svelte";
   import { onMount } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { pick } from "../dialog";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Cloud from "@lucide/svelte/icons/cloud";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
@@ -32,7 +32,7 @@
     error = null;
     try {
       if (onChooseVault) return await onChooseVault();
-      const path = inTauri ? await open({ directory: true }) : "C:/Notlar";
+      const path = inTauri ? await pick({ directory: true }) : "C:/Notlar";
       if (typeof path !== "string") return;
       picked = path;
       advice = folderAdvice(await api.inspectVaultFolder(path));

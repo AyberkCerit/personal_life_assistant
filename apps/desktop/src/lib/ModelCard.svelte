@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount, untrack } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { pick } from "./dialog";
   import Download from "@lucide/svelte/icons/download";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Pause from "@lucide/svelte/icons/pause";
@@ -37,7 +37,7 @@
   async function chooseFile() {
     localError = null;
     try {
-      const picked = inTauri ? await open({ filters: [{ name: "GGUF", extensions: ["gguf"] }] }) : "C:/Modeller/gemma.gguf";
+      const picked = inTauri ? await pick({ filters: [{ name: "GGUF", extensions: ["gguf"] }] }) : "C:/Modeller/gemma.gguf";
       if (typeof picked === "string") await useFile(picked);
     } catch (e) {
       localError = say(failure(e)); // the dialog itself did not open

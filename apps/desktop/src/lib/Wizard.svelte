@@ -3,7 +3,7 @@
   import { failure, type Failure } from "./i18n";
   import ErrorBanner from "./ui/ErrorBanner.svelte";
   import { onMount, tick, untrack } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { pick } from "./dialog";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Check from "@lucide/svelte/icons/check";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
@@ -76,7 +76,7 @@
 
   async function browse() {
     try {
-      const picked = inTauri ? await open({ directory: true, defaultPath: progress.path || undefined }) : "C:/Notlar";
+      const picked = inTauri ? await pick({ directory: true, defaultPath: progress.path || undefined }) : "C:/Notlar";
       if (typeof picked === "string") progress.path = picked;
     } catch (e) {
       error = failure(e); // the dialog itself did not open; the path can still be typed

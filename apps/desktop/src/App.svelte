@@ -11,7 +11,7 @@
   import Banner from "./lib/ui/Banner.svelte";
   import RecoveredBanner from "./lib/RecoveredBanner.svelte";
   import EmptyState from "./lib/ui/EmptyState.svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { pick } from "./lib/dialog";
   import { api, inTauri, type DownloadState, type TreeEntry, type WorkerStatus } from "./lib/api";
   import { ACTIVITY_EVENTS, activityReporter } from "./lib/activity";
   import FileTree from "./lib/FileTree.svelte";
@@ -287,7 +287,7 @@
 
   async function chooseVault() {
     try {
-      const picked = inTauri ? await open({ directory: true }) : "C:/Deneme Kasası";
+      const picked = inTauri ? await pick({ directory: true }) : "C:/Deneme Kasası";
       if (typeof picked !== "string") return;
       await vaultOpened(await api.openVault(picked));
     } catch (e) {
