@@ -6,7 +6,7 @@
 use chrono::{DateTime, Days, FixedOffset};
 use pla_core::pipeline::write_tx;
 use pla_core::tasks::{self, TaskList};
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 
 use crate::errors::ue;
@@ -79,9 +79,14 @@ fn done_today(conn: &Connection, now: DateTime<FixedOffset>) -> rusqlite::Result
 }
 
 /// A tap on a task's check. The widget says which state it wants instead of asking for the other
-/// one, so a second tap before it was drawn again changes nothing.
+/// one, so a second tap before it was drawn again changes nothing: not even when the task was done,
+/// which a widget left from yesterday would move to today.
 pub fn set_task(conn: &mut Connection, task_id: &str, done: bool, now: DateTime<FixedOffset>) -> Result<(), String> {
     let tx = write_tx(conn).map_err(ue)?;
+    let status: Option<String> = tx.query_row("SELECT status FROM task WHERE task_id = ?1", [task_id], |r| r.get(0)).optional().map_err(ue)?;
+    if status.as_deref() == Some(if done { "done" } else { "open" }) {
+        return Ok(());
+    }
     tasks::set_done(&tx, task_id, done, now).map_err(task_code)?;
     tx.commit().map_err(ue)
 }
@@ -189,8 +194,9 @@ mod tests {
         set_task(&mut conn, &id, true, at("2026-12-08T23:59:00+03:00")).unwrap();
         assert_eq!(today(&mut conn, at("2026-12-09T00:05:00+03:00"), 5).unwrap(), WidgetToday::default());
         // done on a device in another zone: 22:30 UTC on the 8th is already the 9th here
-        set_task(&mut conn, &id, true, at("2026-12-08T22:30:00+00:00")).unwrap();
-        assert_eq!(titles(&today(&mut conn, at(NOW), 5).unwrap()), vec!["Dün biten"]);
+        let elsewhere = task(&conn, "Başka dilimde biten", "2026-12-08", None);
+        set_task(&mut conn, &elsewhere, true, at("2026-12-08T22:30:00+00:00")).unwrap();
+        assert_eq!(titles(&today(&mut conn, at(NOW), 5).unwrap()), vec!["Başka dilimde biten"]);
     }
 
     #[test]
@@ -202,8 +208,9 @@ mod tests {
             conn.query_row("SELECT status, completed_at FROM task WHERE task_id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap()
         };
         set_task(&mut conn, &id, true, at(NOW)).unwrap();
-        set_task(&mut conn, &id, true, at(NOW)).unwrap();
-        assert_eq!(state(&conn).0, "done");
+        // the next day, from a widget not drawn since: the completion keeps its day
+        set_task(&mut conn, &id, true, at("2026-12-10T00:02:00+03:00")).unwrap();
+        assert_eq!(state(&conn), ("done".to_owned(), Some(NOW.to_owned())));
         set_task(&mut conn, &id, false, at(NOW)).unwrap();
         assert_eq!(state(&conn), ("open".to_owned(), None));
         assert!(set_task(&mut conn, "gone", true, at(NOW)).is_err(), "a task deleted meanwhile is an error, not a crash");
