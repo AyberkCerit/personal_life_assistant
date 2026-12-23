@@ -79,8 +79,9 @@ pub fn before_open(data_dir: &Path, vault_root: &Path, this_device: Option<&str>
             offerable.push((name, other));
         }
     }
-    // of two of the same day, the one that needs no warning
-    offerable.sort_by_key(|(name, other)| (Reverse(crate::jobs::backup_parts(name).map(|(_, day)| day)), other.is_some()));
+    // this device's own first, then the newest; of two of the same day, the one that needs no warning
+    let own = |name: &str| this_device.is_some() && crate::jobs::backup_parts(name).is_some_and(|(device, _)| device == this_device);
+    offerable.sort_by_key(|(name, other)| (!own(name), Reverse(crate::jobs::backup_parts(name).map(|(_, day)| day)), other.is_some()));
     let (backup, other_device) = offerable.into_iter().find(|(name, _)| backup_intact(&folder.join(name))).unzip();
     let offer = (backup.is_some() || damaged).then_some(RestoreOffer { backup, damaged, other_device: other_device.flatten() });
     if let Some(offer) = &offer {
@@ -373,7 +374,8 @@ mod tests {
     }
 
     #[test]
-    fn the_newest_intact_backup_is_offered_whoever_made_it() {
+    fn this_devices_own_backup_comes_before_a_newer_one_of_another() {
+        // its data was damaged: its own goes on where it stopped, another's would fork that one's
         let tmp = tempfile::tempdir().unwrap();
         let vault = vault_with_other_devices_backup(tmp.path(), Some("2026-12-08T22:00:00+03:00")); // the phone's, of the 8th
         let offer = |data: &str| {
@@ -381,15 +383,13 @@ mod tests {
             (offer.backup.unwrap(), offer.other_device.is_some())
         };
         add_backup(tmp.path(), &vault, "2026-12-07", Some("ffff0000"));
-        assert_eq!(offer("a"), ("pla-0a1b2c3d-2026-12-08.db".into(), true), "the phone's is newer");
-        // the phone's newest is cut off: the next one, this computer's own, needs no warning
-        let phones = vault.join(".pla/backup/pla-0a1b2c3d-2026-12-08.db");
-        let whole = std::fs::read(&phones).unwrap();
-        std::fs::write(&phones, b"cut off".repeat(400)).unwrap();
-        assert_eq!(offer("b"), ("pla-ffff0000-2026-12-07.db".into(), false));
-        std::fs::write(&phones, whole).unwrap();
-        add_backup(tmp.path(), &vault, "2026-12-09", Some("ffff0000"));
-        assert_eq!(offer("c"), ("pla-ffff0000-2026-12-09.db".into(), false), "its own is newer");
+        assert_eq!(offer("a"), ("pla-ffff0000-2026-12-07.db".into(), false));
+        // its only one is cut off: the phone's is better than none
+        std::fs::write(vault.join(".pla/backup/pla-ffff0000-2026-12-07.db"), b"cut off".repeat(400)).unwrap();
+        assert_eq!(offer("b"), ("pla-0a1b2c3d-2026-12-08.db".into(), true));
+        // of the others' the newest, also when an older one needs no warning
+        add_backup(tmp.path(), &vault, "2026-08-01", Some("00000001"));
+        assert_eq!(offer("c"), ("pla-0a1b2c3d-2026-12-08.db".into(), true));
     }
 
     #[test]
