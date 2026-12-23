@@ -137,10 +137,14 @@ fn recovered_roots() -> &'static std::sync::Mutex<Vec<std::path::PathBuf>> {
     &ROOTS
 }
 
-/// Whether any load in this run set this folder's settings aside (FR-SET-018). Many commands read
-/// the settings, and the one that found the file broken may not be the one the page asks.
-pub fn recovered_in_this_run(app_root: &Path) -> bool {
-    recovered_roots().lock().expect("recovered lock").iter().any(|r| r == app_root)
+/// Whether a load in this run set this folder's settings aside (FR-SET-018), told once: the first
+/// page that asks says it. Many commands read the settings, and the one that found the file broken
+/// may not be the one the page asks.
+pub fn take_recovered(app_root: &Path) -> bool {
+    let mut roots = recovered_roots().lock().expect("recovered lock");
+    let before = roots.len();
+    roots.retain(|r| r != app_root);
+    roots.len() < before
 }
 
 /// The saved settings, read without changing anything: a broken file is left for `load_settings`
@@ -229,8 +233,10 @@ mod tests {
         assert_eq!(loaded.settings, AppSettings::default());
         // Whoever read first, the window that opens later in this run can still say it (B-12).
         assert!(!load_settings(tmp.path()).unwrap().recovered_from_broken);
-        assert!(recovered_in_this_run(tmp.path()));
-        assert!(!recovered_in_this_run(&tmp.path().join("other")));
+        assert!(!take_recovered(&tmp.path().join("other")));
+        assert!(take_recovered(tmp.path()));
+        // Said once: a window made again from the tray does not repeat it (Task 6 review).
+        assert!(!take_recovered(tmp.path()));
         assert!(!tmp.path().join("settings.json").exists());
         assert_eq!(std::fs::read_to_string(tmp.path().join("settings.broken.json")).unwrap(), "{ bozuk");
     }

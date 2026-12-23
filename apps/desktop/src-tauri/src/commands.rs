@@ -391,7 +391,9 @@ fn with_vault<T>(state: &AppState, f: impl FnOnce(&Vault) -> Result<T, FileError
 // one waits for its worker; the window must keep painting meanwhile (code review 2026-11-14)
 #[tauri::command(async)]
 pub fn startup(state: State<AppState>) -> Result<StartupInfo, String> {
-    begin(&state)
+    let mut info = begin(&state)?;
+    info.settings_recovered = pla_core::settings::take_recovered(&app_root()?);
+    Ok(info)
 }
 
 /// Opens the vault of the settings once (the session: worker, scheduler, watcher, reminders) and
@@ -412,7 +414,7 @@ pub fn begin(state: &AppState) -> Result<StartupInfo, String> {
         show_wizard: crate::wizard::show_wizard(loaded.first_run, &loaded.settings),
         // only languages the UI has; a hand-edited "de" would leave it blank (final review M5)
         language: loaded.settings.language.clone().filter(|l| l == "tr" || l == "en"),
-        settings_recovered: pla_core::settings::recovered_in_this_run(&root),
+        settings_recovered: false, // `startup` asks: a start in the tray has no page to say it
         theme: theme.to_owned(),
         error: None,
         inbox: None,
