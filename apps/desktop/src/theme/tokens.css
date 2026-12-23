@@ -88,6 +88,8 @@
   /* the phone shell (mobile spec § 11.2): touch targets of at least 48 dp (MOB-UI-004) */
   --size-touch: 48px;
   --size-tabbar: 56px;
+  /* a tab label's largest size: five names side by side on the narrowest phone (user test O3) */
+  --text-tab-max: 3.6vw;
   --safe-top: env(safe-area-inset-top, 0px);
   --safe-bottom: env(safe-area-inset-bottom, 0px);
 }

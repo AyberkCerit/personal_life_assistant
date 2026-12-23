@@ -28,8 +28,25 @@ html[data-shell="mobile"] .dialog {
   max-width: none; max-height: none; border-radius: 0; border: 0; overflow-y: auto;
 }
 html[data-shell="mobile"] .dialog footer { flex-wrap: wrap; }
-html[data-shell="mobile"] .dialog footer .btn,
-html[data-shell="mobile"] .banner .actions .btn { white-space: normal; }
+
+/* large text (user test O3): a button's words wrap, and rows that cannot hold their parts fold */
+html[data-shell="mobile"] .btn { white-space: normal; }
+html[data-shell="mobile"] :is(.card .actions, .when, .overview header) { flex-wrap: wrap; }
+html[data-shell="mobile"] .when input { flex: 1 1 8rem; }
+html[data-shell="mobile"] .overview header { gap: var(--space-2); }
+html[data-shell="mobile"] .overview .cards { grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); }
+/* the question box keeps a readable width; the send button goes under it when both do not fit */
+html[data-shell="mobile"] .assistant .ask { flex-wrap: wrap; }
+html[data-shell="mobile"] .assistant .ask textarea { flex: 1 1 8rem; }
+html[data-shell="mobile"] .assistant .ask > .btn { margin-left: auto; }
+/* the task lists' names fold onto a second row instead of being cut; the underline sits on the
+   chosen one, as the sliding one knows only the first row */
+html[data-shell="mobile"] .panel .tabs { flex-wrap: wrap; }
+html[data-shell="mobile"] .panel .tabs button { flex: 1 0 auto; }
+html[data-shell="mobile"] .panel .tabs button[aria-selected="true"] { box-shadow: inset 0 -2px 0 var(--color-accent); }
+html[data-shell="mobile"] .panel .tabs .indicator { display: none; }
+/* a new name's field inside a folder stays inside the screen */
+html[data-shell="mobile"] .tree input.create[style] { width: calc(100% - var(--space-4)); }
 
 /* a banner's buttons go under its text where both do not fit; the close button stays beside it */
 html[data-shell="mobile"] .banner { flex-wrap: wrap; }
@@ -55,4 +72,5 @@ html[data-shell="mobile"] .toasts {
   left: var(--space-3); right: var(--space-3); max-width: none;
   bottom: calc(var(--safe-bottom) + var(--size-tabbar) + var(--size-touch) + var(--space-2) + 2 * var(--space-4));
 }
-html[data-shell="mobile"] .toast .text { flex: 1; }
+html[data-shell="mobile"] .toast { flex-wrap: wrap; }
+html[data-shell="mobile"] .toast .text { flex: 1 1 8rem; }
