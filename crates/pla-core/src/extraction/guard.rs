@@ -431,6 +431,16 @@ fn is_part_of_day(word: &str) -> bool {
     starts_with_any(word, &PARTS_OF_DAY) || ["ogleden", "morning", "afternoon", "evening", "noon", "midnight"].contains(&word)
 }
 
+/// Whether a measurement of `piece` without a day is yesterday's: "dün" is the only day the text
+/// names, and no other sentence is about a part of today ("Dün 7 saat uyudum. Sabah koştum").
+fn is_about_yesterday(piece: &str) -> bool {
+    let says_it = |w: &[String]| w.iter().any(|w| w == "dun" || w == "yesterday");
+    let all = words(piece);
+    says_it(&all)
+        && !all.iter().any(|w| w != "dun" && w != "yesterday" && (is_a_day(w) || is_month(w)))
+        && sentences(piece).into_iter().map(words).all(|w| says_it(&w) || !w.iter().any(|w| is_part_of_day(w)))
+}
+
 /// "Bir ara", "bir gün", "sometime", "one day": no day at all.
 fn is_sometime(sentence: &str) -> bool {
     let w = words(sentence);
@@ -566,7 +576,7 @@ pub struct Source<'a> {
 /// does not state, no body weight that is a goal, no steps without a step word. A list item is judged
 /// with its list; any other block on its own ("Sabah squat 5x5 100 kg yaptım" beside "akşam sinemaya
 /// gideceğim" in one paragraph stays, final review I4). A time, a day and a reminder are kept as the
-/// item's own sentence gives them.
+/// item's own sentence gives them, and a measurement without a day is yesterday's when the text says so.
 pub fn guard(piece: &str, source: &Source<'_>, mut extraction: RawExtraction) -> RawExtraction {
     let Source { block, section, reference } = *source;
     let context = if is_list_item(block) { section } else { block };
@@ -575,6 +585,7 @@ pub fn guard(piece: &str, source: &Source<'_>, mut extraction: RawExtraction) ->
     // window made a task "Güç" for Monday
     let program_section = section.lines().any(is_list_item) && (has_rep_range(section) || names_a_plan(section));
     let weight_named = names_a_weight(block);
+    let yesterday = is_about_yesterday(piece);
     let own_sentence = |item: &RawItem| sentence_of(piece, item.title.as_deref().unwrap_or_default());
     let taken: Vec<&str> = extraction.items.iter().map(own_sentence).collect();
     // "Yarın 2 toplantım var. İlki 10'da": a sentence no item comes from may hold the time
@@ -612,6 +623,10 @@ pub fn guard(piece: &str, source: &Source<'_>, mut extraction: RawExtraction) ->
         }
         if item.kind != ItemType::Metric {
             return !program_section;
+        }
+        if yesterday && item.when.as_ref().is_none_or(|w| *w == RawWhen::default()) {
+            item.when = Some(RawWhen { day_offset: Some(-1), ..RawWhen::default() });
+            // the model dates no workout
         }
         let Some(m) = item.metric.as_mut() else { return true };
         match m.kind {
@@ -967,6 +982,36 @@ Pazartesi dişçi var.";
         let e = guard_one("Yarın akşam 8'de spor. 3 kilo elma al.", parse_extraction(copied).unwrap());
         let times: Vec<_> = e.items.iter().map(|i| i.when.as_ref().unwrap().time.as_deref()).collect();
         assert_eq!(times, [Some("20:00"), None]);
+    }
+
+    #[test]
+    fn a_measurement_without_a_day_is_yesterdays_when_the_note_says_so() {
+        // the model dates no workout: "Dün antrenman yaptım" and five exercises became today's
+        let day = |text: &str, when: &str| {
+            let item = format!(r#"{{"items":[{{"type":"metric"{when},"metric":{{"kind":"workout","exercise":"squat","sets":5,"reps":5}}}}]}}"#);
+            let e = guard_one(text, parse_extraction(&item).unwrap());
+            (reference() - crate::extraction::resolve_date(&e.items[0], reference()).unwrap().unwrap_or(reference())).num_days()
+        };
+        for text in [
+            "Dün squat 5x5 yaptım.",
+            "Dün antrenman yaptım\nSquat 5x5",
+            "Dün sabah squat 5x5 yaptım.",
+            "Squat 5x5 yesterday",
+            "Dün 7 saat uyudum. Squat 5x5 yaptım.",
+        ] {
+            assert_eq!(day(text, ""), 1, "{text}");
+            assert_eq!(day(text, r#","when":{}"#), 1, "{text}");
+        }
+        for text in [
+            "Squat 5x5 yaptım.",
+            "Dün dinlendim, bugün squat 5x5 yaptım.",
+            "Dün 7 saat uyudum. Sabah squat 5x5 yaptım.",
+            "Pazartesi dinlendim, dün koştum. Squat 5x5 yaptım.",
+            "Squat 5x5 yaptım, dünkü gibi.",
+        ] {
+            assert_eq!(day(text, ""), 0, "{text}");
+        }
+        assert_eq!(day("Dün squat 5x5 yaptım.", r#","when":{"day_offset":-3}"#), 3, "a day the model gave stays");
     }
 
     #[test]

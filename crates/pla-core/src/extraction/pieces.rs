@@ -155,7 +155,8 @@ fn completed(mut own: Vec<RawItem>, mut given: Vec<RawItem>, block: &str) -> Vec
         &|a, b| same_item(a, b) && a.when == b.when,
         &|a, b| same_item(a, b),
         &|a, b| name(a).is_some() && key(a) == key(b),
-        &|a, b| on_one_line(a, b) && strsim::jaro_winkler(&key(a), &key(b)) >= 0.8, // as `apply_block_items`
+        // the same in other words, as alike as `apply_block_items` wants it: "bench" is "bench press"
+        &|a, b| (if a.kind == ItemType::Metric { amount(a) == amount(b) } else { on_one_line(a, b) }) && strsim::jaro_winkler(&key(a), &key(b)) >= 0.8,
         &|a, b| on_one_line(a, b) && a.kind != ItemType::Metric,
     ];
     let mut stands = vec![false; own.len()];
@@ -212,9 +213,14 @@ fn metric_kind(item: &RawItem) -> Option<Option<super::MetricKind>> {
     (item.kind == ItemType::Metric).then(|| item.metric.as_ref().and_then(|m| m.kind))
 }
 
+type Amount = (Option<f64>, Option<i64>, Option<i64>, Option<super::Unit>);
+
+fn amount(item: &RawItem) -> Option<Amount> {
+    item.metric.as_ref().filter(|_| item.kind == ItemType::Metric).map(|m| (m.value, m.sets, m.reps, m.unit))
+}
+
 /// The same title, or the same measurement; the day apart.
 fn same_item(a: &RawItem, b: &RawItem) -> bool {
-    let amount = |i: &RawItem| i.metric.as_ref().filter(|_| i.kind == ItemType::Metric).map(|m| (m.value, m.sets, m.reps, m.unit));
     key(a) == key(b) && amount(a) == amount(b)
 }
 
@@ -404,6 +410,14 @@ mod tests {
         assert_eq!(days(&found), [Some(-1); 7], "{found:?}");
         let (found, _) = read_with(&format!("{lines}\nBench 3x8 60 kg\nSquat 5x5 80 kg"), &|t| log(t, &LOG));
         assert_eq!(days(&found), [Some(-1); 7], "the same sets again are more sets");
+    }
+
+    #[test]
+    fn an_exercise_by_a_shorter_name_is_the_same_one() {
+        // the real model: "bench press" in the whole block, "bench" in the line "Bench 3x8 60 kg"
+        let block = "Bench 3x8 60 kg\nSquat 5x5 80 kg\nDeadlift 3x5 100 kg\nRow 3x10 50 kg\nPress 3x8 40 kg\nSquat 5x5 80 kg";
+        let (found, _) = read_with(block, &|t| if t.lines().count() > 4 { log(t, &LOG) } else { log(t, &LOG).replace("bench press", "bench") });
+        assert_eq!(found.extraction.items.len(), 6, "{found:?}");
     }
 
     #[test]
