@@ -99,6 +99,14 @@ fn signature_similarity(a: &str, b: &str) -> f64 {
     }
 }
 
+/// Whether the signatures two devices gave tasks of one paragraph name the same task in other words
+/// (`sync::twins`). Narrower than `SAME_ITEM_SIMILARITY` alone, which "Ali'yi ara" and "Ali'ye yaz"
+/// reach too, and never wider: extracted again, either wording finds the copy that was kept.
+pub(crate) fn is_the_same_task(a: &str, b: &str) -> bool {
+    let ((_, la), (_, lb)) = (split_signature(a), split_signature(b));
+    signature_similarity(a, b) >= SAME_ITEM_SIMILARITY && crate::extraction::is_the_same_task(la, lb)
+}
+
 pub fn apply_block_items(
     conn: &Connection,
     block_id: &str,
@@ -293,11 +301,24 @@ pub fn reject_item(conn: &Connection, item: &ItemRef, now: DateTime<FixedOffset>
     let Some((block_id, signature)) = found else { return Ok(false) };
     // One step, alone or inside a caller's transaction (architecture review M9).
     crate::db::atomically(conn, "reject_item", || {
-        if let (Some(block_id), Some(signature)) = (&block_id, &signature) {
-            conn.execute(
-                "INSERT OR IGNORE INTO rejection (rejection_id, block_id, item_signature, rejected_at) VALUES (?1, ?2, ?3, ?4)",
-                params![new_id(), block_id, signature, now.to_rfc3339()],
-            )?;
+        let remember = |block_id: &Option<String>, signature: &str| -> rusqlite::Result<()> {
+            if let Some(block_id) = block_id {
+                conn.execute(
+                    "INSERT OR IGNORE INTO rejection (rejection_id, block_id, item_signature, rejected_at) VALUES (?1, ?2, ?3, ?4)",
+                    params![new_id(), block_id, signature, now.to_rfc3339()],
+                )?;
+            }
+            Ok(())
+        };
+        if let Some(signature) = &signature {
+            remember(&block_id, signature)?;
+        }
+        if let ItemRef::Task(id) = item {
+            // What another device made of the same words, linked to this one, was rejected with it.
+            for (copy, block_id, signature) in crate::sync::twins::copies_of(conn, id)? {
+                remember(&block_id, &signature)?;
+                conn.execute("DELETE FROM task WHERE task_id = ?1", [copy])?;
+            }
         }
         if let ItemRef::Routine(id) = item {
             // The one-off copies it took over come back.
@@ -1117,6 +1138,14 @@ mod tests {
         assert_eq!(n(&conn, "SELECT count(*) FROM routine WHERE source_missing = 1"), 1);
         crate::routines::roll(&conn, d("2026-10-28"), now_on("2026-10-28")).unwrap();
         assert!(n(&conn, "SELECT count(*) FROM task WHERE routine_id IS NOT NULL AND status = 'open'") > 0);
+    }
+
+    #[test]
+    fn one_task_in_the_words_of_two_devices() {
+        let same = |a: &str, b: &str| is_the_same_task(&action_signature(a), &action_signature(b));
+        assert!(same("Fatura ödemesi", "Faturayı öde") && same("Berber randevusu", "Berberden randevu al"));
+        assert!(!same("Ali'yi ara", "Ali'ye yaz"));
+        assert!(!is_the_same_task(&action_signature("Spor"), &routine_signature("Spor yap")), "a routine is no task");
     }
 
     #[test]

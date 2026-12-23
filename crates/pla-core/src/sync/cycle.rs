@@ -1,7 +1,8 @@
 //! One sync round (M5 plan Task 5.10, used from 5.7): write this device's changes to its log, then
-//! read and apply the other devices' new entries, then retry the entries that were waiting. The
-//! scheduler runs it about once a minute while PLA is open; the phone's alarm receiver runs it
-//! before it shows a reminder, so one answered elsewhere is not shown (NFR-MOB-SYN-002).
+//! read and apply the other devices' new entries, then retry the entries that were waiting, then link
+//! what two devices extracted twice (`twins`). The scheduler runs it about once a minute while PLA is
+//! open; the phone's alarm receiver runs it before it shows a reminder, so one answered elsewhere is
+//! not shown (NFR-MOB-SYN-002).
 
 use std::path::Path;
 
@@ -53,6 +54,9 @@ pub fn run_once(conn: &Connection, vault_root: &Path, device_id: &str, now_ms: u
     advance_cursors(conn, &batch.cursors)?;
     let retried = retry_pending(conn, &mut clock, now_ms)?;
     report.applied.absorb(retried);
+    // What another device extracted too is linked to one of the copies; the next round logs it.
+    let linked = super::twins::settle(conn, &super::apply::time_text(now_ms))?;
+    report.applied.cancelled_reminders.extend(linked);
     // Every other device's log as far as it reached this disk is applied: extraction may start (MOB-SYN-008).
     if !super::join::is_bootstrapped(conn)? {
         super::join::mark_bootstrapped(conn)?;

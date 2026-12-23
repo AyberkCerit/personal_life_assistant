@@ -326,9 +326,35 @@ pub(super) fn share_a_word(a: &str, b: &str) -> bool {
 pub(super) fn is_in_other_words(a: &str, b: &str) -> bool {
     let (a, b) = (words(a), words(b));
     let (few, many) = if a.len() <= b.len() { (a, b) } else { (b, a) };
-    let stem = |w: &str| w.chars().take(5).collect::<String>();
-    let alike = |x: &str, y: &str| x == y || !is_number(x) && !is_number(y) && (stem(x).starts_with(&stem(y)) || stem(y).starts_with(&stem(x)));
     !few.is_empty() && few.iter().all(|x| many.iter().any(|y| alike(x, y)))
+}
+
+/// Whether two words, not numbers, begin alike (five letters: Turkish endings vary).
+fn alike(x: &str, y: &str) -> bool {
+    let stem = |w: &str| w.chars().take(5).collect::<String>();
+    x == y || !is_number(x) && !is_number(y) && (stem(x).starts_with(&stem(y)) || stem(y).starts_with(&stem(x)))
+}
+
+/// `is_in_other_words` for the titles two devices gave one paragraph, where a wrong yes hides a task
+/// (`sync::twins`): every word of each has its like in the other, a helping word apart. "Fatura
+/// ödemesi" and "Faturayı öde", "Berber randevusu" and "Berberden randevu al"; not "Toplantı" and
+/// "Toplantı notlarını gönder", "Ali'yi ara" and "Ali'ye yaz", "Su al" and "Sunum al".
+pub(crate) fn is_the_same_task(a: &str, b: &str) -> bool {
+    const HELPING: [&str; 13] = ["al", "yap", "et", "git", "katil", "the", "a", "an", "to", "my", "go", "do", "attend"];
+    // a short word is the beginning of too many others: only an ending may follow it
+    const ENDINGS: &str = "i u e a yi yu ye ya si su sini sunu in un nin nun im um mi mu de da te ta den dan ten tan le la yle yla \
+                           s es ing lar ler lari leri larini lerini me ma mek mak mesi masi meyi mayi meye maya";
+    let same = |x: &str, y: &str| {
+        let (short, long) = if x.len() <= y.len() { (x, y) } else { (y, x) };
+        let ending = |rest: &str| rest.is_empty() || ENDINGS.split_whitespace().any(|e| e == rest);
+        alike(x, y) && (short.chars().count() > 4 || long.strip_prefix(short).is_some_and(ending))
+    };
+    let (a, b) = (words(a), words(b));
+    let helps = |w: &String| HELPING.contains(&w.as_str());
+    let alone = |from: &[String], in_the: &[String]| from.iter().filter(|x| !in_the.iter().any(|y| same(x, y))).cloned().collect::<Vec<_>>();
+    let (a_more, b_more) = (alone(&a, &b), alone(&b, &a));
+    // "Ali'ye git" and "Ali'den al" each have a word of their own
+    (a_more.is_empty() || b_more.is_empty()) && a_more.iter().chain(&b_more).all(helps) && a.iter().any(|w| !helps(w) && !a_more.contains(w))
 }
 
 /// The hours spelled out: "akşam yedide", "sekiz buçukta", "on dörtte", "at seven", "half past six".
@@ -895,6 +921,41 @@ Pazartesi dişçi var.";
     fn kind_of(text: &str, title: &str, when: &str) -> ItemType {
         let task = format!(r#"{{"items":[{{"type":"task","title":"{title}","when":{when}}}]}}"#);
         guard_one(text, parse_extraction(&task).unwrap()).items[0].kind
+    }
+
+    #[test]
+    fn two_devices_titles_of_one_task() {
+        for (a, b) in [
+            ("Fatura ödemesi", "Faturayı öde"),
+            ("Fatura öde", "Faturayı ödemek"),
+            ("Ali'yi ara", "Ali'yi aramak"),
+            ("Berber randevusu", "Berberden randevu al"),
+            ("Spor", "Spor yap"),
+            ("Kirayı öde", "KİRA ÖDEMESİ"),
+            ("Pay the rent", "Pay rent"),
+            ("Rapor teslimi", "Raporu teslim et"),
+        ] {
+            assert!(is_the_same_task(a, b) && is_the_same_task(b, a), "{a} / {b}");
+        }
+        for (a, b) in [
+            ("Ali'yi ara", "Ali'ye yaz"),
+            ("Ali'ye git", "Ali'den al"),
+            ("Ali'yi ara", "Veli'yi ara"),
+            ("Süt al", "Ekmek al"),
+            ("Su al", "Sunum al"),
+            ("Al", "Al"),
+            ("", ""),
+            ("Toplantı", "Toplantı notlarını gönder"),
+            ("Faturayı öde", "Faturayı iptal et"),
+            ("Kargoyu al", "Kargoyu ver"),
+            ("Rapor yaz", "Raporu yazdır"),
+            ("Bölüm 3 oku", "Bölüm 4 oku"),
+            ("Elektrik faturasını öde", "Su faturasını öde"),
+            ("Elektrik faturasını öde", "Faturayı öde"),
+            ("Call mom", "Don't call mom"),
+        ] {
+            assert!(!is_the_same_task(a, b) && !is_the_same_task(b, a), "{a} / {b}");
+        }
     }
 
     #[test]

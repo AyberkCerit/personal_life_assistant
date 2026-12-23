@@ -14,6 +14,7 @@ pub mod hlc;
 pub mod join;
 pub mod log;
 pub mod outbox;
+pub(crate) mod twins;
 pub mod writer;
 
 #[derive(Debug, thiserror::Error)]
