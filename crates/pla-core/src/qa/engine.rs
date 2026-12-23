@@ -2725,8 +2725,16 @@ Deniz:
         }
         let id = open_task(&e, "Evi temizle", "2026-10-06");
         open_task(&e, "Rapor yaz", "2026-10-06");
-        ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&id)], "Tamamlandı."), "Evi temizle görevini tamamladım", &[], &Persona::default());
-        assert_eq!(done_titles(&e), ["Evi temizle"]);
+        // review 2, minor 1: the title of an open task, whatever stands around it
+        for q in
+            each("Evi temizle görevini tamamladım | Bugünkü görevim evi temizle, onu bitirdim | Görevlerimden evi temizle bitti | Listemdeki evi temizle tamam")
+        {
+            ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&id)], "Tamamlandı."), q, &[], &Persona::default());
+            assert_eq!(done_titles(&e), ["Evi temizle"], "{q}");
+            crate::tasks::set_done(&e.pla, &id, false, now()).unwrap();
+        }
+        let a = ask(&e, &mut scripted(&[], "Tamam."), "evi temizle görevini sil", &[], &Persona::default());
+        assert!(a.text.starts_with("Sohbetten bir şey silemiyorum"), "{}", a.text);
     }
 
     #[test]

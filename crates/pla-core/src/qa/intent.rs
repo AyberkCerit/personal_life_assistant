@@ -448,9 +448,14 @@ impl<'a> Message<'a> {
         Self::beside(text, &[])
     }
 
-    /// `titles` are those of the open tasks, which a message may name without "görev".
+    /// `titles` are those of the open tasks: "evi temizle" in "Listemdeki evi temizle tamam" is one of
+    /// them and asks for nothing.
     pub fn beside(text: &'a str, titles: &[String]) -> Self {
         let titles: Vec<Vec<String>> = titles.iter().map(|t| loose_words(t)).collect();
+        let titled = |c: &[String], i: usize| {
+            let pair = |at: usize| c.get(at..at + 2).is_some_and(|p| titles.iter().any(|t| t.windows(2).any(|q| p == q)));
+            pair(i) || i > 0 && pair(i - 1)
+        };
         let clauses = clauses(text);
         let words = loose_words(text);
         let item = words.iter().any(|w| is_item(w));
@@ -476,6 +481,9 @@ impl<'a> Message<'a> {
             for i in (0..c.len()).filter(|&i| !wants_to_see(c, i)) {
                 m.keep |= wants_to_keep(c, i);
                 let Some((act, verb, form)) = verb(c, i).filter(|(_, _, form)| *form == Form::Asks || !not_done) else { continue };
+                if act == Act::Delete && form == Form::Asks && titled(c, i) {
+                    continue;
+                }
                 m.said.push((act, form));
                 if form == Form::Asks {
                     asked.last_mut().expect("this clause").get_or_insert(act);
@@ -504,7 +512,7 @@ impl<'a> Message<'a> {
             // "hepsi tamam", "bütün görevlerimi yaptım"
             let of_tasks = c.iter().any(|w| is_item(w));
             m.complete_all |= !asks && whole(c) && (last(1) == "tamam" && c.len() <= 3 || last(1) == "yaptim" && of_tasks);
-            finishes |= last(1) == "yaptim" && item;
+            finishes |= c.len() > 1 && of_tasks && last(1) == "tamam" || last(1) == "yaptim" && item;
             finished.push(finishes);
         }
         m.finishes = finished.contains(&true);
@@ -513,7 +521,7 @@ impl<'a> Message<'a> {
         m.kind = match () {
             _ if favour || m.keep || m.said.iter().any(|(_, f)| *f == Form::Asks) => Kind::Request,
             _ if asks => Kind::Question,
-            _ if only_names(text, &words, &m.said) => Kind::Names,
+            _ if !m.finishes && only_names(text, &words, &m.said) => Kind::Names,
             _ => Kind::Report,
         };
         m.finishes &= m.tells();
