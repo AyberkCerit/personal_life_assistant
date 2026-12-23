@@ -404,13 +404,22 @@ fn states_time(sentence: &str, time: &str) -> bool {
         || hours_in_words(&w).into_iter().any(is_hour)
 }
 
-/// Whether the block says anything about steps: "adım", "step", "pedometre". The model turned
-/// "5 km koştum" into 5,000 of them.
+/// Whether the block says anything about steps: "adım", "step", "pedometre", or a walk with a count in
+/// thousands and no other unit ("Bugün 10 bin yürüdüm"). The model turned "5 km koştum" into 5,000 of
+/// them.
 fn names_steps(text: &str) -> bool {
-    words(text).iter().any(|w| {
-        let w = w.trim_start_matches(|c: char| c.is_ascii_digit()); // "8500adım"
-        w.starts_with("adim") || w == "step" || w == "steps" || w.starts_with("pedomet")
-    })
+    const UNITS: &str = "km m mi mile miles dk min mins minute minutes sa h hour hours tur lap laps";
+    let bare = |w: &String| w.trim_start_matches(|c: char| c.is_ascii_digit()).to_owned(); // "8500adım", "5km"
+    let walked = |c: &str| {
+        let w: Vec<String> = words(c).iter().map(bare).collect();
+        let unit = |w: &String| UNITS.split(' ').any(|u| w == u) || starts_with_any(w, &["kilomet", "metre", "meter", "dakika", "saat"]);
+        // "9.500" and "9,500" are thousands
+        let digits: String = c.chars().filter(|c| !matches!(c, '.' | ',')).collect();
+        let thousands = w.iter().any(|w| w == "bin" || w == "thousand") || words(&digits).iter().any(|n| n.len() > 3 && is_number(n));
+        w.iter().any(|w| starts_with_any(w, &["yurudu", "yurumus"]) || w == "walked") && thousands && !w.iter().any(unit)
+    };
+    words(text).iter().map(bare).any(|w| w.starts_with("adim") || w == "step" || w == "steps" || w.starts_with("pedomet"))
+        || sentences(text).into_iter().flat_map(clauses).any(walked)
 }
 
 /// Whether two words stand one after the other in `w`.
@@ -439,16 +448,33 @@ fn states_a_year(sentence: &str, section: &str, year: i32) -> bool {
 }
 
 /// Whether the part of `sentence` that holds the day of the month tells of the past: "15 Mart'ta araba
-/// muayenesi vardı, belgeyi bul". The date is then no coming one. Only well-known verbs count, where a
-/// verb stands: "son taksidi", "hindi" and "yurdu" end like one, and a task left in the past is lost.
+/// muayenesi vardı, belgeyi bul". The date is then no coming one. Only where a verb stands, and only
+/// endings no noun has ("daydı", "mıştık", "yorduk") or a well-known verb: "son taksidi", "hindi",
+/// "yurdu" and "matematik" end like one, and a task left in the past is lost. What was done for that
+/// day ("12 Haziran'a randevu aldım", "12 Haziran için bilet aldık") leaves it to come.
 fn tells_of_the_past(sentence: &str, day: u32) -> bool {
     const ENGLISH: [&str; 6] = ["was", "were", "had", "did", "went", "ago"];
-    const TURKISH: [&str; 14] =
-        ["vardi", "yoktu", "oldu", "aldi", "etti", "gitti", "geldi", "yapti", "yapildi", "verdi", "girdi", "bitti", "basladi", "tanisti"];
-    let past = |w: &String| TURKISH.iter().any(|verb| w.strip_prefix(verb).is_some_and(|person| ["", "m", "k", "lar", "ler"].contains(&person)));
+    const ENDINGS: &str = "daydi deydi taydi teydi misti mustu yordu";
+    const VERBS: &str = "vardi yoktu oldu aldi etti gitti geldi yapti yapildi verdi girdi bitti basladi tanisti \
+                         tasidi tasindi bulustu gorustu konustu gordu izledi okudu yazdi bitirdi tamamladi odedi satti kazandi kaybetti evlendi \
+                         dogdu yatti kalkti uyudu calisti degistirdi degisti ugradi aradi sordu gonderdi basvurdu gecti kacirdi kutladi yuzdu \
+                         kostu yurudu buldu anlasti imzaladi dustu kirildi bozuldu edildi acildi kapandi katildi dondu ogrendi zordu guzeldi";
+    // alone also a noun or a number, or said of the days left: "çıktı", "yedi", "10 gün kaldı"
+    const WITH_PERSON: &str = "kaldi cikti yedi icti kurdu indi bindi acti";
+    let past = |w: &String| {
+        let person = |rest: &str| ["m", "k", "n", "niz", "nuz", "lar", "ler"].contains(&rest);
+        VERBS.split_whitespace().any(|verb| w.strip_prefix(verb).is_some_and(|rest| rest.is_empty() || person(rest)))
+            || WITH_PERSON.split_whitespace().any(|verb| w.strip_prefix(verb).is_some_and(person))
+            || ENDINGS.split_whitespace().any(|end| w.rfind(end).is_some_and(|at| w.len() == at + end.len() || person(&w[at + end.len()..])))
+    };
+    let still_to_come = |w: &[String]| {
+        const TO: &str = "a e ya ye na ne ina ine una une sina sine icin";
+        let to_it = |x: &String| is_month(x) && x.ends_with(['a', 'e']) && !["da", "de", "ta", "te"].iter().any(|e| x.ends_with(e));
+        w.iter().any(to_it) || w.windows(2).any(|p| (is_month(&p[0]) || is_number(&p[0])) && TO.split(' ').any(|to| p[1] == to))
+    };
     clauses(sentence).into_iter().filter(|c| numbers(c).iter().any(|n| n.trunc() == f64::from(day))).any(|c| {
         let w = words(c);
-        w.last().is_some_and(past) || w.iter().any(|w| ENGLISH.contains(&w.as_str()))
+        w.last().is_some_and(past) && !still_to_come(&w) || w.iter().any(|w| ENGLISH.contains(&w.as_str()))
     })
 }
 
@@ -1307,6 +1333,74 @@ Pazartesi dişçi var.";
         let weight = r#"{"items":[{"type":"metric","when":{"date":"2026-02-15"},"metric":{"kind":"weight","value":80,"unit":"kg"}}]}"#;
         let e = guard_one("15 Şubat'ta 80 kiloydum.", parse_extraction(weight).unwrap());
         assert_eq!(e.items[0].when.as_ref().unwrap().date.as_deref(), Some("2026-02-15"), "a measurement is of the past");
+    }
+
+    #[test]
+    fn what_happened_keeps_its_date() {
+        // final review of the user test fixes, M1: only 14 verbs were known to be past
+        let june = |text: &str| when_of(text, r#"{"date":"2026-06-12"}"#).date.unwrap();
+        for text in [
+            "Sınav 12 Haziran'daydı, 85 aldım.",
+            "12 Haziran'da ev taşıdık.",
+            "12 Haziran'da Ali'yle buluştuk.",
+            "12 Haziran'da Ankara'daydık",
+            "12 Haziran'da sözleşmeyi imzalamıştım",
+            "12 Haziran'da İzmir'de yaşıyorduk",
+            "12 Haziran'da sınav vardı",
+            "12 Haziran'da otelde kaldık",
+            "12 haziranda annemle gorustum",
+            "12 Haziran'da maaş yattı",
+        ] {
+            assert_eq!(june(text), "2026-06-12", "{text}");
+        }
+        for text in [
+            "12 Haziran'da sınavım var",
+            "12 Haziran'da kedi aşısı",
+            "12 Haziran'da kedi",
+            "12 Haziran'da saat yedi",
+            "12 Haziran sınav saati",
+            "12 Haziran kursun adı",
+            "12 Haziran'da matematik",
+            "12 Haziran'da ilk yardım",
+            "12 Haziran okul kaydım",
+            "12 Haziran'da Ankara'ya gideceğiz",
+            // a day that was still to come when it was said
+            "12 Haziran'a 10 gün kaldı",
+            "12 Haziran'a randevu aldım",
+            "Sınav 12 Haziran'a ertelendi",
+            "12 Haziran için bilet aldık",
+        ] {
+            assert_eq!(june(text), "2027-06-12", "{text}");
+        }
+    }
+
+    #[test]
+    fn a_walk_with_a_count_and_no_unit_is_steps() {
+        // final review of the user test fixes, M2
+        let steps = |text: &str, value: u32| {
+            let e = format!(r#"{{"items":[{{"type":"metric","metric":{{"kind":"steps","value":{value},"unit":"count"}}}}]}}"#);
+            guard_one(text, parse_extraction(&e).unwrap()).items.len()
+        };
+        for (text, value) in [
+            ("Bugün 10 bin yürüdüm", 10000),
+            ("Walked 8000 today", 8000),
+            ("bugün 9.500 yürüdüm, sonra 2 saat ders çalıştım", 9500),
+            ("I walked 12,000 today", 12000),
+        ] {
+            assert_eq!(steps(text, value), 1, "{text}");
+        }
+        for (text, value) in [
+            ("5 km yürüdüm", 5000),
+            ("3000 metre yürüdüm", 3000),
+            ("40 dakika yürüdüm", 40),
+            ("2 tur yürüdüm", 2),
+            ("Walked 5000 m today", 5000),
+            ("Walked for 40 minutes", 40),
+            ("Bugün 5000 koştum", 5000),
+            ("Yarın 10 bin yürüyeceğim", 10000),
+        ] {
+            assert_eq!(steps(text, value), 0, "{text}");
+        }
     }
 
     #[test]
