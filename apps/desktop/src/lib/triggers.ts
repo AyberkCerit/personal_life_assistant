@@ -1,6 +1,9 @@
 // When to save and when to hand a note to extraction (FR-EDT-003, FR-EXT-002, FR-EXT-003).
 
 export const AUTOSAVE_MS = 2000;
+/** The longest a change waits while the user types on without a pause: a phone that ends PLA in
+ * mid-sentence loses these seconds at most (FR-EDT-003). */
+export const AUTOSAVE_MAX_MS = 5000;
 export const EXTRACT_IDLE_MS = 45000;
 
 export interface Clock {
@@ -15,6 +18,8 @@ export const browserClock: Clock = {
 
 export class NoteSession {
   private saveTimer: number | null = null;
+  /** Runs from the first change since the last save; typing on does not restart it. */
+  private maxTimer: number | null = null;
   private idleTimer: number | null = null;
   private editedSinceQueued = false;
 
@@ -28,6 +33,7 @@ export class NoteSession {
   edited(): void {
     this.editedSinceQueued = true;
     this.restart("save", AUTOSAVE_MS, () => void this.flushSave());
+    this.maxTimer ??= this.clock.set(() => void this.flushSave(), AUTOSAVE_MAX_MS);
     this.restart("idle", EXTRACT_IDLE_MS, () => this.queueIfEdited());
   }
 
@@ -50,6 +56,8 @@ export class NoteSession {
   private async flushSave(): Promise<void> {
     if (this.saveTimer === null) return;
     this.stop("save");
+    if (this.maxTimer !== null) this.clock.clear(this.maxTimer);
+    this.maxTimer = null;
     await this.save(this.path);
   }
 
