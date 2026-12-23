@@ -4,7 +4,7 @@
 use chrono::{Datelike, NaiveDate};
 
 use super::dates::coming_date;
-use super::{ItemType, MetricKind, RawExtraction, RawItem, Weekday};
+use super::{ItemType, MetricKind, RawExtraction, RawItem, RawWhen, Weekday};
 
 /// "4x4-6", "3-4x5", "3x8–10": a range of sets or repetitions belongs to a program, not to a
 /// workout someone did (they did one number). The dash sits right between the numbers: "3x10 - 60
@@ -116,15 +116,21 @@ fn numbers(text: &str) -> Vec<f64> {
     out
 }
 
+/// The parts of a sentence: "bugün 82 kiloyum, 75 olmak istiyorum" is two.
+fn clauses(text: &str) -> Vec<&str> {
+    let mut clauses = vec![text];
+    for sep in [", ", "; ", " ama ", " but ", " ve ", " and "] {
+        clauses = clauses.iter().flat_map(|c| c.split(sep)).collect();
+    }
+    clauses
+}
+
 /// The body weight `value` is the one wished for: it sits in the clause with the goal word ("75 kilo
 /// olmak istiyorum", "hedefim 75 kiloya inmek"); "bugün 82 kiloyum, 75 olmak istiyorum" keeps 82
 /// (final review I4).
 fn is_goal_value(text: &str, value: Option<f64>) -> bool {
     let lower = text.to_lowercase();
-    let mut clauses: Vec<&str> = vec![lower.as_str()];
-    for sep in [", ", "; ", " ama ", " but ", " ve ", " and "] {
-        clauses = clauses.iter().flat_map(|c| c.split(sep)).collect();
-    }
+    let clauses = clauses(&lower);
     let goals: Vec<&&str> = clauses.iter().filter(|c| GOAL.iter().any(|g| c.contains(g))).collect();
     match value {
         None => !goals.is_empty(),
@@ -165,14 +171,65 @@ pub fn section_of<'a>(note: &'a str, block: &'a str) -> &'a str {
 /// Pazartesi and cumartesi begin like pazar and cuma.
 const WEEKDAYS: [&str; 12] = ["pazar", "sali", "carsamba", "persembe", "cuma", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
 
+/// How the months begin in both languages ("may" is mayıs too).
+const MONTHS: [&str; 23] = [
+    "ocak",
+    "subat",
+    "mart",
+    "nisan",
+    "may",
+    "haziran",
+    "temmuz",
+    "agustos",
+    "eylul",
+    "ekim",
+    "kasim",
+    "aralik",
+    "january",
+    "february",
+    "march",
+    "april",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+];
+
+fn starts_with_any(word: &str, beginnings: &[&str]) -> bool {
+    beginnings.iter().any(|b| word.starts_with(b))
+}
+
+fn is_month(word: &str) -> bool {
+    starts_with_any(word, &MONTHS)
+}
+
+fn is_number(word: &str) -> bool {
+    word.chars().all(|c| c.is_ascii_digit())
+}
+
+const PARTS_OF_DAY: [&str; 4] = ["aksam", "sabah", "gece", "oglen"];
+
 /// Whether a clock time may follow this word: "saat 9", "akşam yedide", "at one".
 fn leads_to_an_hour(word: &str) -> bool {
-    word == "saat" || word == "at" || ["aksam", "sabah", "gece", "oglen"].iter().any(|p| word.starts_with(p))
+    word == "saat" || word == "at" || starts_with_any(word, &PARTS_OF_DAY)
+}
+
+/// Whether the hour of a plan may follow this word: "cuma 14: dişçi", "25 Aralık 14:", "25.12 14:",
+/// "öğleden sonra 3:".
+fn dates_a_plan(word: &str) -> bool {
+    leads_to_an_hour(word)
+        || is_number(word)
+        || is_month(word)
+        || starts_with_any(word, &WEEKDAYS)
+        || ["yarin", "bugun", "haftaya", "sonra", "today", "tomorrow", "tonight"].contains(&word)
 }
 
 /// The hours `sentence` may name in digits, with the minutes when they are written together
 /// ("1430"). Not a heading's number: "Bahçe düzeni 5: domates" became a task at 05:00. A number that
-/// starts its line or follows a day ("9: toplantı", "cuma 14: dişçi") is the hour of a plan.
+/// starts its line or follows a day ("9: toplantı", `dates_a_plan`) is the hour of a plan.
 fn hours_in_digits(sentence: &str) -> Vec<(u32, Option<u32>)> {
     let c: Vec<char> = sentence.chars().collect();
     let mut out = Vec::new();
@@ -185,10 +242,9 @@ fn hours_in_digits(sentence: &str) -> Vec<(u32, Option<u32>)> {
         let end = (i..c.len()).find(|&j| !c[j].is_ascii_digit()).unwrap_or(c.len());
         let minutes = i >= 2 && matches!(c[i - 1], ':' | '.') && c[i - 2].is_ascii_digit();
         let labels = c.get(end) == Some(&':') && c.get(end + 1).is_none_or(|n| n.is_whitespace());
-        let heading = labels
-            && words(&c[..i].iter().collect::<String>()).last().is_some_and(|w| {
-                !leads_to_an_hour(w) && !["yarin", "bugun", "today", "tomorrow", "tonight"].contains(&w.as_str()) && !WEEKDAYS.iter().any(|d| w.starts_with(d))
-            });
+        let before = words(&c[..i].iter().collect::<String>());
+        // "cuma günü 14:", "Aralık'ta 14:"
+        let heading = labels && before.iter().rfind(|w| !["gunu", "da", "de", "ta", "te"].contains(&w.as_str())).is_some_and(|w| !dates_a_plan(w));
         if !minutes && !heading {
             match (end - i, c[i..end].iter().collect::<String>().parse::<u32>()) {
                 (1 | 2, Ok(n)) if n <= 24 => out.push((n, None)),
@@ -201,10 +257,10 @@ fn hours_in_digits(sentence: &str) -> Vec<(u32, Option<u32>)> {
     out
 }
 
-/// The hours spelled out: "akşam yedide", "sekiz buçukta", "on birde", "at seven", "half past six".
+/// The hours spelled out: "akşam yedide", "sekiz buçukta", "on dörtte", "at seven", "half past six".
 /// "Bir" is also "a" and "on" is English too, so those two need a clock word beside them.
 fn hours_in_words(w: &[String]) -> Vec<u32> {
-    const TR: [(&str, u32); 13] = [
+    const TR: [(&str, u32); 14] = [
         ("bir", 1),
         ("iki", 2),
         ("uc", 3),
@@ -218,6 +274,7 @@ fn hours_in_words(w: &[String]) -> Vec<u32> {
         ("on", 10),
         ("onbir", 11),
         ("oniki", 12),
+        ("yirmi", 20),
     ];
     const ENDINGS: [&str; 17] = ["", "de", "da", "te", "ta", "e", "a", "ye", "ya", "den", "dan", "ten", "tan", "i", "u", "yi", "yu"];
     const EN: [&str; 12] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
@@ -228,9 +285,10 @@ fn hours_in_words(w: &[String]) -> Vec<u32> {
         let clock = i > 0 && leads_to_an_hour(&w[i - 1]);
         match turkish(x) {
             Some(1) if !clock && !next.starts_with("bucuk") => {}
+            Some(tens @ (10 | 20)) if turkish(next).is_some_and(|n| n < 10) && (x == "on" || x == "yirmi") => {
+                out.extend(turkish(next).map(|n| tens + n)); // "on beşte", "yirmi birde"
+            }
             Some(10) => {
-                // "on birde" is 11
-                out.extend(turkish(next).filter(|n| x == "on" && *n <= 2).map(|n| 10 + n));
                 // "onu" and "ona" are him and to him
                 if (x == "on" || x == "onda") && (clock || next.starts_with("bucuk")) {
                     out.push(10);
@@ -261,7 +319,7 @@ fn states_time(sentence: &str, time: &str) -> bool {
     }
     let to_the_next = m >= 30 || says(&["ceyrek", "kala", "quarter"]); // "6'ya çeyrek kala" is 5:45
     let is_hour = |n: u32| n % 12 == h % 12 || to_the_next && n % 12 == (h + 1) % 12;
-    hours_in_digits(sentence).into_iter().any(|(n, minutes)| minutes.map_or(is_hour(n), |minutes| (n, minutes) == (h, m)))
+    hours_in_digits(sentence).into_iter().any(|(n, minutes)| minutes.map_or(is_hour(n), |minutes| n % 12 == h % 12 && minutes == m))
         || hours_in_words(&w).into_iter().any(is_hour)
 }
 
@@ -279,24 +337,58 @@ fn has_pair(w: &[String], pairs: &[(&str, &str)]) -> bool {
     w.windows(2).any(|p| pairs.iter().any(|(a, b)| p[0] == *a && p[1] == *b))
 }
 
-/// Whether `sentence` says which year its date is in: the year itself ("15 Şubat 2026", "15.02.26")
-/// or "geçen yıl", "bu yıl", "last year", "this year".
-fn states_a_year(sentence: &str, year: i32) -> bool {
+/// Whether the note says which year the date in `sentence` is in: the year itself ("15 Şubat 2026",
+/// "15.02.26"), "geçen yıl", "bu yıl", "last year", or a year above it in `section` ("2026 sınav
+/// takvimi"). The year of another day there ("23.12.2026") says nothing about this one.
+fn states_a_year(sentence: &str, section: &str, year: i32) -> bool {
     const NAMED: [(&str, &str); 6] = [("gecen", "yil"), ("gecen", "sene"), ("bu", "yil"), ("bu", "sene"), ("last", "year"), ("this", "year")];
     let w = words(sentence);
-    let short = format!("{:02}", year % 100);
+    let (long, short) = (year.to_string(), format!("{:02}", year % 100));
     let as_numbers = sentence.split(|c: char| !(c.is_ascii_digit() || "./-".contains(c))).any(|date| {
         let parts: Vec<&str> = date.split(['.', '/', '-']).filter(|p| !p.is_empty()).collect();
         parts.len() == 3 && parts[2] == short
     });
-    as_numbers || w.iter().any(|x| x.starts_with(&year.to_string())) || has_pair(&w, &NAMED)
+    let above = section.lines().any(|line| {
+        let around = words(line);
+        let of_a_day = |w: Option<&String>| w.is_some_and(|w| is_number(w) || is_month(w));
+        let alone = |i: usize| !of_a_day(i.checked_sub(1).and_then(|i| around.get(i))) && !around.get(i + 1).is_some_and(|w| is_number(w));
+        (0..around.len()).any(|i| around[i].starts_with(&long) && alone(i))
+    });
+    as_numbers || w.iter().any(|x| x.starts_with(&long)) || has_pair(&w, &NAMED) || above
+}
+
+/// Whether the part of `sentence` that holds the day of the month tells of the past: "15 Mart'ta araba
+/// muayenesi vardı, belgeyi bul". The date is then no coming one.
+fn tells_of_the_past(sentence: &str, day: u32) -> bool {
+    const ENGLISH: [&str; 6] = ["was", "were", "had", "did", "went", "ago"];
+    const SHORT: [&str; 4] = ["oldu", "aldi", "etti", "idi"];
+    const NOUNS: [&str; 11] = ["kendi", "şimdi", "efendi", "yardim", "sandik", "kredi", "kaydi", "kaydim", "senedi", "kağidi", "optik"];
+    // the verb ends the clause; -dı after a vowel or a voiced sound, -tı after ç f h k p ş t: "vardı",
+    // "tanıştık", not "testi"
+    let past = |w: &str| {
+        let stem = ["m", "k", "lar", "ler", "niz", "nuz", "nüz"].iter().find_map(|person| w.strip_suffix(person)).unwrap_or(w);
+        let stem = stem.strip_suffix(['i', 'u', 'ü']).unwrap_or_default();
+        stem.strip_suffix('d').is_some_and(|s| s.chars().count() > 1)
+            || stem.strip_suffix('t').is_some_and(|s| s.chars().count() > 1 && s.ends_with(['ç', 'f', 'h', 'k', 'p', 'ş', 't']))
+    };
+    clauses(sentence).into_iter().filter(|c| numbers(c).iter().any(|n| n.trunc() == f64::from(day))).any(|c| {
+        let w = crate::index::key_words(c); // ş and s stay apart
+        w.iter().any(|w| ENGLISH.contains(&w.as_str()))
+            || w.last().is_some_and(|w| SHORT.contains(&w.as_str()) || w.chars().count() > 4 && !NOUNS.contains(&w.as_str()) && past(w))
+    })
 }
 
 /// Whether `sentence` puts its item on the day it is written: "bugün", "bu akşam", "tonight", "now".
+/// A part of the day alone does not: "bir ara akşam yemeğine gidelim".
 fn names_today(sentence: &str) -> bool {
-    const PARTS: [&str; 7] = ["bugun", "aksam", "sabah", "gece", "oglen", "ogleden", "birazdan"];
-    const WORDS: [&str; 10] = ["simdi", "hemen", "today", "tonight", "now", "morning", "afternoon", "evening", "noon", "midnight"];
-    words(sentence).iter().any(|w| PARTS.iter().any(|p| w.starts_with(p)) || WORDS.contains(&w.as_str()))
+    const WORDS: [&str; 6] = ["simdi", "hemen", "birazdan", "today", "tonight", "now"];
+    let w = words(sentence);
+    w.iter().any(|w| w.starts_with("bugun") || WORDS.contains(&w.as_str()))
+        || w.windows(2).any(|p| p[0] == "bu" && starts_with_any(&p[1], &PARTS_OF_DAY) || p[0] == "this" && is_part_of_day(&p[1]))
+}
+
+fn is_part_of_day(word: &str) -> bool {
+    starts_with_any(word, &PARTS_OF_DAY) || ["ogleden", "morning", "afternoon", "evening", "noon", "midnight"].contains(&word)
 }
 
 /// "Bir ara", "bir gün", "sometime", "one day": no day at all.
@@ -309,31 +401,47 @@ fn is_sometime(sentence: &str) -> bool {
 /// "remind me", "don't forget". Not a report ("hatırladım", "unuttum"), someone else's reminder
 /// ("Ali hatırlattı", "Ali'ye hatırlatmam lazım") or the noun ("hatırlatma ekranı").
 fn asks_to_be_reminded(sentence: &str) -> bool {
-    const VERBS: [&str; 5] = ["hatirlat", "hatirlatin", "hatirlatsana", "hatirlativer", "hatirlatirsin"];
-    const PAIRS: [(&str, &str); 13] = [
-        ("hatirlatir", "misin"),
-        ("hatirlatir", "misiniz"),
-        ("hatirlatabilir", "misin"),
-        ("hatirlatma", "kur"),
-        ("hatirlatma", "ekle"),
-        ("hatirlatma", "ayarla"),
-        ("hatirlatici", "kur"),
-        ("hatirlatici", "ekle"),
-        ("remind", "me"),
-        ("remind", "us"),
-        ("t", "forget"),
-        ("dont", "forget"),
-        ("not", "forget"),
+    const VERBS: [&str; 9] =
+        ["hatirlat", "hatirlatin", "hatirlatsana", "hatirlativer", "hatirlatirsin", "hatirlatirsan", "hatirlatirsaniz", "hatirlatmani", "hatirlatmanizi"];
+    const ASKED: [(&str, &str); 6] =
+        [("hatirlatir", "misin"), ("hatirlatir", "misiniz"), ("hatirlatabilir", "misin"), ("remind", "me"), ("remind", "us"), ("dont", "forget")];
+    const MAKE: [&str; 5] = ["kur", "ekle", "ayarla", "olustur", "koy"];
+    const TRIPLES: [[&str; 3]; 10] = [
+        ["don", "t", "forget"],
+        ["do", "not", "forget"],
+        ["mustn", "t", "forget"],
+        ["must", "not", "forget"],
+        ["shouldn", "t", "forget"],
+        ["should", "not", "forget"],
+        ["s", "not", "forget"], // let's
+        ["set", "a", "reminder"],
+        ["add", "a", "reminder"],
+        ["create", "a", "reminder"],
     ];
-    // unutma, unutmayın, unutmayalım, unutmayayım, unutmasın, unutmamalıyım, unutmamam (lazım), unutmamak
-    const FORGET_NOT: [&str; 9] = ["", "yin", "yalim", "yayim", "sin", "mali", "maliyim", "mam", "mak"];
+    // unutma, unutmayın, unutmayalım, unutmayayım, unutmamalıyım, unutmamam (lazım), unutmamak; not
+    // "Ali unutmasın"
+    const FORGET_NOT: [&str; 8] = ["", "yin", "yalim", "yayim", "mali", "maliyim", "mam", "mak"];
     let w = words(sentence);
     let label = crate::index::loose(sentence.trim_start());
-    VERBS.iter().any(|v| w.iter().any(|x| x == v))
-        || w.iter().any(|x| x.strip_prefix("unutma").is_some_and(|end| FORGET_NOT.contains(&end)))
-        || has_pair(&w, &PAIRS) && !has_pair(&w, &[("did", "not"), ("didn", "t")])
-        || ["hatirlatma:", "reminder:"].iter().any(|l| label.starts_with(l))
-        || w.windows(3).any(|p| ["set", "add", "create"].contains(&p[0].as_str()) && p[1] == "a" && p[2] == "reminder")
+    // "hatırlatma kur", "hatırlatıcı oluşturur musun"
+    let made = |p: &[String]| {
+        (p[0] == "hatirlatma" || p[0] == "hatirlatici") && MAKE.iter().any(|m| p[1].strip_prefix(m).is_some_and(|end| ["", "r", "ar", "ur"].contains(&end)))
+    };
+    w.iter().any(|x| VERBS.contains(&x.as_str()) || x.strip_prefix("unutma").is_some_and(|end| FORGET_NOT.contains(&end)))
+        || has_pair(&w, &ASKED)
+        || w.windows(2).any(made)
+        || w.windows(3).any(|p| TRIPLES.iter().any(|t| p.iter().eq(t.iter())))
+        || starts_with_any(&label, &["hatirlatma:", "hatirlatici:", "reminder:"])
+}
+
+/// Whether `sentence` is nothing but that request: "Unutma!", "Bana hatırlat.", "Please don't forget!"
+fn only_asks_to_be_reminded(sentence: &str) -> bool {
+    const FILL: [&str; 22] = [
+        "bana", "bunu", "bunlari", "lutfen", "sakin", "misin", "misiniz", "please", "don", "t", "do", "not", "me", "us", "it", "this", "set", "add", "create",
+        "a", "kur", "ekle",
+    ];
+    asks_to_be_reminded(sentence)
+        && words(sentence).iter().all(|w| FILL.contains(&w.as_str()) || starts_with_any(w, &["hatirlat", "unutma", "remind", "forget", "dont"]))
 }
 
 const ALL_DAYS: [Weekday; 7] = [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekday::Thu, Weekday::Fri, Weekday::Sat, Weekday::Sun];
@@ -352,21 +460,40 @@ fn sentences(text: &str) -> Vec<&str> {
     sentences_whole(text).into_iter().map(|s| s.trim_end_matches(['.', '!', '?', '\n'])).collect()
 }
 
-/// The sentences of `text` with their end marks: split at ".", "!", "?" and line ends, but not inside "7.30".
+/// The sentences of `text` with their end marks: split at ".", "!", "?" and line ends, but not inside
+/// "7.30" or "9 a.m. to". One that only asks to be reminded ("Yarın 9'da dişçi. Unutma!") belongs to
+/// the sentence before it.
 pub(super) fn sentences_whole(text: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut start = 0;
+    let mut ends = Vec::new();
     let chars: Vec<(usize, char)> = text.char_indices().collect();
+    let at = |k: usize| chars.get(k).map(|c| c.1.to_ascii_lowercase());
     for (k, &(i, c)) in chars.iter().enumerate() {
-        let decimal = c == '.' && k > 0 && chars[k - 1].1.is_ascii_digit() && chars.get(k + 1).is_some_and(|n| n.1.is_ascii_digit());
-        if ".!?\n".contains(c) && !decimal {
-            let end = i + c.len_utf8();
-            out.push(&text[start..end]);
-            start = end;
+        let before = |n: usize| k.checked_sub(n).and_then(at);
+        let decimal = before(1).is_some_and(|b| b.is_ascii_digit()) && at(k + 1).is_some_and(|n| n.is_ascii_digit());
+        let half_day = |a: Option<char>, m: Option<char>| matches!(a, Some('a' | 'p')) && m == Some('m');
+        // the first dot of "a.m.", and the second unless a new sentence follows
+        let am_pm = half_day(before(1), at(k + 1)) && at(k + 2) == Some('.')
+            || before(2) == Some('.')
+                && half_day(before(3), before(1))
+                && !chars[k + 1..].iter().find(|n| n.1 != ' ').is_none_or(|n| n.1.is_uppercase() || n.1 == '\n');
+        if ".!?\n".contains(c) && !(c == '.' && (decimal || am_pm)) {
+            ends.push(i + c.len_utf8());
         }
     }
-    out.push(&text[start..]);
-    out.into_iter().filter(|s| s.chars().any(char::is_alphanumeric)).collect()
+    ends.push(text.len());
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut start = 0;
+    for end in ends {
+        let sentence = &text[start..end];
+        if sentence.chars().any(char::is_alphanumeric) {
+            match out.last_mut() {
+                Some(before) if only_asks_to_be_reminded(sentence) => before.1 = end,
+                _ => out.push((start, end)),
+            }
+        }
+        start = end;
+    }
+    out.into_iter().map(|(start, end)| &text[start..end]).collect()
 }
 
 /// The sentence of `block` an item titled `title` comes from: the one sharing the most word stems
@@ -426,17 +553,22 @@ pub fn guard(piece: &str, source: &Source<'_>, mut extraction: RawExtraction) ->
                     when.day_offset = None;
                 }
                 let written = when.date.as_deref().and_then(|d| NaiveDate::parse_from_str(d, "%Y-%m-%d").ok());
-                if let Some(coming) = written.filter(|d| !states_a_year(own, d.year())).and_then(|d| coming_date(d, reference)) {
+                let open = |d: &NaiveDate| !states_a_year(own, section, d.year()) && !tells_of_the_past(own, d.day());
+                if let Some(coming) = written.filter(open).and_then(|d| coming_date(d, reference)) {
                     when.date = Some(coming.to_string());
                 }
                 // only a reminder rings. A day the note does not give ("Faturayı ödemeyi hatırlat",
                 // which the model puts on today) stays a task: a reminder without a date goes to Review
-                let guessed = when.day_offset == Some(0) && when.time.is_none() && !names_today(piece);
+                let guessed = when.day_offset == Some(0) && when.time.is_none() && !names_today(piece) && !words(piece).iter().any(|w| is_part_of_day(w));
                 let dated = when.day_offset.is_some() || when.weekday.is_some() || when.date.is_some() || when.time.is_some();
                 if item.kind == ItemType::Task && when.repeat.is_none() && dated && !guessed && asks_to_be_reminded(own) {
                     item.kind = ItemType::Reminder;
                 }
             }
+        }
+        // "bir ara hatırlat": no day will come of asking for one in Review
+        if item.kind == ItemType::Reminder && is_sometime(own) && item.when.as_ref().is_none_or(|w| *w == RawWhen::default()) {
+            item.kind = ItemType::Task;
         }
         if item.kind != ItemType::Metric {
             return !program_section;
@@ -726,6 +858,7 @@ Pazartesi dişçi var.";
             ("Yarın 2 kişi akşam yemeğine geliyor", "19:00"),
             ("15 Ocak 2027 sınav", "20:00"),
             ("Oda 204'e uğra", "14:00"),
+            ("Akşam 730'da maç", "19:00"),
             ("Onu yarın ara", "10:00"),
             ("Bir kitap al yarın", "13:00"),
             ("Call Ali on Monday", "10:00"),
@@ -743,7 +876,22 @@ Pazartesi dişçi var.";
             ("Yarın 10: dişçi", "10:00"),
             ("Cuma 14: toplantı", "14:00"),
             ("Toplantı 1430'da", "14:30"),
+            ("Yarın akşam 730'da maç var", "19:30"),
+            ("Akşam 930 da film", "21:30"),
+            ("Bugün akşam 830'da ilacı hatırlat", "20:30"),
+            ("Dinner at 730 tomorrow", "19:30"),
+            ("Call Bob at 530 pm tomorrow", "17:30"),
+            ("Öğleden sonra 3: kuaför", "15:00"),
+            ("25 Aralık 14: dişçi", "14:00"),
+            ("25 Aralık'ta 14: dişçi", "14:00"),
+            ("25.12 14: dişçi", "14:00"),
+            ("Haftaya 14: dişçi", "14:00"),
+            ("Cuma günü 14: dişçi", "14:00"),
             ("Gece 12'de uçuş", "00:00"),
+            ("Yarın on beşte dişçi", "15:00"),
+            ("Saat on dörtte dişçi", "14:00"),
+            ("Yirmide maç var", "20:00"),
+            ("Saat yirmi birde maç var", "21:00"),
             ("Saat 24'te yat", "00:00"),
             ("6'ya çeyrek kala servise bin", "17:45"),
             ("10'a 5 var, 9:55 treni", "09:55"),
@@ -782,6 +930,14 @@ Pazartesi dişçi var.";
     }
 
     #[test]
+    fn am_and_pm_do_not_end_a_sentence() {
+        let whole = |text: &str| sentences(text).into_iter().map(str::trim).map(str::to_owned).collect::<Vec<_>>();
+        assert_eq!(whole("Remind me at 9 a.m. to call the bank. Then go."), ["Remind me at 9 a.m. to call the bank", "Then go"]);
+        assert_eq!(whole("Dinner at 7 p.m. Call Bob."), ["Dinner at 7 p.m", "Call Bob"]);
+        assert_eq!(whole("Yarın spor. Faturayı öde."), ["Yarın spor", "Faturayı öde"]);
+    }
+
+    #[test]
     fn a_heading_number_leaves_an_undated_task() {
         // what is left of the finding's "Bahçe düzeni 5: …": its only date came from the time (FR-EXT-027)
         let text = "Bahçe düzeni 5: domates ve biber fideleri";
@@ -805,6 +961,23 @@ Pazartesi dişçi var.";
             ("15 Ocak'ta pasaportu almayı unutmamam lazım", "Pasaportu al", r#"{"date":"2027-01-15"}"#),
             ("21:30'da ilaç, unutma!", "İlaç", r#"{"time":"21:30"}"#),
             ("Bugün faturayı ödemeyi hatırlat", "Faturayı öde", r#"{"day_offset":0}"#),
+            ("Akşam ekmek almayı hatırlat", "Ekmek al", r#"{"day_offset":0}"#),
+            ("Yarın toplantıyı hatırlatırsan sevinirim", "Toplantı", r#"{"day_offset":1}"#),
+            ("Yarın toplantıyı hatırlatmanı istiyorum", "Toplantı", r#"{"day_offset":1}"#),
+            ("Hatırlatıcı: yarın 15:00 fatura", "Fatura öde", r#"{"day_offset":1,"time":"15:00"}"#),
+            ("Yarın 9'a hatırlatıcı oluştur: fatura", "Fatura", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Yarın 9'a fatura için hatırlatma oluşturur musun", "Fatura", r#"{"day_offset":1,"time":"09:00"}"#),
+            // a sentence that only asks belongs to the one before it
+            ("Yarın 9'da dişçi. Unutma!", "Dişçi", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Faturayı öde. Yarın 9'da dişçi var.\nBana hatırlat!", "Dişçi", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Dentist tomorrow at 9. Don't forget!", "Dentist", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Dentist tomorrow at 9. Set a reminder.", "Dentist", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Yarın 9'da dişçi. Hatırlatma kur.", "Dişçi", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Add a reminder for the dentist tomorrow at 9", "Dentist", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("I mustn't forget the exam on Friday", "Exam", r#"{"weekday":"fri"}"#),
+            ("Let's not forget the exam on Friday", "Exam", r#"{"weekday":"fri"}"#),
+            ("Dentist tomorrow at 9. Please remind me.", "Dentist", r#"{"day_offset":1,"time":"09:00"}"#),
+            ("Remind me tomorrow at 9 a.m. to call the bank", "Call the bank", r#"{"day_offset":1,"time":"09:00"}"#),
             ("Remind me to call the bank tomorrow at 11 am.", "Bankayı ara", r#"{"day_offset":1,"time":"11:00"}"#),
             ("Set a reminder for the meeting tomorrow at 9", "Meeting", r#"{"day_offset":1,"time":"09:00"}"#),
             ("Reminder: pay the bill tomorrow at 3 pm", "Pay the bill", r#"{"day_offset":1,"time":"15:00"}"#),
@@ -826,6 +999,9 @@ Pazartesi dişçi var.";
             ("I did not forget the exam on Friday.", "Exam", r#"{"weekday":"fri"}"#),
             ("Remind Ali about the invoice tomorrow", "Remind Ali", r#"{"day_offset":1}"#),
             ("Fix the reminder screen on Friday", "Fix the reminder screen", r#"{"weekday":"fri"}"#),
+            ("Ali unutmasın diye yarın mesaj at", "Mesaj at", r#"{"day_offset":1}"#),
+            ("I won't forget the exam on Friday", "Exam", r#"{"weekday":"fri"}"#),
+            ("Yarın faturayı öde. Cuma dişçi var. Unutma!", "Faturayı öde", r#"{"day_offset":1}"#),
             // another sentence asks, this one does not
             ("Yarın 9'da dişçi var. Cuma faturayı ödemeyi hatırlat.", "Dişçi", r#"{"day_offset":1,"time":"09:00"}"#),
             // no day in the note: "today" is the model's guess, and a dateless reminder would go to Review
@@ -847,12 +1023,27 @@ Pazartesi dişçi var.";
             ("Dentist appointment on January 10.", "2026-01-10", "2027-01-10"),
             ("15.02'de sınav var.", "2026-02-15", "2027-02-15"),
             ("Gelecek yıl 15 Şubat'ta sınav var.", "2026-02-15", "2027-02-15"),
+            ("30 Haziran'da sözleşme bitiyor.", "2026-06-30", "2027-06-30"),
+            ("5 Temmuz'da düğün var.", "2026-07-05", "2027-07-05"),
+            ("Geçen sınavdan kaldım, 15 Şubat'ta bütünleme var.", "2026-02-15", "2027-02-15"), // past, but not the date's part
+            ("15 Şubat'ta matematik sınavı var.", "2026-02-15", "2027-02-15"),
+            ("15 Şubat'ta parti var, yardım et.", "2026-02-15", "2027-02-15"),
+            ("Exam scheduled for February 15", "2026-02-15", "2027-02-15"),
+            // nouns that end like a past verb
+            ("15 Şubat'ta kredi ödemesi var.", "2026-02-15", "2027-02-15"),
+            ("15 Şubat okul kaydı", "2026-02-15", "2027-02-15"),
+            ("15 Şubat'ta optik randevusu", "2026-02-15", "2027-02-15"),
         ] {
             assert_eq!(date(text, written), right, "{text}");
         }
         for (text, written) in [
             ("20 Aralık'ta kargoyu teslim al.", "2026-12-20"), // a few days back: a past date in an old note
-            ("30 Haziran'da sözleşme bitiyor.", "2026-06-30"), // 176 days
+            ("15 Eylül'de kargoyu teslim al.", "2026-09-15"),  // 99 days
+            ("2026 sınav takvimi:\n15 Şubat matematik sınavı", "2026-02-15"),
+            ("15 Mart'ta araba muayenesi vardı, belgeyi bul", "2026-03-15"),
+            ("15 Şubat'ta Ali'yle tanıştık", "2026-02-15"),
+            ("15 Şubat'ta sınava girdim", "2026-02-15"),
+            ("The exam on February 15 was hard, find the paper", "2026-02-15"),
             ("15 Şubat 2026'da sınav vardı.", "2026-02-15"),
             ("15.02.2026 sınav", "2026-02-15"),
             ("15.02.26 sınav", "2026-02-15"),
@@ -865,6 +1056,17 @@ Pazartesi dişçi var.";
             ("15 Şubat'ta sınav var.", "2026-02-31"), // no date at all: validation says so
         ] {
             assert_eq!(date(text, written), written, "{text}");
+        }
+        // the year may stand above the line, but the year of another day is not this one's
+        let exam = |block: &str, section: &str| {
+            let exam = r#"{"items":[{"type":"task","title":"Matematik sınavı","when":{"date":"2026-02-15"}}]}"#;
+            guard(block, section, parse_extraction(exam).unwrap()).items.remove(0).when.unwrap().date.unwrap()
+        };
+        assert_eq!(exam("- 15 Şubat matematik", "2026 sınav takvimi\n- 15 Şubat matematik\n- 3 Mart fizik"), "2026-02-15");
+        assert_eq!(exam("2026\n15 Şubat matematik", "2026\n15 Şubat matematik"), "2026-02-15");
+        for above in ["23.12.2026", "2026-12-23", "23 Aralık 2026 Çarşamba"] {
+            let note = format!("{above}\n15 Şubat'ta matematik sınavı var.");
+            assert_eq!(exam(&note, &note), "2027-02-15", "{above}");
         }
         let weight = r#"{"items":[{"type":"metric","when":{"date":"2026-02-15"},"metric":{"kind":"weight","value":80,"unit":"kg"}}]}"#;
         let e = guard_one("15 Şubat'ta 80 kiloydum.", parse_extraction(weight).unwrap());
@@ -882,6 +1084,8 @@ Pazartesi dişçi var.";
             "I should fix the bike tire sometime.",
             "Someday call uncle Joe.",
             "One day fix the shelf.",
+            "Bir ara Ali'yle akşam yemeğine gidelim.",
+            "Bir ara sabah koşusu yap.",
         ] {
             assert_eq!(day(text, r#"{"day_offset":0}"#), None, "{text}");
         }
@@ -890,7 +1094,6 @@ Pazartesi dişçi var.";
         for text in [
             "Bugün bir ara markete uğra.",
             "Bu akşam bir ara annemi ara.",
-            "Bir ara sabah koşusu yap.",
             "Call the bank sometime today.",
             "Call mom sometime this evening.",
             "Bir ara 15:00'te Ali'yi ara.",
@@ -898,6 +1101,13 @@ Pazartesi dişçi var.";
             "Haftada bir gün spor yap, bugün başla.",
         ] {
             assert_eq!(day(text, r#"{"day_offset":0,"time":"15:00"}"#), Some(0), "{text}");
+        }
+        // a reminder without a day would go to Review
+        for when in ["", r#","when":{}"#, r#","when":{"day_offset":0}"#] {
+            let reminder = format!(r#"{{"items":[{{"type":"reminder","title":"Annemi ara"{when}}}]}}"#);
+            let e = guard_one("Bir ara annemi aramayı hatırlat", parse_extraction(&reminder).unwrap());
+            assert_eq!(e.items[0].kind, ItemType::Task, "{when}");
+            assert_eq!(crate::extraction::resolve_date(&e.items[0], reference()), Ok(None));
         }
         assert_eq!(day("Bir gün sonra dişçi.", r#"{"day_offset":1}"#), Some(1), "another day is the model's reading");
     }

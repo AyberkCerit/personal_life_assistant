@@ -46,7 +46,7 @@ pub fn resolve_date(item: &RawItem, reference: NaiveDate) -> Result<Option<Naive
 /// A day written without its year that lies further back than this is the coming one: the model
 /// writes every date in the reference year ("15 Şubat" on 23 December). One a few days or weeks
 /// back is a past date in an old note.
-const LONG_PAST_DAYS: i64 = 180;
+const LONG_PAST_DAYS: i64 = 120;
 
 /// `date` a year later, when it lies more than `LONG_PAST_DAYS` before `reference`; `None` = it stays.
 pub(super) fn coming_date(date: NaiveDate, reference: NaiveDate) -> Option<NaiveDate> {
@@ -115,10 +115,10 @@ mod tests {
     }
 
     #[test]
-    fn a_date_more_than_180_days_back_is_the_coming_one() {
+    fn a_date_more_than_120_days_back_is_the_coming_one() {
         let coming = |date: &str, reference: &str| coming_date(d(date), d(reference));
-        assert_eq!(coming("2026-06-25", "2026-12-23"), Some(d("2027-06-25")), "181 days");
-        assert_eq!(coming("2026-06-26", "2026-12-23"), None, "180 days");
+        assert_eq!(coming("2026-08-24", "2026-12-23"), Some(d("2027-08-24")), "121 days");
+        assert_eq!(coming("2026-08-25", "2026-12-23"), None, "120 days");
         assert_eq!(coming("2025-02-20", "2025-03-01"), None, "an old note's own days");
         assert_eq!(coming("2027-02-15", "2026-12-23"), None, "still to come");
         assert_eq!(coming("2024-02-15", "2026-12-23"), None, "a year later is past too: another year was meant");
