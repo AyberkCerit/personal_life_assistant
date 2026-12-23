@@ -695,6 +695,7 @@
               path={notePath}
               {reveal}
               {atEnd}
+              phone
               onSavedCopy={() => void refresh()}
               onOpenLink={(target) => void followLink(target)}
               suggest={suggestLinks}

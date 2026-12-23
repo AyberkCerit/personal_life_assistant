@@ -14,7 +14,7 @@
   import { NoteDoc } from "./saving";
   import { NoteSession } from "./triggers";
   import { revealRange } from "./tasks";
-  import { completionQuery, linkAt, linkRest } from "./links";
+  import { completionQuery, linkAt, linkRest, tappedLink } from "./links";
   import { autocompletion, startCompletion, type CompletionContext } from "@codemirror/autocomplete";
   import { applyMd, diff, type MdAction } from "./mdToolbar";
   import { keymap } from "@codemirror/view";
@@ -31,6 +31,7 @@
     path,
     reveal = null,
     atEnd = false,
+    phone = false,
     onSavedCopy,
     onOpenLink = () => {},
     suggest = async () => [],
@@ -43,8 +44,10 @@
     reveal?: string | null;
     /** The phone's quick capture (MOB-CAP-002): the cursor at the end of the note, keyboard open. */
     atEnd?: boolean;
+    /** The phone shell: a tap opens a wikilink. */
+    phone?: boolean;
     onSavedCopy: (rel: string) => void;
-    /** FR-EDT-008: Ctrl+click or Ctrl+Enter on a wikilink. */
+    /** FR-EDT-008: Ctrl+click or Ctrl+Enter on a wikilink, a tap on the phone. */
     onOpenLink?: (target: string) => void;
     /** FR-EDT-010: note names for `[[` completion. */
     suggest?: (query: string) => Promise<{ label: string; detail: string | null; insert: string }[]>;
@@ -83,6 +86,15 @@
   function linkAtPos(v: EditorView, pos: number): string | null {
     const line = v.state.doc.lineAt(pos);
     return linkAt(line.text, pos - line.from);
+  }
+
+  /** The wikilink a tap opens, if any: the finger is on its text and it is not being edited. */
+  function tappedAt(v: EditorView, event: MouseEvent, pos: number): string | null {
+    // beside a link that ends its line, `pos` is the link's end too, but the tap is for the cursor
+    if (!(event.target as Element).closest(".cm-wikilink")) return null;
+    const line = v.state.doc.lineAt(pos);
+    const { from, to } = v.state.selection.main;
+    return tappedLink(line.text, pos - line.from, v.hasFocus ? { from: from - line.from, to: to - line.from } : null);
   }
 
   // a line's type without Markdown: the handle, its menu and `/` (headings UI)
@@ -167,9 +179,11 @@
               void session?.blurred();
             },
             mousedown: (event, v) => {
-              if (!(event.ctrlKey || event.metaKey)) return false;
+              const held = event.ctrlKey || event.metaKey;
+              if (!held && !phone) return false;
               const pos = v.posAtCoords({ x: event.clientX, y: event.clientY });
-              const target = pos === null ? null : linkAtPos(v, pos);
+              // a long press sends no mousedown, so selecting text stays the system's
+              const target = pos === null ? null : held ? linkAtPos(v, pos) : tappedAt(v, event, pos);
               if (!target) return false;
               event.preventDefault();
               onOpenLink(target);

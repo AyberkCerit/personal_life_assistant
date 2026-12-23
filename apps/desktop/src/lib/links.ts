@@ -17,15 +17,31 @@ export function wikilinks(text: string): WikiLink[] {
   return out;
 }
 
-/** The target of the `[[…]]` covering `column` in `line` (before `|`), or null. Embeds are skipped. */
-export function linkAt(line: string, column: number): string | null {
-  for (const { start, end, inner } of wikilinks(line)) {
-    if (column < start || column > end) continue;
-    if (start > 0 && line[start - 1] === "!") return null;
-    const target = inner.split("|")[0].trim();
-    return target === "" || target.startsWith("#") ? null : target; // `[[#Başlık]]`: this note's heading
+/** The `[[…]]` covering `column` in `line` and the note it opens (before `|`), or null. Embeds are skipped. */
+function openable(line: string, column: number): (WikiLink & { target: string }) | null {
+  for (const link of wikilinks(line)) {
+    if (column < link.start || column > link.end) continue;
+    if (link.start > 0 && line[link.start - 1] === "!") return null;
+    const target = link.inner.split("|")[0].trim();
+    return target === "" || target.startsWith("#") ? null : { ...link, target }; // `[[#Başlık]]`: this note's heading
   }
   return null;
+}
+
+/** The target of the `[[…]]` covering `column` in `line`, or null. */
+export function linkAt(line: string, column: number): string | null {
+  return openable(line, column)?.target ?? null;
+}
+
+/**
+ * What a tap at `column` opens on the phone, which has no Ctrl+click (FR-EDT-008). Null when the
+ * link is being edited: the tap then places the cursor. `selection` is the editor's selection in
+ * columns of this line (outside it on other lines), or null while the editor has no focus.
+ */
+export function tappedLink(line: string, column: number, selection: { from: number; to: number } | null): string | null {
+  const link = openable(line, column);
+  if (!link || (selection && selection.from <= link.end && selection.to >= link.start)) return null;
+  return link.target;
 }
 
 /** While typing `[[name`, the name so far and where it starts in the text before the cursor. */

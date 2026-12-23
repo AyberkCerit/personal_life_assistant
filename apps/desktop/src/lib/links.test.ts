@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completionQuery, linkAt, linkRest, noteName, snippetParts, wikilinks } from "./links";
+import { completionQuery, linkAt, linkRest, noteName, snippetParts, tappedLink, wikilinks } from "./links";
 
 describe("links helpers", () => {
   it("names a note by its path or file name", () => {
@@ -26,6 +26,21 @@ describe("links helpers", () => {
     expect(linkAt("resim ![[a.png]]", 10)).toBeNull(); // an embed is not a link to open
     expect(linkAt("[[]] boş", 1)).toBeNull();
     expect(linkAt("[[#Başlık]] aynı notta", 3)).toBeNull(); // a heading of this note: no note to open
+  });
+
+  it("opens a link the user taps, unless it is the one being edited (user test Y3)", () => {
+    const line = "Bugün [[Proje Planı|planı]] ve [[Günlük]] okudum."; // links at 6–27 and 31–41
+    const cursor = (at: number) => ({ from: at, to: at });
+    expect(tappedLink(line, 10, null)).toBe("Proje Planı"); // the editor has no focus
+    expect(tappedLink(line, 10, cursor(2))).toBe("Proje Planı"); // the cursor is elsewhere in the line
+    expect(tappedLink(line, 10, cursor(33))).toBe("Proje Planı"); // or in another link
+    expect(tappedLink(line, 10, cursor(-40))).toBe("Proje Planı"); // or lines above
+    expect(tappedLink(line, 10, cursor(15))).toBeNull(); // inside it: the tap places the cursor
+    expect(tappedLink(line, 10, cursor(6))).toBeNull(); // its edges are inside too
+    expect(tappedLink(line, 10, cursor(27))).toBeNull();
+    expect(tappedLink(line, 10, { from: 0, to: line.length })).toBeNull(); // a selection over it
+    expect(tappedLink(line, 2, null)).toBeNull();
+    expect(tappedLink("resim ![[a.png]]", 10, null)).toBeNull(); // what linkAt opens, no more
   });
 
   it("knows when the user is typing a link name", () => {
