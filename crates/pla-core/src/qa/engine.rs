@@ -7,7 +7,7 @@ use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
 use super::context::{self, Context, ANSWER_TOKENS};
-use super::done::{in_the_past, own_words, past_stem, Did, IRREGULAR};
+use super::done::{in_the_past, is_light, own_words, past_stem, Did, IRREGULAR};
 use super::intent::{self, one_of, Act, Claim, Form, Kind, Message};
 use super::period;
 use super::tools::{self, Decision, ToolEnv};
@@ -580,9 +580,22 @@ fn says_done(m: &Message, title: &str) -> bool {
 /// The same for one clause: the name and the end of it stand together ("babamı aradım, sunumu
 /// bitirdim" is not about "Babamı ziyaret et").
 fn does(did: &Did, title: &str) -> bool {
-    let its_verb = did.own.iter().any(|w| is_its_verb(w, title));
-    let named = did.own.iter().any(|w| !in_the_past(w) && names(w, title));
-    named && (did.finishes || its_verb) || its_verb && did.own.iter().all(|w| in_the_past(w))
+    let its_verb = |light: bool| did.own.iter().any(|w| is_light(w) == light && is_its_verb(w, title));
+    let named = |title: &str| did.own.iter().any(|w| !in_the_past(w) && names(w, title));
+    named(title) && (did.finishes || its_verb(false))
+        || its_verb(true) && object_of(title).is_some_and(|object| named(&object))
+        || its_verb(false) && did.own.iter().all(|w| in_the_past(w))
+}
+
+/// What a title with "yap" or "do" is about: "alışveriş yaptım" is not "Alışveriş listesi yap", nor "I
+/// did the shopping" "Do the shopping list".
+fn object_of(title: &str) -> Option<String> {
+    let w = crate::index::loose_words(title);
+    if let Some(at) = w.iter().position(|w| w == "do") {
+        return w[at + 1..].iter().take_while(|w| !one_of(w, "for with at in on by before after to from of")).last().cloned();
+    }
+    let at = w.iter().rposition(|w| w.starts_with("yap"))?;
+    at.checked_sub(1).map(|i| w[i].clone())
 }
 
 /// Whether the message says that `title` is not done, or still to do, by a word that names nothing
@@ -3008,6 +3021,37 @@ Deniz:
         for q in each("raporu önemli olarak işaretle | takvimde rapor gününü işaretle | raporu yarın tamamlandı olarak işaretle | tamamlandı olarak işaretle")
         {
             assert_eq!(completed_by(q, &["Rapor yaz", "Fatura öde"]), [""; 0], "{q}");
+        }
+    }
+
+    #[test]
+    fn what_was_done_completes_its_task_also_with_a_light_verb() {
+        // final review of the user test fixes, I2: "yaptım" and "did" named nothing
+        for (open, q, done) in [
+            ("Ödev yap | Fatura öde", "Ödevimi yaptım", "Ödev yap"),
+            ("Ödev yap | Fatura öde", "Matematik ödevini yaptım", "Ödev yap"),
+            ("Matematik ödevi yap | Fatura öde", "ödevimi yaptım", "Matematik ödevi yap"),
+            ("Spor yap | Fatura öde", "Spor yaptım", "Spor yap"),
+            ("Spor yap | Ödev yap", "spor yaptım ama ödevi yapmadım", "Spor yap"),
+            ("Do the laundry | Pay the rent", "I did the laundry", "Do the laundry"),
+            ("Do the laundry | Pay the rent", "Did the laundry", "Do the laundry"),
+            ("Do the math homework | Pay the rent", "I did my homework", "Do the math homework"),
+            ("Do the laundry | Pay the rent", "I didn't call mom but I did the laundry", "Do the laundry"),
+        ] {
+            assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [done], "{q}");
+        }
+        for (open, q) in [
+            ("Rapor yap | Fatura öde", "kahvaltı yaptım"),
+            ("Rapor yap | Fatura öde", "yaptım"),
+            ("Ödev yap | Spor yap", "ödevi yapmadım"),
+            ("Alışveriş listesi yap | Fatura öde", "alışveriş yaptım"), // the list is not the shopping
+            ("Do the shopping list | Pay the rent", "I did the shopping"),
+            ("Do the laundry | Pay the rent", "I did not do the laundry"),
+            ("Do the laundry | Pay the rent", "did the laundry get done?"),
+            ("Call the bank | Pay the rent", "did the bank call"),
+            ("Do my taxes | Pay the rent", "I did my best"),
+        ] {
+            assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [""; 0], "{q}");
         }
     }
 

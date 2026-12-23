@@ -313,7 +313,7 @@ impl<'a> Message<'a> {
         let asks = sees
             || text.trim_end().ends_with('?')
             || words.iter().any(|w| one_of(w, ASKING))
-            || clauses.iter().any(|c| one_of(&c[0], "is are was were does did") || names_what_is_finished(c));
+            || clauses.iter().any(|c| one_of(&c[0], "is are was were does did") && !did_it(c) || names_what_is_finished(c));
         // "görev: eski notları sil", "note: …"
         let labelled = text.split_once(':').is_some_and(|(label, _)| {
             let l = loose_words(label);
@@ -477,6 +477,11 @@ fn is_told(c: &[String], i: usize, verb: &str) -> bool {
     !one_of(next, "mi mu miydi muydu olarak for")
         && !c.iter().any(|w| one_of(w, ASKING))
         && (!one_of(verb, "kapat isaretle check") || c.iter().any(|w| is_item(w)))
+}
+
+/// "Did the laundry" tells; "did the bank call" asks.
+fn did_it(c: &[String]) -> bool {
+    matches!(c, [did, the, _] if did == "did" && one_of(the, "the my"))
 }
 
 /// Whether a clause names what is finished to see it: "bugün tamamladıklarım", "tasks I finished". "my

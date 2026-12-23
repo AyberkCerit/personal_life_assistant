@@ -74,6 +74,11 @@ pub(super) fn own_words(text: &str) -> Vec<String> {
     own(&clauses(text).0.concat()).collect()
 }
 
+/// "yaptım", "did": they name a task only beside what was done.
+pub(super) fn is_light(w: &str) -> bool {
+    one_of(w, "yaptim did")
+}
+
 /// What one clause of a message says was done.
 #[derive(Debug, Default)]
 pub(super) struct Did {
@@ -143,6 +148,10 @@ pub(super) fn done_and_open(clauses: &[Vec<String>], joined: &[bool], asks: &[Op
                 // after something left open it is not clear whose names they are
                 if before != Part::Open {
                     names.append(&mut waiting);
+                }
+                // "ödevimi yaptım": the verb of "Ödev yap"; alone it says nothing
+                if !names.is_empty() {
+                    names.extend(c.iter().filter(|w| is_light(w)).cloned());
                 }
                 did.push(Did { own: names, finishes: finishes[i] });
             }
