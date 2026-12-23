@@ -642,7 +642,7 @@ fn meant<'a>(question: &str, turns: &[Turn], open: &[&'a Value]) -> Vec<&'a Valu
         if let [only] = open {
             return vec![only];
         }
-        let before = turns.last().map(|t| format!("{} {}", t.question, t.answer)).unwrap_or_default();
+        let before = turns.last().map(told).unwrap_or_default();
         let named: Vec<&Value> = open.iter().filter(|t| tools::title_matches(&before, &title(t))).copied().collect();
         return if named.len() == 1 { named } else { Vec::new() };
     }
@@ -661,6 +661,11 @@ fn meant<'a>(question: &str, turns: &[Turn], open: &[&'a Value]) -> Vec<&'a Valu
         })
     };
     (0..said.len()).filter(|&i| !better(i)).map(|i| said[i].0).collect()
+}
+
+/// What was said in a turn.
+fn told(turn: &Turn) -> String {
+    format!("{} {}", turn.question, turn.answer)
 }
 
 /// The open tasks the queries of this question found, less the ones it completed since.
@@ -792,9 +797,12 @@ fn fallback(env: &ToolEnv<'_>, question: &str, turns: &[Turn], done: &[ToolRecor
             _ => None,
         };
     }
-    // the user says they did a task and the model did not even look for it (B-11)
-    if let [title] = named_open(env, question).as_slice() {
-        if says_done(question, title) {
+    // the user says they did a task, by its name or as "bunu" after a turn about it, and the model did
+    // not even look for it (B-11)
+    let bare = own_words(question).is_empty() && says_finished(question) && reports(question);
+    let about = if bare { turns.last().map(told).unwrap_or_default() } else { question.to_owned() };
+    if let [title] = named_open(env, &about).as_slice() {
+        if bare || says_done(question, title) {
             return Some(("query_tasks".into(), json!({ "list": "all" })));
         }
     }
@@ -882,7 +890,8 @@ fn honest(text: &str, q: &Question<'_>, notes: &str, shown: &[ToolRecord], lang:
     if data && intent::asks_about_own_past(question) {
         return None; // the model repeats a note in its first person ("raporu tamamladım")
     }
-    let heard = match (data, crate::index::loose_words(question).iter().any(|w| intent::is_item(w))) {
+    let about_item = crate::index::loose_words(question).iter().any(|w| intent::is_item(w));
+    let heard = match (data, about_item) {
         (true, _) => format!("{question} {notes}"),
         (false, false) => question.to_owned(),
         (false, true) => String::new(), // said of a task: "Rapor yaz görevi tamamlandı"
@@ -898,7 +907,12 @@ fn honest(text: &str, q: &Question<'_>, notes: &str, shown: &[ToolRecord], lang:
             })
     };
     // when something was written the rest of the answer is about that; a deletion is never true
-    let claim = intent::claims(text, &heard, data).into_iter().find(|c| if wrote { *c == Claim::Deleted } else { !done_before(*c) })?;
+    let mut claims = intent::claims(text, &heard, about_item, data);
+    // "bahçe görevini tamamladım" → "tamamladınız": the user takes it as done in PLA
+    if !data && about_item && says_finished(question) && intent::says_you_finished(text) {
+        claims.push(Claim::Completed);
+    }
+    let claim = claims.into_iter().find(|c| if wrote { *c == Claim::Deleted } else { !done_before(*c) })?;
     let offered = shown.iter().any(|r| r.ok && r.tool == "suggest_note");
     let text = match (claim, lang) {
         (Claim::Deleted, _) => return Some(cannot_delete(lang, persona, wrote)),
@@ -2364,30 +2378,31 @@ Deniz:
         // user test 2026-12-23, B-03: with several open tasks a bare "tamamla" completed any of them
         let e = env();
         let (report, market) = (open_task(&e, "Rapor yaz", "2026-10-06"), open_task(&e, "Market alışverişi", "2026-10-07"));
-        let ask = |q: &str, id: &str, turns: &[Turn]| {
-            ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(id)], "Tamamladım."), q, turns, &Persona::default());
+        // what is completed after `q` when the model picks the task `id`, or only answers
+        let done_after = |q: &str, id: Option<&str>, turns: &[Turn]| {
+            let calls: Vec<String> = id.into_iter().flat_map(|id| [QUERY_ALL.to_owned(), call_complete(id)]).collect();
+            ask(&e, &mut scripted(&calls.iter().map(String::as_str).collect::<Vec<_>>(), "Tamamladım."), q, turns, &Persona::default());
             let done = done_titles(&e);
             for id in [&report, &market] {
                 crate::tasks::set_done(&e.pla, id, false, now()).unwrap();
             }
             done
         };
-        assert!(ask("tamamla", &market, &[]).is_empty(), "nothing says which");
-        assert_eq!(ask("raporu tamamla", &market, &[]), ["Rapor yaz"], "the one named, whatever the model picked");
-        assert!(ask("kahvaltı bitti", &market, &[]).is_empty(), "no task's words");
-        assert_eq!(ask("market görevini tamamla", &market, &[]), ["Market alışverişi"]);
-        // the message before names it
-        let about = Turn { answer: "Rapor yaz görevi bugün.".into(), ..turn("rapor ne zamandı?") };
-        assert_eq!(ask("bunu tamamla", &report, std::slice::from_ref(&about)), ["Rapor yaz"]);
-        assert_eq!(ask("bunu tamamla", &market, &[about]), ["Rapor yaz"]);
+        assert!(done_after("tamamla", Some(&market), &[]).is_empty(), "nothing says which");
+        assert_eq!(done_after("raporu tamamla", Some(&market), &[]), ["Rapor yaz"], "the one named, whatever the model picked");
+        assert!(done_after("kahvaltı bitti", Some(&market), &[]).is_empty(), "no task's words");
+        assert_eq!(done_after("market görevini tamamla", Some(&market), &[]), ["Market alışverişi"]);
+        // the message before names it, also when the model only answers (eval)
+        let about = [Turn { answer: "Rapor yaz görevi bugün.".into(), ..turn("rapor ne zamandı?") }];
+        for id in [Some(report.as_str()), Some(&market), None] {
+            assert_eq!(done_after("bunu tamamla", id, &about), ["Rapor yaz"], "{id:?}");
+        }
+        assert!(done_after("bunu tamamla", None, &[turn("bugün ne işim var?")]).is_empty());
         // the only open task found needs no name
-        crate::tasks::set_done(&e.pla, &market, true, now()).unwrap();
-        ask_once(&e, "tamam, bitti", &report);
-        assert!(done_titles(&e).contains(&"Rapor yaz".to_owned()));
-    }
-
-    fn ask_once(e: &Env, q: &str, id: &str) {
-        ask(e, &mut scripted(&[QUERY_ALL, &call_complete(id)], "Tamamladım."), q, &[], &Persona::default());
+        let e = env();
+        let id = open_task(&e, "Rapor yaz", "2026-10-06");
+        ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&id)], "Tamamladım."), "tamam, bitti", &[], &Persona::default());
+        assert_eq!(done_titles(&e), ["Rapor yaz"]);
     }
 
     #[test]
@@ -2403,6 +2418,9 @@ Deniz:
         // the claims
         let nothing_done = "Bir değişiklik yapmadım, hiçbir görev tamamlanmadı. Bitirdiğin görevin adını yaz ya da onu Görevler panelinde işaretle.";
         assert_eq!(said(&[], "Bahçe görevi tamamlandı olarak işaretlendi.", "bahçe görevini tamamladım", &[], &plain), nothing_done);
+        // said back to the user it reads the same (eval)
+        assert_eq!(said(&[], "Bahçe görevini tamamladınız.", "bahçe görevini tamamladım", &[], &plain), nothing_done);
+        assert_eq!(said(&[], "Tebrikler, kitabı bitirdiniz.", "bugün kitabı bitirdim", &[], &plain), "Tebrikler, kitabı bitirdiniz.");
         assert_eq!(
             said(&[], "Yarın için annenizi aramayı ekledim.", "yarın annemi arayacağım", &[], &plain),
             "Bir değişiklik yapmadım, hiçbir şey kaydedilmedi. Ne yapmamı istediğini biraz daha açık yazar mısın?"

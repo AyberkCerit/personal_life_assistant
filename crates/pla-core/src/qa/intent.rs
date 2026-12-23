@@ -275,14 +275,14 @@ pub(super) enum Claim {
 }
 
 /// Verb stems of a claim, folded: "sil" + "dim" in the first person, "silin" + "di" or "mistir" in
-/// the passive ("-miş" alone is hearsay). The last field: the verb needs no "görev" or "not" beside
-/// it; the others are also said of the world ("toplantı iptal edildi").
+/// the passive ("-miş" alone is hearsay). The last field: the passive needs no "görev" or "not" beside
+/// it; the others are also said of the world ("toplantı iptal edildi", "sunum tamamlandı").
 const CLAIMS: [(&str, &str, Claim, bool); 12] = [
     ("ekle", "eklen", Claim::Added, true),
     ("kaydet", "kaydedil", Claim::Added, true),
     ("olustur", "olusturul", Claim::Added, false),
     ("kur", "kurul", Claim::Added, false),
-    ("tamamla", "tamamlan", Claim::Completed, true),
+    ("tamamla", "tamamlan", Claim::Completed, false),
     ("isaretle", "isaretlen", Claim::Completed, true),
     ("sil", "silin", Claim::Deleted, true),
     ("kaldir", "kaldiril", Claim::Deleted, false),
@@ -304,7 +304,7 @@ const CLAIMS_EN: [(&str, Claim, bool); 19] = [
     ("scheduled", Claim::Added, false),
     ("set", Claim::Added, false),
     ("marked", Claim::Completed, true),
-    ("completed", Claim::Completed, true),
+    ("completed", Claim::Completed, false),
     ("deleted", Claim::Deleted, true),
     ("removed", Claim::Deleted, true),
     ("cleared", Claim::Deleted, false),
@@ -317,7 +317,7 @@ const CLAIMS_EN: [(&str, Claim, bool); 19] = [
 ];
 
 /// The claim the word at `i` makes: what, whether PLA says it of itself ("ekledim", "I added"), and
-/// whether the verb speaks for itself.
+/// whether its passive speaks for itself.
 fn claimed(s: &[String], i: usize) -> Option<(Claim, bool, bool)> {
     let w = s[i].as_str();
     let after = |stem: &str, endings: &[&str]| w.strip_prefix(stem).is_some_and(|e| one_of(e, endings));
@@ -351,22 +351,28 @@ fn claimed(s: &[String], i: usize) -> Option<(Claim, bool, bool)> {
 /// B-03: what `answer` claims was done, in the first person ("sildim", "I added") or, unless `data`,
 /// in the passive ("görevleriniz silinmiştir", "marked as done"). An answer about the user's `data`
 /// reports what was done before ("dün iki görev tamamlandı"), as does a sentence that cites a note.
-/// A verb of `heard` may be repeated: the user or a note said it of something else ("fotoğraflarım
-/// silindi").
-pub(super) fn claims(answer: &str, heard: &str, data: bool) -> Vec<Claim> {
+/// `about_item`: the message is about a task or a note, so a passive is too. A verb of `heard` may be
+/// repeated: the user or a note said it of something else ("fotoğraflarım silindi").
+pub(super) fn claims(answer: &str, heard: &str, about_item: bool, data: bool) -> Vec<Claim> {
     let heard = loose_words(heard);
     let sentences = answer.split_inclusive(['.', '!', '?', ';', '\n']).filter(|s| !s.trim_end().ends_with('?'));
     sentences
         .flat_map(|sentence| {
             let cites = sentence.contains("[[");
             let s = loose_words(&without_quotes(sentence));
-            let item = s.iter().any(|w| is_item(w));
+            let of_item = about_item || s.len() <= 2 || s.iter().any(|w| is_item(w));
             (0..s.len())
                 .filter(|&i| !heard.contains(&s[i]))
-                .filter_map(|i| claimed(&s, i).filter(|(_, own, clear)| (*own || !data && !cites) && (*clear || item || s.len() <= 2)).map(|(claim, ..)| claim))
+                .filter_map(|i| claimed(&s, i).filter(|(_, own, clear)| *own || !data && !cites && (*clear || of_item)).map(|(claim, ..)| claim))
                 .collect::<Vec<_>>()
         })
         .collect()
+}
+
+/// Whether an answer tells the user that they finished something ("tamamladınız").
+pub(super) fn says_you_finished(answer: &str) -> bool {
+    const YOU_DID: [&str; 6] = ["tamamladin", "tamamladiniz", "bitirdin", "bitirdiniz", "hallettin", "hallettiniz"];
+    loose_words(answer).iter().any(|w| one_of(w, &YOU_DID))
 }
 
 /// Whether an answer asks the user for a task's id ("görevin ID'sini belirtin", "what is the task_id?").
@@ -728,7 +734,7 @@ mod tests {
             ("I set a reminder for 10:00.", Added),
             ("Your task has been moved to Friday.", Changed),
         ] {
-            assert_eq!(claims(answer, "", false).first(), Some(&claim), "{answer}");
+            assert_eq!(claims(answer, "", false, false).first(), Some(&claim), "{answer}");
         }
         for answer in [
             "Merhaba! Nasıl yardımcı olabilirim?",
@@ -742,6 +748,7 @@ mod tests {
             "Toplantı iptal edildi mi?",
             "Toplantının iptal edildiğini anladım.",
             "Yarınki maç iptal edildi, üzgünüm.",
+            "Sunumun ilk bölümü tamamlandı, tebrikler!",
             "Sunum tamamlandı [[Toplantı]].",
             "\"Eski dosyalar silindi\" yazmışsın.",
             "Bunu not olarak saklayabilirim.",
@@ -756,15 +763,16 @@ mod tests {
             "I can add it if you tell me the day.",
             "Was it deleted?",
         ] {
-            assert_eq!(claims(answer, "", false), [], "{answer}");
+            assert_eq!(claims(answer, "", false, false), [], "{answer}");
         }
+        assert_eq!(claims("Rapor yaz artık tamamlandı.", "", true, false), [Completed], "the message named a task");
         // an answer from the data: only what PLA says of itself
         for answer in ["Dün iki görev tamamlandı.", "Görev silindi.", "Two tasks were completed yesterday."] {
-            assert_eq!(claims(answer, "", true), [], "{answer}");
+            assert_eq!(claims(answer, "", false, true), [], "{answer}");
         }
-        assert_eq!(claims("Yarın toplantın var, hatırlatıcı ekledim.", "", true), [Added]);
+        assert_eq!(claims("Yarın toplantın var, hatırlatıcı ekledim.", "", false, true), [Added]);
         // what the user or a note said of something else may be repeated
-        assert_eq!(claims("Fotoğrafların silindi, üzüldüm.", "telefonumdaki fotoğraflar silindi", false), []);
+        assert_eq!(claims("Fotoğrafların silindi, üzüldüm.", "telefonumdaki fotoğraflar silindi", false, false), []);
     }
 
     #[test]
