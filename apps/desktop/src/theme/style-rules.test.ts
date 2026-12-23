@@ -42,4 +42,13 @@ describe("style rules", () => {
       }
     }
   });
+
+  // User test: the phone's top bar kept the status bar's height free twice (min-height holding the
+  // inset, which is padding too).
+  it("counts the status bar once in the phone's top bar", () => {
+    const rule = sources["../lib/mobile/TopBar.svelte"].split(".topbar {")[1].split("}")[0];
+    expect(rule).toMatch(/padding:\s*var\(--safe-top\)/);
+    expect(rule).toMatch(/min-height:\s*calc\(var\(--size-touch\) \+ var\(--safe-top\)\)/);
+    expect(rule).toMatch(/box-sizing:\s*border-box/);
+  });
 });
