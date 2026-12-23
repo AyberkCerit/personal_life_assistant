@@ -14,6 +14,9 @@ use crate::vault::Vault;
 /// How many of the tasks `query_tasks` finds go back to the model; `count` stays the full number.
 const QUERY_TASKS_SHOWN: usize = 30;
 
+/// The lists that hold every open task.
+const OPEN_LISTS: [TaskList; 2] = [TaskList::Today, TaskList::Upcoming];
+
 pub const TOOLS: [&str; 8] = ["search_notes", "query_tasks", "query_metrics", "add_task", "complete_task", "log_metric", "create_note", "suggest_note"];
 fn kind_names() -> Vec<&'static str> {
     MetricKind::ALL.map(MetricKind::as_str).to_vec()
@@ -142,6 +145,12 @@ pub fn write_note(vault: &Vault, title: &str, body: &str) -> Result<String, Stri
     Ok(rel)
 }
 
+/// The titles of the open tasks, all of them (`query_tasks` shows the first ones).
+pub(super) fn open_titles(env: &ToolEnv<'_>) -> Vec<String> {
+    let today = env.now.date_naive();
+    OPEN_LISTS.iter().flat_map(|l| tasks::list_tasks(env.pla, *l, today).unwrap_or_default()).map(|t| t.title).collect()
+}
+
 /// Whether a task title fits the words the model searched with. Turkish endings vary ("faturayı
 /// ödedim" for the task "Fatura öde"), so a word matches by its first four letters.
 pub(super) fn title_matches(title: &str, text: &str) -> bool {
@@ -247,7 +256,7 @@ pub fn run(env: &ToolEnv<'_>, tool: &str, args: &Value) -> Result<ToolRecord, St
                 "today" => &[TaskList::Today],
                 "upcoming" => &[TaskList::Upcoming],
                 "completed" => &[TaskList::Completed],
-                "all" => &[TaskList::Today, TaskList::Upcoming],
+                "all" => &OPEN_LISTS,
                 other => return Err(format!("list {other:?} must be today, upcoming, completed or all")),
             };
             let filter = text(args, "text", 100)?;

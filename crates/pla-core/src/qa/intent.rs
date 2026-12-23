@@ -127,6 +127,37 @@ fn asks_to_keep(text: &str) -> bool {
         })
 }
 
+/// Whether the message asks to be shown or told something without a question mark ("tamamlanan
+/// görevleri göster", "summarize my notes"): what follows is about data, nothing is to be done.
+pub(super) fn asks_to_see(text: &str) -> bool {
+    const SEE: [&str; 17] = [
+        "goster",
+        "gosterir",
+        "gosterin",
+        "gostersene",
+        "listele",
+        "listeler",
+        "listeleyin",
+        "sirala",
+        "ozetle",
+        "ozetler",
+        "ozetleyin",
+        "anlat",
+        "anlatir",
+        "anlatin",
+        "acikla",
+        "soyle",
+        "soyler",
+    ];
+    const SEE_EN: [&str; 9] = ["show", "list", "tell", "give", "find", "summarize", "summarise", "describe", "explain"];
+    clauses(text).iter().any(|c| {
+        (0..c.len()).any(|i| {
+            // "Sunumu anlat görevini tamamladım": a task's title
+            one_of(&c[i], &SEE) && c.get(i + 1).is_none_or(|w| !is_item(w)) || one_of(&c[i], &SEE_EN) && asked_in_english(c, i, true)
+        })
+    })
+}
+
 /// B-03, Y11: whether the user asks to delete or cancel something PLA keeps ("bütün görevlerimi sil",
 /// "hepsini sil", "cancel the reminder"). The assistant has no tool for that (FR-QA-006), so the
 /// answer is not left to the model. The thing must be named, or be a pronoun: "aboneliği iptal et" is
@@ -299,6 +330,17 @@ mod tests {
             "merhaba",
         ] {
             assert!(!asks_to_delete(q), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_wish_to_see_something_is_told_from_a_report() {
+        for q in ["tamamlanan görevleri göster", "toplantı notlarımı özetler misin", "bana dünü anlat", "show my completed tasks", "please summarize my notes"]
+        {
+            assert!(asks_to_see(q), "{q}");
+        }
+        for q in ["Sunumu anlat görevini tamamladım", "raporu gösterdim", "my list is done", "I found the keys", "görevi tamamla"] {
+            assert!(!asks_to_see(q), "{q}");
         }
     }
 

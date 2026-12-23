@@ -577,7 +577,41 @@ fn says_done(question: &str, title: &str) -> bool {
     let own = own_words(question);
     let named = own.iter().any(|w| !in_the_past(w) && names(w, title));
     let verb_alone = own.iter().all(|w| in_the_past(w));
-    !asks(question) && (named && (says_finished(question) || its_verb) || verb_alone && its_verb)
+    reports(question) && (named && (says_finished(question) || its_verb) || verb_alone && its_verb)
+}
+
+/// Whether the message tells something: it neither asks nor wants a list ("show my completed tasks").
+fn reports(question: &str) -> bool {
+    !asks(question) && !intent::asks_to_see(question)
+}
+
+/// B-11: a task the user says they did is an open one. The model looked for it in the completed list,
+/// or with words that find nothing ("o görevi bitirdim"); then the open tasks are searched for the
+/// title the message names. A search that finds the task, or a message that names none, stays.
+fn with_open_tasks(env: &ToolEnv<'_>, tool: &str, mut args: Value, question: &str) -> Value {
+    if tool != "query_tasks" || !reports(question) || !(says_finished(question) || own_words(question).iter().any(|w| in_the_past(w))) {
+        return args;
+    }
+    if args["list"] == "completed" {
+        args["list"] = json!("all");
+    }
+    let named = named_open(env, question);
+    let found = tools::run(env, tool, &args).map(|r| r.result["tasks"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
+    match named.as_slice() {
+        [] => args,
+        _ if found.iter().any(|t| named.iter().any(|n| t["title"] == n.as_str())) => args,
+        [title] if title.chars().count() <= 100 => json!({ "list": "all", "text": title }),
+        _ => json!({ "list": "all" }),
+    }
+}
+
+/// The titles of the open tasks the message names: most of the title's words are in it.
+fn named_open(env: &ToolEnv<'_>, question: &str) -> Vec<String> {
+    let mut titles = tools::open_titles(env);
+    titles.retain(|t| tools::title_matches(question, t));
+    titles.sort();
+    titles.dedup();
+    titles
 }
 
 /// The open tasks the user says they did, of the ones found. Several found and none named: the one
@@ -587,7 +621,7 @@ fn says_done(question: &str, title: &str) -> bool {
 fn meant<'a>(question: &str, turns: &[Turn], open: &[&'a Value]) -> Vec<&'a Value> {
     let title = |t: &Value| t["title"].as_str().unwrap_or_default().to_owned();
     if own_words(question).is_empty() {
-        if asks(question) || !says_finished(question) {
+        if !reports(question) || !says_finished(question) {
             return Vec::new();
         }
         if let [only] = open {
@@ -720,10 +754,10 @@ fn asks_about_health(question: &str) -> bool {
 }
 
 /// What the code does when the model only answers but the user's words leave no doubt (the eval's
-/// remaining misses, narrowly): a task the model found alone and the user says they did gets completed
-/// (with its Undo); "sen karar ver" right after asking for a note writes that note. Never after
-/// another write in this question (final review C2).
-fn fallback(question: &str, turns: &[Turn], done: &[ToolRecord]) -> Option<(String, Value)> {
+/// remaining misses, narrowly): a task the user says they did is looked up and completed (with its
+/// Undo); "sen karar ver" right after asking for a note writes that note. Never after another write
+/// in this question (final review C2).
+fn fallback(env: &ToolEnv<'_>, question: &str, turns: &[Turn], done: &[ToolRecord]) -> Option<(String, Value)> {
     if done.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str())) {
         return None;
     }
@@ -736,6 +770,12 @@ fn fallback(question: &str, turns: &[Turn], done: &[ToolRecord]) -> Option<(Stri
             [task] => Some(("complete_task".into(), json!({ "task_id": task["task_id"] }))),
             _ => None,
         };
+    }
+    // the user says they did a task and the model did not even look for it (B-11)
+    if let [title] = named_open(env, question).as_slice() {
+        if says_done(question, title) {
+            return Some(("query_tasks".into(), json!({ "list": "all" })));
+        }
     }
     if delegates(question) && turns.last().is_some_and(|t| asked_for_note(&t.question)) {
         return Some(("create_note".into(), json!({ "title": "", "body": referred(turns)? })));
@@ -965,19 +1005,26 @@ fn answer_as(
             Err(error) => return Err(QaError::Model { error, tools: shown }),
             Ok(raw) => raw,
         };
-        let decided = match tools::parse_decision(&raw) {
-            // a note offered for a greeting or a question counts as answering (the owner's decision a)
-            Ok(Decision::Call { tool, .. }) if tool == "suggest_note" && !worth_suggesting(question, &shown) => None,
-            // asked again what is done already (one task added three times, a search made twice):
-            // as good as answering, so the fallback still gets its turn (eval: "elektrikçiyi aradım")
-            Ok(Decision::Call { tool, args }) if repeats(&shown, &tool, &args) => None,
-            // all plans of the message are in already; another add_task would be one of them again,
-            // titled otherwise ("Call mom" beside "Annemi ara")
-            Ok(Decision::Call { tool, .. }) if tool == "add_task" && batched => None,
-            Ok(Decision::Call { tool, args }) => Some((tool, args)),
+        // what the message says about where to look goes before what the model chose
+        let aimed = |(tool, args): (String, Value)| {
+            let args = with_open_tasks(env, &tool, args, question);
+            (tool, args)
+        };
+        let call = match tools::parse_decision(&raw) {
+            Ok(Decision::Call { tool, args }) => Some(aimed((tool, args))),
             Ok(Decision::Answer) | Err(_) => None, // the grammar makes Err rare
         };
-        let Some((tool, args)) = decided.or_else(|| fallback(question, turns, &shown)) else { break };
+        let decided = call.filter(|(tool, args)| {
+            // a note offered for a greeting or a question counts as answering (the owner's decision a)
+            !(tool == "suggest_note" && !worth_suggesting(question, &shown)
+                // asked again what is done already (one task added three times, a search made twice):
+                // as good as answering, so the fallback still gets its turn (eval: "elektrikçiyi aradım")
+                || repeats(&shown, tool, args)
+                // all plans of the message are in already; another add_task would be one of them again,
+                // titled otherwise ("Call mom" beside "Annemi ara")
+                || tool == "add_task" && batched)
+        });
+        let Some((tool, args)) = decided.or_else(|| fallback(env, question, turns, &shown).map(aimed)) else { break };
         if tool == "add_task" && !batched && !asks(question) && !shown.iter().any(|r| r.ok && r.tool == "add_task") && may_hold_several(question) {
             on(Progress::Working(Some(tool.clone())));
             if let Some(tasks) = planned_tasks(model, question, env.now, cancel).map_err(|_| stopped(&shown, String::new()))? {
@@ -1906,6 +1953,50 @@ Deniz:
         assert!(!says_done("annemin doğum günü hediyesini aldım", "Annemi ara"));
         assert!(!says_done("faturayı ödedim mi", "Fatura öde"), "a question");
         assert!(!says_done("geçen hafta ne yaptım", "Rapor yap"));
+    }
+
+    #[test]
+    fn a_report_finds_its_task_among_the_open_ones() {
+        // user test 2026-12-23, B-11: the model looked in the completed list, or searched with a word
+        // that finds nothing, and the task stayed open
+        let e = env();
+        let (report, market) = (open_task(&e, "Rapor yaz", "2026-10-08"), open_task(&e, "Market alışverişi", "2026-10-07"));
+        let query = |list: &str, text: &str| format!(r#"{{"tool":"query_tasks","args":{{"list":"{list}","text":"{text}"}}}}"#);
+        let completed = r#"{"tool":"query_tasks","args":{"list":"completed"}}"#;
+        let answer_only = r#"{"tool":"answer"}"#;
+        for (q, first, title) in [
+            ("Rapor yaz görevini tamamladım", completed, "Rapor yaz"),
+            ("Rapor yaz görevini tamamladım", &query("completed", "Rapor yaz"), "Rapor yaz"),
+            ("Rapor yaz görevini bitirdim", &query("all", "o görevi bitirdim"), "Rapor yaz"),
+            ("Rapor yaz görevini yaptım", &query("today", "rapor"), "Rapor yaz"),
+            ("Market alışverişi görevi bitti", completed, "Market alışverişi"),
+            ("market alışverişini hallettim", answer_only, "Market alışverişi"),
+            ("Rapor yaz tamamlandı", answer_only, "Rapor yaz"),
+        ] {
+            // the model asks for the same list again, then only answers
+            let a = ask(&e, &mut scripted(&[first, first], "Tamamlandı."), q, &[], &Persona::default());
+            assert_eq!(done_titles(&e), [title], "{q} after {first}: {:?}", a.tools);
+            assert!(a.tools.iter().all(|t| t.ok && t.args["list"] != "completed"), "{:?}", a.tools);
+            for id in [&report, &market] {
+                crate::tasks::set_done(&e.pla, id, false, now()).unwrap();
+            }
+        }
+        // a question and a list completes nothing, and the completed list is what it asks for
+        for q in [
+            "Rapor yaz görevi bitti mi?",
+            "bitirdiğim görevler neler",
+            "tamamlandı olan görevleri göster",
+            "show my completed tasks",
+            "Rapor yaz görevini yarın bitireceğim",
+        ] {
+            let a = ask(&e, &mut scripted(&[completed], "Henüz açık."), q, &[], &Persona::default());
+            assert!(done_titles(&e).is_empty(), "{q}: {:?}", a.tools);
+            assert_eq!(a.tools[0].args["list"], "completed", "{q}");
+        }
+        // no such task: the model's own search stands
+        let a = ask(&e, &mut scripted(&[&query("all", "bahçe")], "Bulamadım."), "bahçe görevini tamamladım", &[], &Persona::default());
+        assert_eq!((a.tools.len(), a.tools[0].args["text"].as_str()), (1, Some("bahçe")));
+        assert!(done_titles(&e).is_empty());
     }
 
     #[test]
