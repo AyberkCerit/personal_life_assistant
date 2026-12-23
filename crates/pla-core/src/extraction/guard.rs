@@ -4,7 +4,7 @@
 use chrono::{Datelike, NaiveDate};
 
 use super::dates::coming_date;
-use super::{ItemType, MetricKind, RawExtraction, Weekday};
+use super::{ItemType, MetricKind, RawExtraction, RawItem, Weekday};
 
 /// "4x4-6", "3-4x5", "3x8–10": a range of sets or repetitions belongs to a program, not to a
 /// workout someone did (they did one number). The dash sits right between the numbers: "3x10 - 60
@@ -162,14 +162,115 @@ pub fn section_of<'a>(note: &'a str, block: &'a str) -> &'a str {
     sections.iter().map(|(s, e)| &note[*s..*e]).find(|s| s.replace('\r', "").contains(&wanted)).unwrap_or(block)
 }
 
-/// Whether `text` gives a clock time: a number, or a word that is one ("öğlen", "noon", "gece
-/// yarısı", "midnight"). "Yatmadan" or "akşam" alone is no time; the model wrote 22:00 for it (the
-/// owner's report). The assistant does the same with `without_made_up_time`.
-pub fn states_a_time(text: &str) -> bool {
-    let w = words(text);
-    text.chars().any(|c| c.is_ascii_digit())
-        || w.iter().any(|x| x.starts_with("oglen") || x == "noon" || x == "midnight")
-        || w.windows(2).any(|p| p[0] == "gece" && p[1].starts_with("yarisi"))
+/// Pazartesi and cumartesi begin like pazar and cuma.
+const WEEKDAYS: [&str; 12] = ["pazar", "sali", "carsamba", "persembe", "cuma", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"];
+
+/// Whether a clock time may follow this word: "saat 9", "akşam yedide", "at one".
+fn leads_to_an_hour(word: &str) -> bool {
+    word == "saat" || word == "at" || ["aksam", "sabah", "gece", "oglen"].iter().any(|p| word.starts_with(p))
+}
+
+/// The hours `sentence` may name in digits, with the minutes when they are written together
+/// ("1430"). Not a heading's number: "Bahçe düzeni 5: domates" became a task at 05:00. A number that
+/// starts its line or follows a day ("9: toplantı", "cuma 14: dişçi") is the hour of a plan.
+fn hours_in_digits(sentence: &str) -> Vec<(u32, Option<u32>)> {
+    let c: Vec<char> = sentence.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    while i < c.len() {
+        if !c[i].is_ascii_digit() {
+            i += 1;
+            continue;
+        }
+        let end = (i..c.len()).find(|&j| !c[j].is_ascii_digit()).unwrap_or(c.len());
+        let minutes = i >= 2 && matches!(c[i - 1], ':' | '.') && c[i - 2].is_ascii_digit();
+        let labels = c.get(end) == Some(&':') && c.get(end + 1).is_none_or(|n| n.is_whitespace());
+        let heading = labels
+            && words(&c[..i].iter().collect::<String>()).last().is_some_and(|w| {
+                !leads_to_an_hour(w) && !["yarin", "bugun", "today", "tomorrow", "tonight"].contains(&w.as_str()) && !WEEKDAYS.iter().any(|d| w.starts_with(d))
+            });
+        if !minutes && !heading {
+            match (end - i, c[i..end].iter().collect::<String>().parse::<u32>()) {
+                (1 | 2, Ok(n)) if n <= 24 => out.push((n, None)),
+                (3 | 4, Ok(n)) => out.push((n / 100, Some(n % 100))),
+                _ => {}
+            }
+        }
+        i = end;
+    }
+    out
+}
+
+/// The hours spelled out: "akşam yedide", "sekiz buçukta", "on birde", "at seven", "half past six".
+/// "Bir" is also "a" and "on" is English too, so those two need a clock word beside them.
+fn hours_in_words(w: &[String]) -> Vec<u32> {
+    const TR: [(&str, u32); 13] = [
+        ("bir", 1),
+        ("iki", 2),
+        ("uc", 3),
+        ("dort", 4),
+        ("dord", 4),
+        ("bes", 5),
+        ("alti", 6),
+        ("yedi", 7),
+        ("sekiz", 8),
+        ("dokuz", 9),
+        ("on", 10),
+        ("onbir", 11),
+        ("oniki", 12),
+    ];
+    const ENDINGS: [&str; 17] = ["", "de", "da", "te", "ta", "e", "a", "ye", "ya", "den", "dan", "ten", "tan", "i", "u", "yi", "yu"];
+    const EN: [&str; 12] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+    let turkish = |x: &str| TR.iter().find(|(n, _)| x.strip_prefix(n).is_some_and(|end| ENDINGS.contains(&end))).map(|(_, h)| *h);
+    let mut out = Vec::new();
+    for (i, x) in w.iter().enumerate() {
+        let next = w.get(i + 1).map(String::as_str).unwrap_or_default();
+        let clock = i > 0 && leads_to_an_hour(&w[i - 1]);
+        match turkish(x) {
+            Some(1) if !clock && !next.starts_with("bucuk") => {}
+            Some(10) => {
+                out.extend(turkish(next).filter(|n| x == "on" && *n <= 2).map(|n| 10 + n)); // "on birde"
+                                                                                            // not "onu", "ona": him, to him
+                if (x == "on" || x == "onda") && (clock || next.starts_with("bucuk")) {
+                    out.push(10);
+                }
+            }
+            found => out.extend(found),
+        }
+        out.extend(EN.iter().position(|n| x == n).filter(|n| *n > 0 || clock).map(|n| n as u32 + 1));
+    }
+    out
+}
+
+/// Whether `sentence` gives the clock time the model wrote ("HH:MM"): its hour in digits or words, of
+/// the morning or the evening ("8'de" is 08:00 or 20:00), or a word that is one ("öğlen", "noon",
+/// "gece yarısı", "midnight"). "Yatmadan" or "akşam" alone is no time; the model wrote 22:00 for it
+/// (the owner's report). The assistant does much the same with `without_made_up_time`.
+fn states_time(sentence: &str, time: &str) -> bool {
+    let Some((h, m)) = time.split_once(':').and_then(|(h, m)| Some((h.parse::<u32>().ok()?, m.parse::<u32>().ok()?))) else {
+        return true; // no clock time at all: validation sends it to Review
+    };
+    let w = words(sentence);
+    let says = |list: &[&str]| w.iter().any(|x| list.contains(&x.as_str()));
+    if (12..=13).contains(&h) && (says(&["noon"]) || w.iter().any(|x| x.starts_with("oglen"))) {
+        return true;
+    }
+    if h == 0 && (says(&["midnight"]) || w.windows(2).any(|p| p[0] == "gece" && p[1].starts_with("yarisi"))) {
+        return true;
+    }
+    let to_the_next = m >= 30 || says(&["ceyrek", "kala", "quarter"]); // "6'ya çeyrek kala" is 5:45
+    let is_hour = |n: u32| n % 12 == h % 12 || to_the_next && n % 12 == (h + 1) % 12;
+    hours_in_digits(sentence).into_iter().any(|(n, minutes)| minutes.map_or(is_hour(n), |minutes| (n, minutes) == (h, m)))
+        || hours_in_words(&w).into_iter().any(is_hour)
+}
+
+/// Whether the block says anything about steps: "adım", "step", "pedometre". The model turned
+/// "5 km koştum" into 5,000 of them.
+fn names_steps(text: &str) -> bool {
+    words(text).iter().any(|w| {
+        let w = w.trim_start_matches(|c: char| c.is_ascii_digit()); // "8500adım"
+        w.starts_with("adim") || w == "step" || w == "steps" || w.starts_with("pedomet")
+    })
 }
 
 /// Whether two words stand one after the other in `w`.
@@ -239,27 +340,8 @@ const ALL_DAYS: [Weekday; 7] = [Weekday::Mon, Weekday::Tue, Weekday::Wed, Weekda
 /// A habit sentence that names no day ("Her akşam yatmadan kelime tekrarı"): every day. The model
 /// copied the days of the habit before it in the same paragraph (the owner's report).
 fn every_day(sentence: &str) -> bool {
-    const DAYS: [&str; 17] = [
-        "pazar",
-        "sali",
-        "salı",
-        "carsamba",
-        "çarsamba",
-        "persembe",
-        "cuma",
-        "hafta",
-        "monday",
-        "tuesday",
-        "wednesday",
-        "thursday",
-        "friday",
-        "saturday",
-        "sunday",
-        "weekday",
-        "weekend",
-    ];
     let w = words(sentence);
-    let names_a_day = w.iter().any(|x| DAYS.iter().any(|d| x.starts_with(d)));
+    let names_a_day = w.iter().any(|x| WEEKDAYS.iter().chain(&["hafta", "weekday", "weekend"]).any(|d| x.starts_with(d)));
     let every = w.iter().any(|x| x == "her" || x == "hergun" || x == "every" || x == "daily" || x == "each");
     every && !names_a_day
 }
@@ -304,7 +386,7 @@ pub struct Source<'a> {
 }
 
 /// The items of `extraction` that the block supports: no workout from a program or plan, no workout
-/// weight the block does not state, no body weight that is a goal; a time, a day and a reminder as
+/// weight the block does not state, no body weight that is a goal, no steps without a step word; a time, a day and a reminder as
 /// the item's own sentence gives them. A list item is judged with its
 /// list; any other block on its own ("Sabah squat 5x5 100 kg yaptım" beside "akşam sinemaya
 /// gideceğim" in one paragraph stays, final review I4).
@@ -316,12 +398,15 @@ pub fn guard(source: &Source<'_>, mut extraction: RawExtraction) -> RawExtractio
     // window made a task "Güç" for Monday
     let program_section = section.lines().any(is_list_item) && (has_rep_range(section) || names_a_plan(section));
     let weight_named = names_a_weight(block);
+    let own_sentence = |item: &RawItem| sentence_of(block, item.title.as_deref().unwrap_or_default());
+    let taken: Vec<&str> = extraction.items.iter().map(own_sentence).collect();
+    // "Yarın 2 toplantım var. İlki 10'da": a sentence no item comes from may hold the time
+    let others: Vec<&str> = sentences(block).into_iter().filter(|s| !taken.contains(s)).collect();
     extraction.items.retain_mut(|item| {
-        let own = sentence_of(block, item.title.as_deref().unwrap_or_default());
+        let own = own_sentence(item);
         if let Some(when) = item.when.as_mut() {
-            if !states_a_time(own) {
-                when.time = None;
-            }
+            let stated = |t: &String| states_time(own, t) || own.chars().any(|c| c.is_ascii_digit()) && others.iter().any(|s| states_time(s, t));
+            when.time = when.time.take().filter(stated);
             if when.repeat.is_some() && every_day(own) {
                 when.repeat = Some(ALL_DAYS.to_vec());
             }
@@ -357,6 +442,7 @@ pub fn guard(source: &Source<'_>, mut extraction: RawExtraction) -> RawExtractio
                 true
             }
             Some(MetricKind::Weight) => !is_goal_value(block, m.value),
+            Some(MetricKind::Steps) => names_steps(block),
             _ => true,
         }
     });
@@ -592,6 +678,105 @@ Pazartesi dişçi var.";
     fn kind_of(text: &str, title: &str, when: &str) -> ItemType {
         let task = format!(r#"{{"items":[{{"type":"task","title":"{title}","when":{when}}}]}}"#);
         guard_one(text, parse_extraction(&task).unwrap()).items[0].kind
+    }
+
+    #[test]
+    fn steps_need_a_step_word() {
+        // user test finding B-10: "Sabah 5 km koştum" became 5,000 steps
+        let steps = |text: &str, value: u32| {
+            let e = format!(r#"{{"items":[{{"type":"metric","metric":{{"kind":"steps","value":{value},"unit":"count"}}}}]}}"#);
+            guard_one(text, parse_extraction(&e).unwrap()).items.len()
+        };
+        for (text, value) in [("Sabah 5 km koştum", 5000), ("Yürüyüş 3 km 40 dakika", 3000), ("Ran 5 km this morning.", 5000), ("Stepper 20 dakika", 20)] {
+            assert_eq!(steps(text, value), 0, "{text}");
+        }
+        for (text, value) in [
+            ("5 km koştum 6200 adım", 6200),
+            ("12 bin adım attım bugün.", 12000),
+            ("Bugün 8500adım", 8500),
+            ("ADIM SAYISI: 9000", 9000),
+            ("Adımlarım 7.400", 7400),
+            ("pedometre 6400 diyor", 6400),
+            ("The pedometer says 6400", 6400),
+            ("Walked 9,500 steps today", 9500),
+        ] {
+            assert_eq!(steps(text, value), 1, "{text}");
+        }
+    }
+
+    #[test]
+    fn a_time_is_kept_only_when_the_sentence_gives_its_hour() {
+        // user test finding B-10: "Bahçe düzeni 5: …" became a task at 05:00
+        let time = |text: &str, time: &str| when_of(text, &format!(r#"{{"day_offset":1,"time":"{time}"}}"#)).time;
+        for (text, written) in [
+            ("Bahçe düzeni 5: domates ve biber fideleri", "05:00"),
+            ("Bölüm 3:", "03:00"),
+            ("Week 7: write the tests", "07:00"),
+            ("3 kilo elma al", "09:00"),
+            ("Yarın 2 kişi akşam yemeğine geliyor", "19:00"),
+            ("15 Ocak 2027 sınav", "20:00"),
+            ("Oda 204'e uğra", "14:00"),
+            ("Onu yarın ara", "10:00"),
+            ("Bir kitap al yarın", "13:00"),
+            ("Call Ali on Monday", "10:00"),
+            ("Yarın öğlen yemek", "09:00"),
+        ] {
+            assert_eq!(time(text, written), None, "{text}");
+        }
+        for (text, written) in [
+            ("Not: toplantı 14:30", "14:30"),
+            ("7.30'da spor", "07:30"),
+            ("Akşam 7.30'da spor", "19:30"),
+            ("Yarın akşam 8 de spor", "20:00"),
+            ("Saat 9: toplantı", "09:00"),
+            ("9: toplantı", "09:00"), // a line of a day's plan starts with its hour
+            ("Yarın 10: dişçi", "10:00"),
+            ("Cuma 14: toplantı", "14:00"),
+            ("Toplantı 1430'da", "14:30"),
+            ("Gece 12'de uçuş", "00:00"),
+            ("Saat 24'te yat", "00:00"),
+            ("6'ya çeyrek kala servise bin", "17:45"),
+            ("10'a 5 var, 9:55 treni", "09:55"),
+            ("Akşam yedide spor", "19:00"),
+            ("Yarın sekiz buçukta kahvaltı", "08:30"),
+            ("Dörtte Ali'yle buluş", "16:00"),
+            ("Saat birde yemek", "13:00"),
+            ("Bir buçukta yemek", "13:30"),
+            ("Akşam on birde uçuş", "23:00"),
+            ("Saat on ikide yemek", "12:00"),
+            ("Yarın öğlen yemek", "12:30"),
+            ("Yarın gece yarısı uçuş", "00:00"),
+            ("Lunch at noon tomorrow", "12:00"),
+            ("Dentist at 3pm", "15:00"),
+            ("Meeting at seven tomorrow", "19:00"),
+            ("Dinner at half past six", "18:30"),
+            ("Lunch at one", "13:00"),
+            ("Yarın 9'da dişçi", "9 am"), // no clock time: validation says so
+        ] {
+            assert_eq!(time(text, written).as_deref(), Some(written), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_time_may_stand_in_a_sentence_without_an_item() {
+        // the title's words are in the first sentence, its hours in the second
+        let two = r#"{"items":[{"type":"task","title":"Toplantı","when":{"day_offset":1,"time":"10:00"}},{"type":"task","title":"Toplantı","when":{"day_offset":1,"time":"15:00"}}]}"#;
+        let e = guard_one("Yarın 2 toplantım var. İlki 10'da, ikincisi 15'te.", parse_extraction(two).unwrap());
+        let times: Vec<_> = e.items.iter().map(|i| i.when.as_ref().unwrap().time.as_deref()).collect();
+        assert_eq!(times, [Some("10:00"), Some("15:00")]);
+        // but not in another item's sentence
+        let copied = r#"{"items":[{"type":"task","title":"Spor","when":{"day_offset":1,"time":"20:00"}},{"type":"task","title":"Elma al","when":{"day_offset":1,"time":"20:00"}}]}"#;
+        let e = guard_one("Yarın akşam 8'de spor. 3 kilo elma al.", parse_extraction(copied).unwrap());
+        let times: Vec<_> = e.items.iter().map(|i| i.when.as_ref().unwrap().time.as_deref()).collect();
+        assert_eq!(times, [Some("20:00"), None]);
+    }
+
+    #[test]
+    fn a_heading_number_leaves_an_undated_task() {
+        // what is left of the finding's "Bahçe düzeni 5: …": its only date came from the time (FR-EXT-027)
+        let text = "Bahçe düzeni 5: domates ve biber fideleri";
+        let e = guard_one(text, parse_extraction(r#"{"items":[{"type":"task","title":"Bahçe düzeni","when":{"time":"05:00"}}]}"#).unwrap());
+        assert_eq!(crate::extraction::resolve_date(&e.items[0], reference()), Ok(None));
     }
 
     #[test]
