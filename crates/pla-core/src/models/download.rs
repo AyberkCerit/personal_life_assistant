@@ -287,9 +287,15 @@ fn rename_with_retry(from: &Path, to: &Path) -> Result<(), DownloadError> {
     Err(last.map(DownloadError::from).unwrap_or_else(|| DownloadError::Io("rename failed".into())))
 }
 
-/// Free bytes on the disk holding `dir` (which must exist); `u64::MAX` if Windows cannot tell.
-#[cfg(windows)]
+/// Free bytes on the disk that holds `dir`, or will: the models folder is made by the first
+/// download, so until then its nearest existing parent answers. `u64::MAX` if the system cannot tell.
 pub fn free_space(dir: &Path) -> u64 {
+    free_on_disk(dir.ancestors().find(|d| d.is_dir()).unwrap_or(dir))
+}
+
+/// `dir` must exist.
+#[cfg(windows)]
+fn free_on_disk(dir: &Path) -> u64 {
     use std::os::windows::ffi::OsStrExt;
     use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
     let wide: Vec<u16> = dir.as_os_str().encode_wide().chain(Some(0)).collect();
@@ -303,10 +309,10 @@ pub fn free_space(dir: &Path) -> u64 {
     }
 }
 
-/// Free bytes on the disk holding `dir`, as an unprivileged app may use them (`f_bavail`); the
-/// phone needs this for its 1 GiB spare (MOB-MDL-002). `u64::MAX` if it cannot tell.
+/// As an unprivileged app may use them (`f_bavail`); the phone needs this for its 1 GiB spare
+/// (MOB-MDL-002).
 #[cfg(any(target_os = "linux", target_os = "android"))]
-pub fn free_space(dir: &Path) -> u64 {
+fn free_on_disk(dir: &Path) -> u64 {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return u64::MAX };
     // SAFETY: `path` is NUL-terminated and outlives the call; `stat` is a valid out pointer.
@@ -318,7 +324,7 @@ pub fn free_space(dir: &Path) -> u64 {
 }
 
 #[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
-pub fn free_space(_dir: &Path) -> u64 {
+fn free_on_disk(_dir: &Path) -> u64 {
     u64::MAX
 }
 
@@ -647,6 +653,17 @@ mod tests {
         assert!(std::fs::metadata(part_path(tmp.path(), &e)).unwrap().len() > 0);
         cancel.store(false, Ordering::SeqCst);
         assert_eq!(std::fs::read(run(&e, tmp.path(), &cancel, &mut |_| {}).unwrap()).unwrap(), data);
+    }
+
+    #[test]
+    fn free_space_is_measured_before_the_models_folder_exists() {
+        // user test finding O17: no folder yet (a new install) counted as endless room
+        let tmp = tempfile::tempdir().unwrap();
+        let free = free_space(&tmp.path().join("PLA").join("models"));
+        assert_ne!(free, u64::MAX);
+        let here = free_space(tmp.path());
+        assert!(free.abs_diff(here) < 1 << 30, "the same disk: {free} and {here}");
+        assert!(!tmp.path().join("PLA").exists(), "only looked at");
     }
 
     #[test]
