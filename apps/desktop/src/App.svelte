@@ -16,6 +16,7 @@
   import { ACTIVITY_EVENTS, activityReporter } from "./lib/activity";
   import FileTree from "./lib/FileTree.svelte";
   import CalendarDays from "@lucide/svelte/icons/calendar-days";
+  import { returnFocus, shortcutFor } from "./lib/shortcuts";
   import { followMove, type Folders, type TreeActions } from "./lib/tree";
   import TaskPanel from "./lib/TaskPanel.svelte";
   import Editor from "./lib/Editor.svelte";
@@ -134,7 +135,7 @@
   }
 
   function anyWindowOpen() {
-    return settingsOpen || quickMetric !== null || quickOpen || treeDialog;
+    return settingsOpen || quickMetric !== null || quickOpen || treeDialog || restoreOffer !== null;
   }
 
   function openSearch() {
@@ -196,6 +197,29 @@
     }));
   }
 
+  /** Ctrl+N: the tree's name field, which creates in the selected folder, else the inbox. */
+  async function newNote() {
+    if (wizard || vaultPath === null || anyWindowOpen()) return;
+    leftView = "tree";
+    await tick();
+    document.querySelector<HTMLInputElement>(".tree form input")?.focus();
+  }
+
+  /** Ctrl+T: the task panel, with the cursor in its add field. */
+  async function openTasks() {
+    if (wizard || vaultPath === null || anyWindowOpen()) return;
+    sideTab = "tasks";
+    await tick();
+    document.querySelector<HTMLInputElement>(".side-panel form.add input")?.focus();
+  }
+
+  /** A note chosen in the switcher gets the cursor, not the page. */
+  async function openPicked(path: string) {
+    await openNote(path);
+    await tick();
+    editor?.focus();
+  }
+
   function openSettings() {
     if (wizard || anyWindowOpen()) return; // one window at a time: Esc and Tab belong to it
     settingsOpener = document.activeElement as HTMLElement | null;
@@ -207,8 +231,10 @@
     readSettings();
     void otherDevices.read(); // sync may be on now
     // A language switch re-renders the app, so the element that opened the window may be gone.
-    const back = settingsOpener?.isConnected ? settingsOpener : document.querySelector<HTMLElement>(".status .end button");
-    back?.focus();
+    const back = returnFocus(settingsOpener, document.body);
+    if (back) back.focus();
+    else if (center === "editor" && current) editor?.focus();
+    else document.querySelector<HTMLElement>(".status .end button")?.focus();
   }
 
   // FR-SET-012: the open note is saved before the app re-renders in the new language; if it cannot
@@ -386,7 +412,7 @@
     try {
       const rel = await api.openToday(lang);
       await refresh();
-      await openNote(rel);
+      await openPicked(rel);
     } catch (e) {
       treeFailed(e);
     }
@@ -472,26 +498,17 @@
     // FR-SCH-015: Windows shows it as a notification; the window says it too (architecture review M9)
     const unProblem = api.onBackgroundProblem((message) => (error = failure(message, "background")));
     const shortcut = (e: KeyboardEvent) => {
-      if (e.ctrlKey && e.key === ",") {
-        e.preventDefault();
-        openSettings();
-      } else if (e.ctrlKey && !e.shiftKey && e.key.toLocaleLowerCase("tr") === "o") {
-        e.preventDefault(); // FR-EDT-005
-        openQuickOpen();
-      } else if (e.ctrlKey && e.shiftKey && e.key.toLocaleLowerCase("tr") === "f") {
-        e.preventDefault(); // FR-EDT-014
-        openSearch();
-      } else if (e.ctrlKey && !e.shiftKey && e.key.toLocaleLowerCase("tr") === "k") {
-        e.preventDefault(); // FR-QA-001
-        openAssistant();
-      } else if (e.ctrlKey && e.shiftKey && e.key.toLocaleLowerCase("tr") === "d") {
-        e.preventDefault(); // FR-EDT-015
-        void openToday();
-      } else if (e.ctrlKey && e.shiftKey && e.key.toLocaleLowerCase("tr") === "m") {
-        // by the letter, not the key position: on a Turkish F keyboard M sits elsewhere
-        e.preventDefault(); // FR-MET-003
-        openQuickMetric();
-      }
+      const what = shortcutFor(e);
+      if (!what) return;
+      e.preventDefault();
+      if (what === "settings") openSettings();
+      else if (what === "newNote") void newNote();
+      else if (what === "quickOpen") openQuickOpen(); // FR-EDT-005
+      else if (what === "search") openSearch(); // FR-EDT-014
+      else if (what === "assistant") openAssistant(); // FR-QA-001
+      else if (what === "today") void openToday(); // FR-EDT-015
+      else if (what === "tasks") void openTasks(); // FR-TSK
+      else openQuickMetric(); // FR-MET-003
     };
     window.addEventListener("keydown", shortcut);
     // A file dropped anywhere outside the editor would make the window open it (media review I3).
@@ -611,7 +628,7 @@
         <button role="tab" class="ai" aria-selected={sideTab === "assistant"} class:on={sideTab === "assistant"} title={t("qa.open")} onclick={openAssistant}>
           <Sparkles size={14} strokeWidth={2} aria-hidden="true" /><span class="ai-name">{assistantName || t("qa.title")}</span>
         </button>
-        <button role="tab" aria-selected={sideTab === "tasks"} class:on={sideTab === "tasks"} onclick={() => (sideTab = "tasks")}>{t("links.tab.tasks")}</button>
+        <button role="tab" aria-selected={sideTab === "tasks"} class:on={sideTab === "tasks"} title={t("tasks.open")} onclick={() => (sideTab = "tasks")}>{t("links.tab.tasks")}</button>
         <button role="tab" aria-selected={sideTab === "links"} class:on={sideTab === "links"} onclick={() => (sideTab = "links")}>{t("links.tab.links")}</button>
       </div>
       {#key vaultPath}<!-- another vault: its own history, its own undo -->
@@ -639,7 +656,15 @@
   </div>
 {/if}
 {#if quickOpen && !wizard}
-  <QuickOpen onOpen={(p) => void openNote(p)} onClose={() => (quickOpen = false)} onCancel={() => (switcherOpener?.isConnected ? switcherOpener.focus() : undefined)} />
+  <QuickOpen
+    onOpen={(p) => void openPicked(p)}
+    onClose={() => (quickOpen = false)}
+    onCancel={() => {
+      const back = returnFocus(switcherOpener, document.body);
+      if (back) back.focus();
+      else editor?.focus();
+    }}
+  />
 {/if}
 {#if quickMetric && !wizard}
   <QuickMetric record={quickMetric.record} onClose={closeQuickMetric} onSaved={() => metricsVersion++} />

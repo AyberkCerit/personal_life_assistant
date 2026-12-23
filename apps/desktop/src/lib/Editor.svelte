@@ -234,6 +234,8 @@
       current.dispatch({ selection: { anchor: current.state.doc.length }, scrollIntoView: true });
       current.focus();
     }
+    if (wantsFocus) current.focus();
+    wantsFocus = false;
   }
 
   /** The phone app going to the background: saves what was typed without leaving the note and
@@ -241,6 +243,13 @@
   export async function flush(): Promise<void> {
     if (readOnly) return;
     await session?.hidden();
+  }
+
+  let wantsFocus = false; // asked before the note was read
+  /** The cursor into the text: after Ctrl+O, or when a closed window had nothing to go back to. */
+  export function focus() {
+    if (view) view.focus();
+    else wantsFocus = true;
   }
 
   /** The phone's back closes the line's type menu, as Esc does. */

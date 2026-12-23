@@ -328,7 +328,7 @@
 
 <nav class="tree" aria-label={t("tree.label")}>
   <form onsubmit={(e) => void submit(e)}>
-    <input bind:value={title} placeholder={tf("tree.newNoteIn", { folder: target })} aria-label={tf("tree.newNoteIn", { folder: target })} />
+    <input bind:value={title} title={t("tree.newHint")} placeholder={tf("tree.newNoteIn", { folder: target })} aria-label={tf("tree.newNoteIn", { folder: target })} />
   </form>
   <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
   <ul
