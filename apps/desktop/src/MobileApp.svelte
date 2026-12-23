@@ -830,7 +830,8 @@
 
 <style>
   .phone { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--color-surface-reading); }
-  .banners { flex: none; }
+  /* however many there are and however large the text, half of the screen stays the note's */
+  .banners { flex: none; max-height: 50%; overflow-y: auto; }
   .content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .note, .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
   .panel { padding: var(--space-2); }
