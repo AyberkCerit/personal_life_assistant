@@ -65,6 +65,10 @@ html[data-shell="mobile"] .phone.cramped :is(.topbar, .banners, .sheet, .note > 
 html[data-shell="mobile"] .phone.cramped .today-tasks:not(:focus-within) { display: none; }
 html[data-shell="mobile"] .phone.cramped .cm-content { padding-block: var(--space-1); }
 
+/* on its side the parts above the note can fill the screen: the text keeps a finger's height and the
+   note's column scrolls to it (with the keyboard up, `cramped` clears them away instead) */
+html[data-shell="mobile"] .phone:not(.cramped) .note > .editor { min-height: var(--size-touch); }
+
 /* text links in the shared lists (an AI item's source line, MOB-UI-005), sized for a finger */
 html[data-shell="mobile"] button.link,
 html[data-shell="mobile"] .toast button.report {
