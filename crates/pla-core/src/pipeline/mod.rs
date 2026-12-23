@@ -758,6 +758,21 @@ mod tests {
     }
 
     #[test]
+    fn a_line_about_yesterday_does_not_write_a_workout_twice() {
+        // second review of Task 2, N1: the stored squat moved to yesterday, beside itself
+        let squat = |_: &str| r#"{"items":[{"type":"metric","metric":{"kind":"workout","exercise":"squat","sets":5,"reps":5}}]}"#.to_owned();
+        let mut x = Answering::new(squat);
+        let (tmp, mut conn, _) = extract_note("Squat 5x5 yaptım.", &mut x);
+        let vault = open_vault(tmp.path()).unwrap();
+        write(&vault, "inbox/a.md", "Squat 5x5 yaptım. Dün dinlenmiştim.".as_bytes());
+        enqueue_all(&vault, &conn, at(T1)).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T1)).unwrap();
+        assert_eq!(x.calls.len(), 2);
+        let days: Vec<String> = conn.prepare("SELECT date FROM metric_record").unwrap().query_map([], |r| r.get(0)).unwrap().collect::<Result<_, _>>().unwrap();
+        assert_eq!(days, ["2026-10-06"]);
+    }
+
+    #[test]
     fn a_dismissed_word_that_there_may_be_more_does_not_come_back() {
         // ruling R4: one sentence with more plans than an answer holds
         let five = |_: &str| task_per_line("a işi\nb işi\nc işi\nd işi\ne işi");
