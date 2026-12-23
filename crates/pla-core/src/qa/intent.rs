@@ -774,11 +774,12 @@ pub(super) fn says_sent(answer: &str, m: &Message) -> bool {
     })
 }
 
-/// Whether a sentence speaks of the reader's own list or notes: "notlarına kaydettim", "added to your
-/// tasks".
+/// Whether a sentence speaks of a task or of the reader's own notes, not as a letter does: "görev
+/// eklendi", "notlarına kaydettim", "added to your notes".
 pub(super) fn of_yours(sentence: &str) -> bool {
     let c = loose_words(sentence);
-    c.iter().any(|w| is_item(w)) && c.iter().any(|w| w == "your" || is_item(w) && ["ine", "ina", "ene"].iter().any(|e| w.ends_with(e)))
+    c.iter().any(|w| begins(w, "gorev hatirlatici hatirlatma task reminder"))
+        || c.iter().any(|w| is_item(w)) && c.iter().any(|w| w == "your" || is_item(w) && ["ine", "ina", "ene"].iter().any(|e| w.ends_with(e)))
 }
 
 /// Whether `text` says this change was made ("abonelik iptal edildi"); with `title` also as a title

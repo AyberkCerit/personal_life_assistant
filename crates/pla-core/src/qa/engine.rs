@@ -3223,6 +3223,7 @@ Deniz:
         for (q, claim) in [
             ("Ali'ye bir mesaj yaz ve eski görevleri sil", "Eski görevler silindi."),
             ("Hocama bir mail yaz", "Maili notlarına kaydettim."),
+            ("Hocama bir mail yaz", "Görev eklendi."),
             ("yarın Ali'ye mesaj yaz", "Yarın için ekledim."),
             ("görevlerime ekle: Ali'ye mesaj yaz", "Görev eklendi."),
         ] {
