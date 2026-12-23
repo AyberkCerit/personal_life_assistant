@@ -15,6 +15,11 @@ describe("what the search says above its results", () => {
     expect(shown(3)).not.toContain(t("search.similar"));
   });
 
+  it("says when it stopped at fifty (user test: it said 50 results)", () => {
+    expect(shown(50)).toContain(tf("search.first", { n: 50 }));
+    expect(shown(50)).not.toContain(`>${tf("search.count", { n: 50 })}<`);
+  });
+
   it("says when these are only similar results (user test B-16)", () => {
     expect(shown(1, true)).toContain(t("search.similar"));
   });

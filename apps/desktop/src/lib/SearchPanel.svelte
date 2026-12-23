@@ -10,6 +10,8 @@
   import IconButton from "./ui/IconButton.svelte";
 
   // FR-EDT-012/014/015: full-text search with folder and tag filters, and the tag list.
+  /** The search stops here (links_cmds.rs). */
+  const LIMIT = 50;
   let {
     entries,
     onOpen,
@@ -118,7 +120,7 @@
   </div>
 
   {#if searching}
-    <p class="count" role="status">{hits.length ? tf("search.count", { n: hits.length }) : loading ? "" : t("search.none")}</p>
+    <p class="count" role="status">{hits.length ? tf(hits.length >= LIMIT ? "search.first" : "search.count", { n: hits.length }) : loading ? "" : t("search.none")}</p>
     {#if hits.some((h) => h.similar)}<p class="count" role="status">{t("search.similar")}</p>{/if}
     <ul class="hits">
       {#each hits as h (h.note_path)}
