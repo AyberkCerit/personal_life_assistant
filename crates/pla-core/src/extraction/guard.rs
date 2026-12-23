@@ -403,23 +403,16 @@ fn states_a_year(sentence: &str, section: &str, year: i32) -> bool {
 }
 
 /// Whether the part of `sentence` that holds the day of the month tells of the past: "15 Mart'ta araba
-/// muayenesi vardı, belgeyi bul". The date is then no coming one.
+/// muayenesi vardı, belgeyi bul". The date is then no coming one. Only well-known verbs count, where a
+/// verb stands: "son taksidi", "hindi" and "yurdu" end like one, and a task left in the past is lost.
 fn tells_of_the_past(sentence: &str, day: u32) -> bool {
     const ENGLISH: [&str; 6] = ["was", "were", "had", "did", "went", "ago"];
-    const SHORT: [&str; 4] = ["oldu", "aldi", "etti", "idi"];
-    const NOUNS: [&str; 11] = ["kendi", "şimdi", "efendi", "yardim", "sandik", "kredi", "kaydi", "kaydim", "senedi", "kağidi", "optik"];
-    // the verb ends the clause; -dı after a vowel or a voiced sound, -tı after ç f h k p ş t: "vardı",
-    // "tanıştık", not "testi"
-    let past = |w: &str| {
-        let stem = ["m", "k", "lar", "ler", "niz", "nuz", "nüz"].iter().find_map(|person| w.strip_suffix(person)).unwrap_or(w);
-        let stem = stem.strip_suffix(['i', 'u', 'ü']).unwrap_or_default();
-        stem.strip_suffix('d').is_some_and(|s| s.chars().count() > 1)
-            || stem.strip_suffix('t').is_some_and(|s| s.chars().count() > 1 && s.ends_with(['ç', 'f', 'h', 'k', 'p', 'ş', 't']))
-    };
+    const TURKISH: [&str; 14] =
+        ["vardi", "yoktu", "oldu", "aldi", "etti", "gitti", "geldi", "yapti", "yapildi", "verdi", "girdi", "bitti", "basladi", "tanisti"];
+    let past = |w: &String| TURKISH.iter().any(|verb| w.strip_prefix(verb).is_some_and(|person| ["", "m", "k", "lar", "ler"].contains(&person)));
     clauses(sentence).into_iter().filter(|c| numbers(c).iter().any(|n| n.trunc() == f64::from(day))).any(|c| {
-        let w = crate::index::key_words(c); // ş and s stay apart
-        w.iter().any(|w| ENGLISH.contains(&w.as_str()))
-            || w.last().is_some_and(|w| SHORT.contains(&w.as_str()) || w.chars().count() > 4 && !NOUNS.contains(&w.as_str()) && past(w))
+        let w = words(c);
+        w.last().is_some_and(past) || w.iter().any(|w| ENGLISH.contains(&w.as_str()))
     })
 }
 
@@ -1165,6 +1158,10 @@ Pazartesi dişçi var.";
             ("15 Şubat'ta kredi ödemesi var.", "2026-02-15", "2027-02-15"),
             ("15 Şubat okul kaydı", "2026-02-15", "2027-02-15"),
             ("15 Şubat'ta optik randevusu", "2026-02-15", "2027-02-15"),
+            ("15 Mart araç vergisinin son taksidi", "2026-03-15", "2027-03-15"),
+            ("15 Mart yılbaşı artığı hindi", "2026-03-15", "2027-03-15"),
+            ("15 Mart Ahmet'in yurdu", "2026-03-15", "2027-03-15"),
+            ("15 Mart dolap kilidi", "2026-03-15", "2027-03-15"),
         ] {
             assert_eq!(date(text, written), right, "{text}");
         }
@@ -1175,6 +1172,8 @@ Pazartesi dişçi var.";
             ("15 Mart'ta araba muayenesi vardı, belgeyi bul", "2026-03-15"),
             ("15 Şubat'ta Ali'yle tanıştık", "2026-02-15"),
             ("15 Şubat'ta sınava girdim", "2026-02-15"),
+            ("15 Şubat'ta Ankara'ya gittik, bileti bul", "2026-02-15"),
+            ("15 Şubat'ta kurs başladı", "2026-02-15"),
             ("The exam on February 15 was hard, find the paper", "2026-02-15"),
             ("15 Şubat 2026'da sınav vardı.", "2026-02-15"),
             ("15.02.2026 sınav", "2026-02-15"),
