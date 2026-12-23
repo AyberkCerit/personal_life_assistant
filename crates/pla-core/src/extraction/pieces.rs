@@ -3,7 +3,7 @@
 //! answer is full or cut off is read again in smaller pieces.
 
 use super::guard::{guard, sentences_whole, Source};
-use super::{max_items, parse_extraction, ItemType, RawExtraction, RawItem};
+use super::{max_items, parse_extraction, ItemType, RawExtraction, RawItem, RawWhen};
 use crate::llm::LlmError;
 
 /// How many lines (or sentences, of a block that is one line) go into one piece.
@@ -48,16 +48,14 @@ pub fn extract_block(source: &Source<'_>, ask: &mut dyn FnMut(&str) -> Result<St
             found.add(read(&line.join(joint), source, ask)?.0);
         }
     }
-    // smaller pieces must not cost what the whole block gave
-    let worse = found.extraction.items.len() < whole.extraction.items.len() || found.extraction.items.is_empty() && !found.unreadable.is_empty();
-    Ok(if worse { whole } else { found })
+    Ok(found.not_less_than(whole))
 }
 
 impl Found {
     /// Adds what a piece gave. A task a repeated heading gave again counts once; two lines that say
     /// the same measurement are two (water adds up).
     fn add(&mut self, piece: Found) {
-        let key = |i: &RawItem| (i.title.as_deref().map(crate::index::key), i.when.clone());
+        let key = |i: &RawItem| (title_key(i), i.when.clone());
         let items = &mut self.extraction.items;
         for item in piece.extraction.items {
             if item.kind == ItemType::Metric || !items.iter().any(|i| i.kind != ItemType::Metric && key(i) == key(&item)) {
@@ -66,6 +64,30 @@ impl Found {
         }
         self.unreadable.extend(piece.unreadable);
     }
+
+    /// What the pieces gave, without losing what `whole`, the answer for the whole block, had: the day
+    /// of a task whose own line shows none ("Yarın yapılacaklar" above the list), or items.
+    fn not_less_than(mut self, mut whole: Found) -> Found {
+        let undated = |i: &&mut RawItem| i.kind != ItemType::Metric && i.when.as_ref().is_none_or(|w| *w == RawWhen::default());
+        for dated in whole.extraction.items.iter().filter(|i| i.kind != ItemType::Metric) {
+            if let Some(item) = self.extraction.items.iter_mut().filter(undated).find(|i| title_key(i) == title_key(dated)) {
+                (item.kind, item.when) = (dated.kind, dated.when.clone());
+            }
+        }
+        let (got, had) = (self.extraction.items.len(), whole.extraction.items.len());
+        if got > had || got == had && self.unreadable.is_empty() {
+            return self;
+        }
+        // one unreadable answer is enough to look at in Review
+        if whole.unreadable.is_empty() {
+            whole.unreadable.extend(self.unreadable.into_iter().next());
+        }
+        whole
+    }
+}
+
+fn title_key(item: &RawItem) -> Option<String> {
+    item.title.as_deref().map(|t| crate::index::key(t.trim()))
 }
 
 /// The model's items for `text`, a piece of the block, and whether they are all it had to say: a
@@ -193,6 +215,22 @@ mod tests {
     }
 
     #[test]
+    fn a_day_only_the_whole_block_shows_is_kept() {
+        // "Yarın yapılacaklar" without the colon is not repeated: the whole block's answer dated its
+        // first five, and the pieces must not take that away
+        let (found, _) = read_with(&format!("Yarın yapılacaklar\n{}", numbered(7)), &|text| {
+            let tomorrow = text.starts_with("Yarın");
+            let lines = text.lines().filter(|l| !l.starts_with("Yarın")).take(max_items());
+            let items: Vec<_> = lines
+                .map(|l| serde_json::json!({ "type": "task", "title": l, "when": if tomorrow { serde_json::json!({ "day_offset": 1 }) } else { serde_json::json!({}) } }))
+                .collect();
+            serde_json::json!({ "items": items }).to_string()
+        });
+        let days: Vec<_> = found.extraction.items.iter().map(|i| i.when.as_ref().and_then(|w| w.day_offset)).collect();
+        assert_eq!(days, [Some(1), Some(1), Some(1), Some(1), Some(1), None, None]);
+    }
+
+    #[test]
     fn a_piece_that_is_still_full_is_asked_for_line_by_line() {
         // two tasks a line: four lines hold eight, and an answer five
         let two = |text: &str| {
@@ -245,5 +283,7 @@ mod tests {
         assert_eq!(found.unreadable.len(), 1, "the block once, not every line of it");
         let (found, _) = read_with(&numbered(6), &|text| if text.contains("İş 3") { "{".into() } else { tasks(text) });
         assert_eq!((found.extraction.items.len(), found.unreadable.len()), (5, 1));
+        let (found, _) = read_with(&numbered(6), &|text| if text.lines().count() < 5 { "{".into() } else { tasks(text) });
+        assert_eq!((found.extraction.items.len(), found.unreadable.len()), (5, 1), "the block's five, and a word that there is more");
     }
 }
