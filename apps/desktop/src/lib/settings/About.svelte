@@ -5,10 +5,16 @@
   import Logo from "../ui/Logo.svelte";
 
   // FR-SET-017: version, active model, bundled components and their licences.
+  // On the phone also where the data stays (MOB-PRV-002; the policy's link comes once it is published).
+  let { phone = false }: { phone?: boolean } = $props();
   let about = $state<About | null>(null);
   onMount(() => void api.aboutInfo().then((a) => (about = a)));
 </script>
 
+{#if phone}
+  <h4>{t("settings.section.privacy")}</h4>
+  <p class="privacy">{t("settings.about.privacy.phone")}</p>
+{/if}
 {#if about}
   <div class="head">
     <Logo size={40} />
@@ -38,5 +44,6 @@
   td { padding: var(--space-1) 0; border-bottom: 1px solid var(--color-border); }
   td:last-child { color: var(--color-text-muted); text-align: right; }
   a { color: var(--color-link); }
+  .privacy { margin: 0 0 var(--space-3); font-size: var(--text-md); }
   .hint { margin: var(--space-2) 0 0; color: var(--color-text-muted); font-size: var(--text-sm); }
 </style>

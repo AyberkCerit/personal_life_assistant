@@ -595,7 +595,8 @@
         const rel = template === null ? await api.createNote(folder, title) : await api.createNoteIn(folder, title, template);
         error = null;
         await refresh();
-        await openNote(rel);
+        // a new note is made to be written in: the cursor at its end, the keyboard up (user test O16)
+        if (await navigate(() => nav.push(rel, null))) atEnd = true;
       } catch (e) {
         error = failure(e, "tree");
       }

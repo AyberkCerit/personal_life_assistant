@@ -6,7 +6,7 @@
   import type { TreeEntry } from "./api";
   import { t, tf, type Key } from "./i18n";
   import { noteName } from "./links";
-  import { ancestors, moveTargets, openAfterMove, parentOf, systemFolder, visibleEntries, type Folders, type TreeActions } from "./tree";
+  import { ancestors, menuPlace, moveTargets, openAfterMove, parentOf, systemFolder, visibleEntries, type Folders, type TreeActions } from "./tree";
   import Button from "./ui/Button.svelte";
   import Icon from "./ui/Icon.svelte";
 
@@ -53,6 +53,7 @@
   let dragging = $state<string | null>(null);
   let dropOn = $state<string | null>(null);
   let list: HTMLUListElement | undefined = $state();
+  let menuEl: HTMLDivElement | undefined = $state();
 
   const byPath = $derived(new Map(entries.map((e) => [e.path, e])));
 
@@ -126,6 +127,15 @@
   $effect(() => {
     windowOpen = dialog !== null;
     menuOpen = menu !== null;
+  });
+
+  // a menu asked for near the right or bottom edge is moved back onto the screen (measured once drawn)
+  $effect(() => {
+    if (!menu || !menuEl) return;
+    const { width, height } = menuEl.getBoundingClientRect();
+    const at = menuPlace(menu, { width, height }, { width: window.innerWidth, height: window.innerHeight });
+    menuEl.style.left = `${at.x}px`;
+    menuEl.style.top = `${at.y}px`;
   });
 
   /** The phone's back: closes the dialog or the menu, as Esc does. */
@@ -415,6 +425,7 @@
   <!-- svelte-ignore a11y_click_events_have_key_events -->
   <div
     class="tree-menu"
+    bind:this={menuEl}
     role="menu"
     tabindex="-1"
     aria-label={tf("tree.menu.label", { name: entry ? entry.name : t("tree.move.root") })}
@@ -513,7 +524,7 @@
     border-radius: var(--radius-md); padding: 2px var(--space-2);
   }
   .tree-menu {
-    position: fixed; z-index: 45; min-width: 12rem; padding: var(--space-1); display: flex; flex-direction: column;
+    position: fixed; z-index: 45; width: max-content; min-width: 12rem; padding: var(--space-1); display: flex; flex-direction: column;
     background: var(--color-surface-raised); border: 1px solid var(--color-border); border-radius: var(--radius-md); box-shadow: var(--shadow-raised);
   }
   .tree-menu button {

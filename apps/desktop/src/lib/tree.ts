@@ -69,3 +69,13 @@ export interface TreeActions {
   linkCount: (path: string) => Promise<number>;
   templates: () => Promise<string[]>;
 }
+
+/** Where a menu asked for at `at` opens so that all of it is on the screen (user test O16). */
+export function menuPlace(
+  at: { x: number; y: number },
+  menu: { width: number; height: number },
+  view: { width: number; height: number },
+): { x: number; y: number } {
+  const fit = (from: number, size: number, room: number) => Math.max(0, Math.min(from, room - size));
+  return { x: fit(at.x, menu.width, view.width), y: fit(at.y, menu.height, view.height) };
+}

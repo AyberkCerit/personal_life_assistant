@@ -122,7 +122,7 @@
       {:else if section === "scheduler"}<Scheduler />
       {:else if section === "notifications"}<Notifications />
       {:else if section === "privacy"}<Privacy {onBeforeRestore} />
-      {:else}<About />{/if}
+      {:else}<About {phone} />{/if}
     </div>
   </div>
 </div>
