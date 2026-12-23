@@ -418,17 +418,30 @@ pub(super) fn wants_to_keep(c: &[String], i: usize) -> bool {
 }
 
 /// Whether the word at `i` asks to be shown or told something ("tamamlanan görevleri göster",
-/// "haftanın özetini hazırla", "summarize my notes"): it is about data, nothing is to be done.
+/// "haftanın özetini hazırla", "toplantı notlarını oku", "summarize my notes"): it is about data,
+/// nothing is to be done.
 fn wants_to_see(c: &[String], i: usize) -> bool {
     let turkish = |stems: &str| stems.split(' ').any(|s| in_turkish(c, i, s, Act::Add) == Some(Form::Asks));
     let english = |verbs: &str| one_of(&c[i], verbs) && asked_in_english(c, i, true);
     let summary = c.iter().any(|w| begins(w, "ozet summary overview"));
-    turkish("goster listele sirala ozetle anlat acikla soyle")
+    let at = |i: usize| c.get(i).map_or("", String::as_str);
+    let planned = c.iter().any(|w| begins(w, "yarin aksam sabah haftaya pazar sali carsamba persembe cuma") || one_of(w, "tomorrow tonight later"));
+    // what PLA keeps is looked up; "yarın ders notlarını oku" and "kitap oku" are things to do
+    let kept = !planned && c.iter().any(|w| is_item(w));
+    // "notunu aç", but not "yeni bir not aç"
+    let named =
+        i > 0 && begins(at(i - 1), "not liste kay") && (at(i - 1) == "notu" || ["ni", "nu", "mi", "mu", "yi", "yu"].iter().any(|e| at(i - 1).ends_with(e)));
+    kept && (turkish("oku bul getir") || named && turkish("ac") || english("read"))
+        || kept && (english("open") && one_of(at(i + 1), "my the this that up") || english("look") && one_of(at(i + 1), "up at for through"))
+        || !planned && turkish("bahset")
+        || english("read") && at(i + 1) == "me"
+        || c[i] == "remind" && at(i + 1) == "me" && one_of(at(i + 2), "what which who where how why")
+        || turkish("goster listele sirala ozetle anlat acikla soyle")
         || english("show list find summarize summarise describe explain")
         || turkish("hazirla cikar olustur yaz ver yap") && summary
         || turkish("hazirla cikar ver") && c.iter().any(|w| w == "bana")
         || english("make write give prepare create") && summary
-        || english("tell give") && c.get(i + 1).is_some_and(|w| w == "me")
+        || english("tell give") && at(i + 1) == "me"
 }
 
 /// Whether the delete verb at `i` has something PLA keeps as its object, by name or by a pronoun.

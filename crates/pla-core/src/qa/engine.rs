@@ -879,7 +879,8 @@ fn false_claim<'t>(text: &'t str, m: &Message, turns: &[Turn], env: &ToolEnv<'_>
         let asked = m.says(c.act);
         let question = m.kind == Kind::Question && !asked;
         // a bare noun may be a request in words not known here ("wipe my tasks")
-        let in_notes = (question || about_data && !asked && !c.item) && intent::mentions(notes, c.act, false);
+        let told_there = question || !asked && !c.item && (about_data || quotes(c, notes));
+        let in_notes = told_there && intent::mentions(notes, c.act, false);
         match c.act {
             // a note's own "tamamladım"
             _ if c.form == Form::Own => about_data && !asked && (intent::asks_about_own_past(m.text) || words(notes).contains(&c.word)),
@@ -894,6 +895,16 @@ fn false_claim<'t>(text: &'t str, m: &Message, turns: &[Turn], env: &ToolEnv<'_>
         }
     };
     intent::claims(text, m).into_iter().find(|c| !made(c) && (m.asks(c.act) || !told(c) && !read(c)))
+}
+
+/// Whether a claim has its words from what the model read ("Wifi şifresi 12 Eylül'de güncellendi"): most
+/// of them stand there. "Yarın için eklendi." and "Toplantı eklendi." have too few of their own.
+fn quotes(c: &Claim, notes: &str) -> bool {
+    let words = crate::index::loose_words;
+    let there = words(notes);
+    let own: Vec<String> =
+        words(c.sentence).into_iter().filter(|w| w.len() >= 4 && *w != c.word && !one_of(w, "bugun yarin today tomorrow icin edildi")).collect();
+    own.len() > 1 && own.iter().filter(|w| there.iter().any(|t| tools::same_word(w, t))).count() * 2 > own.len()
 }
 
 /// The tasks the queries of this question found: title, and whether it is done.
@@ -3089,6 +3100,59 @@ Deniz:
             ("Rapor yaz | Süt al", "rapor bitti", "Rapor yaz"),
         ] {
             assert_eq!(completed_by(q, &each(open).collect::<Vec<_>>()), [done], "{q}");
+        }
+    }
+
+    #[test]
+    fn what_a_note_says_is_shown_also_when_nothing_was_asked() {
+        // final review of the user test fixes, I4: only a question could be answered from a note that
+        // says something was cancelled, updated, finished or added
+        let e = env();
+        for (path, text) in [
+            ("notes/Wifi.md", "# Wifi\n\nWifi şifresi 12 Eylül'de güncellendi: 1234."),
+            ("notes/Toplanti.md", "# Toplantı\n\nToplantı kararları: sunum iptal edildi, bütçe raporu tamamlandı, yeni kalem bütçeye eklendi."),
+            ("notes/Kek.md", "# Kek tarifi\n\nKek tarifine tarçın eklendi, şeker çıkarıldı."),
+            ("notes/Meeting.md", "# Meeting\n\nIn the meeting we decided: the launch was cancelled, the budget was updated."),
+        ] {
+            crate::index::index_note(&e.cache, path, text, 0, 1).unwrap();
+        }
+        open_task(&e, "Fatura öde", "2026-10-06");
+        let said = |q: &str, answer: &str| ask(&e, &mut scripted(&[], answer), q, &[], &Persona::default()).text;
+        for (q, answer) in [
+            ("Toplantı notlarını oku", "Sunum iptal edildi, bütçe raporu tamamlandı."),
+            ("Toplantı notunu aç", "Sunum iptal edildi, bütçe raporu tamamlandı."),
+            ("Kek tarifimi bul", "Kek tarifine tarçın eklendi."),
+            ("Toplantıdan bahset", "Toplantıda sunum iptal edildi, bütçeye yeni kalem eklendi."),
+            ("Toplantıda alınan kararları hatırlat", "Toplantıda sunum iptal edildi, bütçe raporu tamamlandı."),
+            ("Wifi şifresi lazım", "Wifi şifresi 12 Eylül'de güncellendi: 1234."),
+            ("Read me the meeting note", "The launch was cancelled and the budget was updated."),
+            ("Look up my meeting note", "The launch was cancelled and the budget was updated."),
+            ("Remind me what we decided in the meeting", "The launch was cancelled and the budget was updated."),
+        ] {
+            let text = said(q, answer);
+            assert!(text.starts_with(answer), "{q} → {text}");
+        }
+        assert_eq!(said("Toplantı notlarını oku", "Sunum iptal edildi."), "Sunum iptal edildi.", "a lookup changes nothing, nobody has to say so");
+        // a claim about what the message asks for, or in words the note does not have
+        for (q, answer) in [
+            ("Toplantı görevini iptal et", "Toplantı iptal edildi."),
+            ("Toplantı notunu güncelle", "Toplantı notu güncellendi."),
+            ("Yarın toplantı var", "Toplantı görevin eklendi."),
+            ("Yarın toplantı var", "Yarın için eklendi."),
+            ("Yarın toplantı var", "Toplantı eklendi."),
+            ("nuke my meeting tasks", "Your tasks were cancelled."),
+            ("toplantı notunu oku ve görevlerimi sil", "Görevlerin silindi."),
+            ("Toplantı notlarını oku", "Toplantı notunu sildim."),
+        ] {
+            let text = said(q, answer);
+            assert!(!text.contains(answer), "{q} → {text}");
+        }
+    }
+
+    #[test]
+    fn a_plan_to_read_or_find_something_is_no_question() {
+        for q in each("yarın ders notlarını oku | kitap oku | anahtarı bul | yeni bir not aç | read a book | open a bank account | check the oven") {
+            assert_ne!(Message::read(q).kind, Kind::Question, "{q}");
         }
     }
 
