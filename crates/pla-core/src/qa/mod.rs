@@ -4,6 +4,7 @@
 pub mod context;
 pub mod engine;
 pub mod examples;
+mod intent;
 pub mod lang;
 pub mod tools;
 

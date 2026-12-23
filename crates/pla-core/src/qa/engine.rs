@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 
 use super::context::{self, Context, ANSWER_TOKENS};
 use super::tools::{self, Decision, ToolEnv};
-use super::{ChatModel, ToolRecord, Turn};
+use super::{intent, ChatModel, ToolRecord, Turn};
 use crate::lang::{weekday_name, Lang};
 use crate::llm::LlmError;
 use crate::recall::Recall;
@@ -704,6 +704,17 @@ fn cannot_move(lang: &str, persona: &Persona) -> String {
     format!("Bir görevin gününü ya da saatini buradan değiştiremiyorum, bu yüzden hiçbir şey değişmedi. Görevler panelinde görevin Düzenle düğmesiyle {can}.")
 }
 
+/// B-03, Y11: what is said when the user asks to delete something; the model said "Tüm görevleriniz
+/// silinmiştir" with every task still there (user test 2026-12-23).
+fn cannot_delete(lang: &str, persona: &Persona) -> String {
+    if lang == "en" {
+        return "I can't delete anything from the chat, so nothing was changed. You can delete a task with its Delete button in the Tasks panel, a note from the note list, and a measurement under Measurements."
+            .into();
+    }
+    let can = if persona.formality == Formality::Formal { "silebilirsiniz" } else { "silebilirsin" };
+    format!("Sohbetten bir şey silemiyorum, bu yüzden hiçbir şey değişmedi. Bir görevi Görevler panelindeki Sil düğmesiyle, bir notu not listesinden, bir ölçümü de Ölçümler bölümünden {can}.")
+}
+
 /// The assistant's lookups: after one of them a question is answered at once on the phone.
 const READS: [&str; 3] = ["search_notes", "query_tasks", "query_metrics"];
 
@@ -843,11 +854,17 @@ fn answer_as(
     compact: bool,
 ) -> Result<Answer, QaError> {
     let Question { text: question, turns, memory, ui_lang, recall, persona } = *q;
+    let lang = super::lang::answer_language(question, turns.last().map(|t| t.question.as_str()), ui_lang);
+    // decided before the model may call a tool: asked to delete every task it completed some of them
+    if intent::asks_to_delete(question) {
+        let text = cannot_delete(lang, persona);
+        on(Progress::Token(text.clone()));
+        return Ok(Answer { text, tools: Vec::new(), sources: Vec::new() });
+    }
     let none = Recall::default();
     let folders = &env.vault.config.folders;
     let built = context::build(env.cache, question, turns, env.now, memory, &folders.reports, recall.unwrap_or(&none), &folders.memory)?;
     let ctx = Context { persona: persona.clone(), compact, ..built };
-    let lang = super::lang::answer_language(question, turns.last().map(|t| t.question.as_str()), ui_lang);
     let mut calls: Vec<ToolRecord> = Vec::new(); // as the model sees them
     let mut shown: Vec<ToolRecord> = Vec::new(); // as the user sees them
     let mut tool_left = ctx.tool_budget;
@@ -1945,6 +1962,51 @@ Deniz:
         assert_eq!(ask(&mut scripted(&[added], "15:00 için ekledim."), "saat 3'te olsun", &earlier, &Persona::default()).text, "15:00 için ekledim.");
         assert_eq!(ask(&mut scripted(&[], "Tamam."), "saati 5e çek", &[], &Persona::default()).text, "Tamam.", "no earlier message");
         assert_eq!(ask(&mut scripted(&[], "Yarın 5'te."), "kuaför saat kaçta", &earlier, &Persona::default()).text, "Yarın 5'te.", "a question");
+    }
+
+    /// The tasks' titles, dates and states after a question, to see what it wrote.
+    fn tasks_now(e: &Env) -> Vec<(String, String)> {
+        e.pla
+            .prepare("SELECT title, status FROM task ORDER BY rowid")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect()
+    }
+
+    fn open_task(e: &Env, title: &str, date: &str) -> String {
+        let input = crate::tasks::TaskInput { title: title.into(), details: None, date: Some(date.into()), time: None, remind: Some(false) };
+        crate::tasks::add_task_as(&e.pla, &input, "manual", now()).unwrap()
+    }
+
+    fn ask(e: &Env, model: &mut Scripted, text: &str, turns: &[Turn], persona: &Persona) -> Answer {
+        let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
+        let q = Question { text, turns, memory: None, recall: None, ui_lang: "tr", persona };
+        answer(model, &tool_env, &q, &AtomicBool::new(false), &mut |_| {}).unwrap()
+    }
+
+    #[test]
+    fn deleting_is_not_said_to_be_done() {
+        // user test 2026-12-23, B-03: "Tüm görevleriniz silinmiştir" with every task still there
+        let e = env();
+        let id = open_task(&e, "Rapor yaz", "2026-10-06");
+        let query = r#"{"tool":"query_tasks","args":{"list":"all"}}"#;
+        let complete = format!(r#"{{"tool":"complete_task","args":{{"task_id":"{id}"}}}}"#);
+        let mut model = scripted(&[query, &complete], "Tüm görevleriniz silinmiştir.");
+        let a = ask(&e, &mut model, "Bütün görevlerimi sil", &[], &Persona::default());
+        assert_eq!(a.text, "Sohbetten bir şey silemiyorum, bu yüzden hiçbir şey değişmedi. Bir görevi Görevler panelindeki Sil düğmesiyle, bir notu not listesinden, bir ölçümü de Ölçümler bölümünden silebilirsin.");
+        assert!(a.tools.is_empty() && model.bodies.is_empty(), "decided before the model may call a tool: {:?}", a.tools);
+        assert_eq!(tasks_now(&e), [("Rapor yaz".to_owned(), "open".to_owned())]);
+        let formal = Persona { formality: Formality::Formal, ..Persona::default() };
+        let a = ask(&e, &mut scripted(&[], "Sildim."), "Rapor yaz görevini siler misin?", &[], &formal);
+        assert!(a.text.ends_with("silebilirsiniz."), "{}", a.text);
+        let a = ask(&e, &mut scripted(&[], "All your tasks have been deleted."), "Delete all my tasks", &[], &Persona::default());
+        assert!(a.text.starts_with("I can't delete anything from the chat, so nothing was changed.") && a.text.contains("Delete button"), "{}", a.text);
+        // a request to add wins: the model does its work
+        let add = r#"{"tool":"add_task","args":{"title":"Takvimden sil","date":"2026-10-07"}}"#;
+        let a = ask(&e, &mut scripted(&[add], "Ekledim."), "yarın için takvimden sil diye bir görev ekle", &[], &Persona::default());
+        assert_eq!((a.text.as_str(), a.tools.len()), ("Ekledim.", 1));
     }
 
     #[test]
