@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.util.Log
 import dev.ayberkcerit.pla.Headless
 import dev.ayberkcerit.pla.widget.TodayWidget
@@ -24,12 +25,20 @@ object AlarmScheduler {
   const val DAY_CHANGE = "dev.ayberkcerit.pla.DAY_CHANGE"
 
   /**
-   * Asks PLA for the coming reminders (rolling today's routines first) and sets both alarms, with
-   * reminder times read as wall-clock times in `zone`. Then the Today widget is drawn again: this
-   * runs when PLA leaves the front, a reminder was shown or answered, the day changed and after a
-   * boot (MOB-WDG-003).
+   * Sets both alarms again, with reminder times read as wall-clock times in `zone`, then draws the
+   * Today widget: this runs when PLA leaves the front, a reminder was shown or answered, the day
+   * changed and after a boot (MOB-WDG-003). A failure with the alarms does not cost the drawing.
    */
   fun rearm(context: Context, zone: ZoneId = ZoneId.systemDefault()) {
+    try {
+      setAlarms(context, zone)
+    } finally {
+      TodayWidget.refresh(context)
+    }
+  }
+
+  /** Asks PLA for the coming reminders (rolling today's routines first) and sets both alarms. */
+  private fun setAlarms(context: Context, zone: ZoneId) {
     val answer = JSONObject(Headless.nextAlarms(Headless.dataDir(context), AlarmPlan.HORIZON_MINUTES))
     val alarms = answer.optJSONArray("ok")
     if (alarms == null) {
@@ -41,7 +50,7 @@ object AlarmScheduler {
       PlannedAlarm(a.getString("task_id"), a.getString("at"), a.getString("title"))
     }
     val manager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
-    val mode = AlarmPlan.mode(manager.canScheduleExactAlarms())
+    val mode = AlarmPlan.mode(AlarmPlan.canExact(Build.VERSION.SDK_INT) { manager.canScheduleExactAlarms() })
     val reminder = pending(context, REMINDER_REQUEST, Intent(context, ReminderReceiver::class.java))
     when (val at = AlarmPlan.next(planned, zone)) {
       null -> manager.cancel(reminder)
@@ -49,7 +58,6 @@ object AlarmScheduler {
     }
     val dayChange = pending(context, DAY_CHANGE_REQUEST, Intent(context, RescheduleReceiver::class.java).setAction(DAY_CHANGE))
     manager.setWindow(AlarmManager.RTC_WAKEUP, AlarmPlan.nextDayChange(ZonedDateTime.now(zone)), AlarmPlan.WINDOW_MILLIS, dayChange)
-    TodayWidget.refresh(context)
   }
 
   private fun set(manager: AlarmManager, mode: AlarmMode, at: Long, intent: PendingIntent) {
