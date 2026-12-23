@@ -628,11 +628,12 @@
         error = info.error ? failure(info.error) : null;
         vaultInAppData = info.vault_in_app_data;
         restoreOffer = info.restore_offer;
-        vaultPath = info.vault_path;
         inbox = info.inbox ?? "inbox";
         folders = info.folders;
+        // asked before `vaultPath` is set: coming to the front meanwhile would read the vault
+        lostVault = await lostAtStart(info.vault_path, api.mobileStorageLost);
+        vaultPath = info.vault_path;
         if (vaultPath) {
-          lostVault = await lostAtStart(vaultPath, api.mobileStorageLost);
           void readStorageMode();
           void readAssistant();
           // with the storage lost the screen says so, and what reads the vault waits for `regrant`
