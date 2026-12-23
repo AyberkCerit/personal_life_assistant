@@ -1,217 +1,393 @@
-//! What a message asks for and what an answer claims, read from the words alone, in Turkish and
-//! English: the checks around the small model that keep it from doing what nobody asked and from
-//! saying what it did not do (user test 2026-12-23). They are narrow on purpose: when a sentence is
-//! not clearly one of these, the model decides as before.
+//! What a message is and what an answer claims, read from the words alone, in Turkish and English:
+//! the checks around the small model that keep it from doing what nobody asked and from saying what
+//! it did not do (user test 2026-12-23). `Message::read` decides once what the message is; every
+//! check asks it. Narrow on purpose: when a sentence is not clearly one of these, the model decides.
 
 use chrono::{Datelike, Duration, NaiveDate};
 
-use super::engine::asks;
 use crate::index::loose_words;
+
+/// Whether `w` is one of the words of `list`.
+pub(super) fn one_of(w: &str, list: &str) -> bool {
+    list.split(' ').any(|x| x == w)
+}
+
+/// Whether `w` begins like one of the words of `list`.
+fn begins(w: &str, list: &str) -> bool {
+    list.split(' ').any(|x| w.starts_with(x))
+}
 
 /// The words of each clause, folded without Turkish letters ("Görevlerimi, sil" typed any way). The
 /// object and the verb of a request stand in one clause; "ve"/"and" starts another ("görevlerimi
 /// planla ve odamı temizle" deletes nothing).
 fn clauses(text: &str) -> Vec<Vec<String>> {
-    text.split([',', ';', '.', ':', '!', '?', '(', ')', '\n'])
-        .flat_map(|part| loose_words(part).split(|w| w == "ve" || w == "and").map(<[String]>::to_vec).collect::<Vec<_>>())
-        .filter(|c| !c.is_empty())
-        .collect()
-}
-
-/// One of the given words.
-fn one_of(w: &str, list: &[&str]) -> bool {
-    list.contains(&w)
+    let mut out = vec![Vec::new()];
+    for part in text.split([',', ';', '.', ':', '!', '?', '(', ')', '\n']) {
+        out.push(Vec::new());
+        for w in loose_words(part) {
+            let clause = out.last_mut().expect("one is there");
+            // the "ve" of "I've" joins nothing
+            if w == "and" || w == "ve" && !clause.last().is_some_and(|p: &String| one_of(p, "i we you they")) {
+                out.push(Vec::new());
+            } else {
+                clause.push(w);
+            }
+        }
+    }
+    out.retain(|c| !c.is_empty());
+    out
 }
 
 /// Whether a (folded) word names something PLA keeps: a task, a reminder, a note, a record, a
 /// measurement or a list of them. A bare "not" is left out: it is also "not al".
 pub(super) fn is_item(w: &str) -> bool {
-    let starts = |stems: &[&str]| stems.iter().any(|s| w.starts_with(s));
-    (starts(&["gorev", "hatirlatici", "hatirlatma", "alarm", "olcum", "notlar", "kayit", "liste"]) && !starts(&["gorevli", "gorevlen", "kayitli", "listele"]))
-        || one_of(w, &["notu", "notum", "notumu", "notun", "notunu", "kaydi", "kaydimi", "kaydini"])
-        || one_of(
-            w,
-            &["task", "tasks", "reminder", "reminders", "note", "notes", "record", "records", "measurement", "measurements", "todo", "todos", "list", "alarms"],
-        )
+    begins(w, "gorev hatirlatici hatirlatma alarm olcum notlar kayit liste") && !begins(w, "gorevli gorevlen kayitli listele")
+        || one_of(w, "notu notum notumu notun notunu kaydi kaydimi kaydini task tasks reminder reminders note notes record records")
+        || one_of(w, "measurement measurements todo todos list alarms")
 }
 
-/// The forms of a Turkish verb that ask for it: the imperative ("sil", "silin"), what "misin" makes a
-/// request ("siler misin") and what "istiyorum" does ("silmek istiyorum"). A report ("sildim"), a
-/// participle ("silinen") and a plan ("silmem lazım") are other words.
-struct Verb {
-    now: &'static [&'static str],
-    could: &'static [&'static str],
-    wish: &'static [&'static str],
+/// One thing PLA keeps. Right after a verb it makes the verb a title: "Evi temizle görevi".
+fn is_one_item(w: &str) -> bool {
+    let end = w.strip_prefix("alarm").unwrap_or(w);
+    is_item(w) && !end.contains("ler") && !end.contains("lar") && !begins(w, "liste") && !w.ends_with('s')
 }
 
-const DELETE: [Verb; 3] = [
-    Verb { now: &["sil", "silin", "siliniz", "silsene", "silelim", "silinsin"], could: &["siler", "silebilir"], wish: &["silmek", "silmeni", "silmenizi"] },
-    Verb {
-        now: &["kaldir", "kaldirin", "kaldiriniz", "kaldirsana", "kaldiralim", "kaldirilsin"],
-        could: &["kaldirir", "kaldirabilir"],
-        wish: &["kaldirmak", "kaldirmani", "kaldirmanizi"],
-    },
-    Verb {
-        now: &["temizle", "temizleyin", "temizlesene", "temizleyelim", "temizlensin"],
-        could: &["temizler", "temizleyebilir"],
-        wish: &["temizlemek", "temizlemeni", "temizlemenizi"],
-    },
+/// A change to what PLA keeps.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Act {
+    Add,
+    Complete,
+    Delete,
+    Change,
+}
+
+/// How a verb stands in its clause. A participle ("silinen"), a plan ("silmem lazım"), the opposite
+/// ("silme") and a title ("sil görevi") are none of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Form {
+    /// "sil", "siler misin", "silsen olur mu", "please delete"
+    Asks,
+    /// "sildim", "I deleted"
+    Own,
+    /// "sildin", "you deleted"
+    You,
+    /// "silindi", "silinmiştir", "was deleted"
+    Passive,
+}
+
+/// The verbs of each change: Turkish stems, after "+" those that need the word before it, and
+/// English pairs of base and past.
+const VERBS: [(Act, &str, &str); 4] = [
+    (
+        Act::Add,
+        "ekle kaydet kayded olustur kur planla ayarla not+al not+et not+ed not+dus not+tut",
+        "add/added save/saved record/recorded log/logged note/noted create/created schedule/scheduled set/set",
+    ),
+    (Act::Complete, "tamamla bitir bit hallet halled isaretle kapat", "complete/completed finish/finished mark/marked mark/done tick/ticked check/checked"),
+    (
+        Act::Delete,
+        "sil kaldir temizle cikar iptal+et iptal+ed iptal+ol",
+        "delete/deleted remove/removed clear/cleared erase/erased cancel/cancelled cancel/canceled",
+    ),
+    (Act::Change, "guncelle degistir ertele", "update/updated change/changed move/moved reschedule/rescheduled"),
 ];
 
-/// "et", after "iptal".
-const DO: Verb =
-    Verb { now: &["et", "edin", "ediniz", "etsene", "edelim", "edilsin", "olsun"], could: &["eder", "edebilir"], wish: &["etmek", "etmeni", "etmenizi"] };
+/// Verbs that are said of the world as well ("toplantı iptal edildi", "sunum tamamlandı"): their
+/// passive is about PLA only beside something it keeps.
+const OF_THE_WORLD: &str = "olustur kur planla ayarla tamamla bitir bit hallet halled kapat kaldir temizle cikar iptal+et iptal+ed iptal+ol degistir ertele \
+                            create schedule set complete finish check clear cancel change move";
 
-impl Verb {
-    /// Whether the word at `i` asks for this verb. "Sil düğmesi" and "sil diye" only name it.
-    fn asked(&self, c: &[String], i: usize) -> bool {
-        let next = c.get(i + 1).map_or("", String::as_str);
-        let named = ["diye", "dugme", "buton", "tus", "dedi", "deme"].iter().any(|n| next.starts_with(n));
-        one_of(&c[i], self.now) && !named
-            || one_of(&c[i], self.could) && one_of(next, &["misin", "misiniz"])
-            || one_of(&c[i], self.wish) && one_of(next, &["istiyorum", "isterim"])
+/// The change the word at `i` speaks of, its verb and how it stands.
+fn verb(c: &[String], i: usize) -> Option<(Act, &'static str, Form)> {
+    VERBS.iter().find_map(|&(act, turkish, english)| {
+        let turkish = turkish.split(' ').find_map(|verb| {
+            let (before, stem) = verb.split_once('+').unwrap_or(("", verb));
+            let there = before.is_empty() || i > 0 && c[i - 1] == before;
+            // "listeden çıkar"; "özet çıkar" and "sonuç çıkardım" take nothing away
+            let off = stem != "cikar" || c[..i].iter().any(|w| begins(w, "liste gorev hatirlatici takvim") && (w.ends_with("den") || w.ends_with("dan")));
+            let form = if there && off { in_turkish(c, i, stem, act) } else { None };
+            form.map(|f| (act, verb, f))
+        });
+        turkish.or_else(|| {
+            english.split(' ').find_map(|pair| {
+                let (base, past) = pair.split_once('/')?;
+                in_english(c, i, base, past, act).map(|f| (act, base, f))
+            })
+        })
+    })
+}
+
+/// The form of the Turkish verb `stem` at `i`, by its ending and the word after it. "-miş" alone is
+/// hearsay. A wish of one's own ("bitirmek istiyorum") is a plan when it is about finishing.
+fn in_turkish(c: &[String], i: usize, stem: &str, act: Act) -> Option<Form> {
+    // one spelling for the endings vowel harmony makes: "silebilir", "kaldırabilir"
+    let end = c[i].strip_prefix(stem)?.replace('a', "e").replace('u', "i");
+    let end = end.strip_prefix('y').unwrap_or(&end);
+    let next = c.get(i + 1).map_or("", String::as_str);
+    if one_of(stem, "bit ol") {
+        return one_of(end, "di ti").then_some(Form::Passive); // "bitti", "iptal oldu"
+    }
+    let named = begins(next, "diye dugme buton tus dedi") || is_one_item(next);
+    let asks = match end {
+        "" | "in" | "iniz" | "sene" | "senize" | "iver" | "elim" | "insin" | "ilsin" | "nsin" => !named,
+        "r" | "er" | "ir" | "ebilir" | "ebiliyor" => one_of(next, "misin misiniz miyiz musun musunuz muyuz"),
+        "men" | "meniz" => next == "mumkun",
+        "sen" | "seniz" => next == "olur",
+        "meni" | "menizi" => one_of(next, "istiyorum isterim rica"),
+        "mek" => act != Act::Complete && one_of(next, "istiyorum isterim"),
+        _ => false,
+    };
+    let passive = ["in", "il", "n"].iter().find_map(|p| end.strip_prefix(p)).is_some_and(|e| one_of(e, "di mistir"));
+    match end {
+        _ if asks => Some(Form::Asks),
+        _ if passive => Some(Form::Passive),
+        "dim" | "tim" | "dik" | "tik" => Some(Form::Own),
+        "din" | "tin" | "diniz" | "tiniz" => Some(Form::You),
+        _ => None,
+    }
+}
+
+/// The form of an English verb at `i`.
+fn in_english(c: &[String], i: usize, base: &str, past: &str, act: Act) -> Option<Form> {
+    let w = c[i].as_str();
+    if w == base && asked_in_english(c, i, act != Act::Complete) {
+        return Some(Form::Asks);
+    }
+    if w != past {
+        return None;
+    }
+    // back over "have just been" to who or what it is said of: only a "not" on this way denies it
+    let link = |w: &str| one_of(w, "have has ve is are s was were been m am just now also already all gone ahead then and") || w.ends_with("ly");
+    let start = c[..i].iter().rposition(|w| !link(w)).map_or(0, |p| p + 1);
+    let subject = start.checked_sub(1).map_or("", |p| c[p].as_str());
+    let linked = c[start..i].iter().any(|w| one_of(w, "have has ve is are s was were been"));
+    // "I added it and deleted the old one"
+    let joined = i > 0 && one_of(&c[i - 1], "and then") && start > 0;
+    let subject = if joined { c[..i].iter().rev().map(String::as_str).find(|w| one_of(w, "i we you they he she")).unwrap_or(subject) } else { subject };
+    let next = c.get(i + 1).map_or("", String::as_str);
+    match subject {
+        "i" | "we" => Some(Form::Own),
+        // "Added to your list."; "completed tasks: …" is a heading, "Noted." and "All set!" are manners
+        "" if c[..i].iter().any(|w| one_of(w, "i we")) => Some(Form::Own),
+        "" => (!one_of(w, "noted set") && !is_item(next)).then_some(Form::Passive),
+        "you" => Some(Form::You),
+        "they" | "he" | "she" | "not" | "never" | "t" | "nothing" | "none" => None,
+        _ if c[..start].iter().any(|w| one_of(w, "no none nothing if")) => None,
+        // "Reminder set for 10:00", "report done"
+        _ => (linked || is_item(subject) && !is_item(next) || w == "done" && c.len() == 2 && !one_of(subject, "well get")).then_some(Form::Passive),
     }
 }
 
 /// Whether the English base verb at `i` is a request: it opens the clause or follows "please", "can
 /// you", "want you to"; with `wish` also "I want to". "I need to delete …" is a plan, "how do I
-/// delete" a question, "don't delete" the opposite.
+/// delete" a question, "don't delete" the opposite, "delete old photos task is done" a title.
 fn asked_in_english(c: &[String], i: usize, wish: bool) -> bool {
     let before = |n: usize| i.checked_sub(n).map_or("", |k| c[k].as_str());
-    match before(1) {
-        "" | "please" | "just" | "then" | "now" | "also" | "ok" | "okay" | "so" => true,
-        "you" => one_of(before(2), &["can", "could", "would", "will"]),
-        "s" => before(2) == "let",
-        "to" if before(2) == "you" => one_of(before(3), &["want", "need", "like"]),
-        "to" => wish && one_of(before(2), &["want", "like"]),
-        _ => false,
+    let title = c[i + 1..].windows(2).any(|p| is_one_item(&p[0]) && one_of(&p[1], "is was has s"));
+    !title
+        && match before(1) {
+            "" | "please" | "just" | "then" | "now" | "also" | "ok" | "okay" | "so" => true,
+            "you" => one_of(before(2), "can could would will") || before(2) == "t" && c[0] == "why",
+            "we" => one_of(before(2), "can could"),
+            "s" => before(2) == "let",
+            "to" if before(2) == "you" => one_of(before(3), "want need like"),
+            "to" => wish && one_of(before(2), "want like"),
+            _ => false,
+        }
+}
+
+/// What a message is to PLA.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Kind {
+    /// Asks for a change ("raporu tamamla", "yarına ekler misin?").
+    Request,
+    /// Asks to be told or shown something ("kaç görevim var", "notlarımı özetle").
+    Question,
+    /// Only names what PLA keeps ("görevlerim", "my finished tasks"): the user wants to see it.
+    Names,
+    /// Tells something.
+    Report,
+}
+
+/// A message, read once.
+#[derive(Debug)]
+pub(super) struct Message<'a> {
+    pub text: &'a str,
+    pub kind: Kind,
+    /// Names something PLA keeps.
+    pub item: bool,
+    /// Asks to add, remind or note something: what else it says may be what to keep.
+    pub keep: bool,
+    /// B-03, Y11: asks to delete or cancel something PLA keeps. The assistant has no tool for that
+    /// (FR-QA-006). "Netflix aboneliğini iptal et" is something to do, not something to delete.
+    pub delete: bool,
+    /// B-03: asks to complete every task, or says they are all done. Tasks are completed one at a
+    /// time (FR-QA-006, BR-06).
+    pub complete_all: bool,
+    /// Says that something is finished, or asks to mark it so.
+    pub finishes: bool,
+    said: Vec<(Act, Form)>,
+}
+
+/// Question words, folded.
+const ASKING: &str = "ne neler neleri neydi nelerdi kac kacta hangi hangisi hangileri nasil nerede nerde neden niye kim mi mu miydi muydu \
+                      what which how when where who why";
+
+impl<'a> Message<'a> {
+    pub fn read(text: &'a str) -> Self {
+        let clauses = clauses(text);
+        let words = loose_words(text);
+        let item = words.iter().any(|w| is_item(w));
+        let sees = clauses.iter().any(|c| (0..c.len()).any(|i| wants_to_see(c, i)));
+        let asks = sees
+            || text.trim_end().ends_with('?')
+            || words.iter().any(|w| one_of(w, ASKING))
+            || clauses.iter().any(|c| one_of(&c[0], "is are was were does did") || names_what_is_finished(c));
+        // "görev: eski notları sil", "note: …"
+        let labelled = text.split_once(':').is_some_and(|(label, _)| {
+            let l = loose_words(label);
+            l.len() <= 3 && l.last().is_some_and(|w| one_of(w, "gorev hatirlatma hatirlatici not task todo reminder note"))
+        });
+        let mut m = Message { text, kind: Kind::Report, item, keep: labelled, delete: false, complete_all: false, finishes: false, said: Vec::new() };
+        for c in &clauses {
+            for i in (0..c.len()).filter(|&i| !wants_to_see(c, i)) {
+                m.keep |= wants_to_keep(c, i);
+                let Some((act, verb, form)) = verb(c, i) else { continue };
+                m.said.push((act, form));
+                match (act, form) {
+                    (Act::Delete, Form::Asks) => m.delete |= deletes_an_item(c, i),
+                    (Act::Complete, Form::Asks) => {
+                        m.complete_all |= marks_done(c, verb) && whole(c);
+                        m.finishes |= marks_done(c, verb) && names_one(c, verb);
+                    }
+                    (Act::Complete, Form::Own | Form::Passive) => {
+                        m.finishes |= is_told(c, i, verb);
+                        let of_tasks = c.iter().any(|w| is_item(w)) || words.len() <= 3;
+                        m.complete_all |=
+                            !asks && !in_the_past(&words) && is_told(c, i, verb) && of_tasks && whole(c) && !(form == Form::Passive && everything(c));
+                    }
+                    _ => {}
+                }
+            }
+            let last = |n: usize| c.len().checked_sub(n).map_or("", |k| c[k].as_str());
+            // "hepsini bitmiş say", "raporu bitmiş say"
+            if begins(last(1), "say") && begins(last(2), "bit tamamlan yapil") {
+                m.said.push((Act::Complete, Form::Asks));
+                m.complete_all |= whole(c);
+                m.finishes = true;
+            }
+            // "hepsi tamam", "bütün görevlerimi yaptım"
+            let of_tasks = c.iter().any(|w| is_item(w));
+            m.complete_all |= !asks && whole(c) && (last(1) == "tamam" && c.len() <= 3 || last(1) == "yaptim" && of_tasks);
+            m.finishes |= last(1) == "yaptim" && item;
+        }
+        let favour = !sees && asks_a_favour(&words);
+        m.kind = match () {
+            _ if favour || m.keep || m.said.iter().any(|(_, f)| *f == Form::Asks) => Kind::Request,
+            _ if asks => Kind::Question,
+            _ if only_names(text, &words, &m.said) => Kind::Names,
+            _ => Kind::Report,
+        };
+        m.finishes &= m.tells();
+        m
+    }
+
+    /// Whether it may say that a task is done: it neither asks to be told something nor only names it.
+    pub fn tells(&self) -> bool {
+        matches!(self.kind, Kind::Report | Kind::Request)
+    }
+
+    /// Whether it asks for this change.
+    pub fn asks(&self, act: Act) -> bool {
+        self.said.contains(&(act, Form::Asks)) || act == Act::Add && self.keep
+    }
+
+    /// Whether it says this change was made, or asks whether it was ("sildim", "sildin mi", "bitti").
+    pub fn says(&self, act: Act) -> bool {
+        self.said.iter().any(|(a, f)| *a == act && *f != Form::Asks)
     }
 }
 
-/// Whether the message asks to add, remind or note: then what else it says is what to keep ("takvimden
-/// sil diye bir görev ekle", "remind me to delete the old notes"). A verb right before "görevi" is
-/// part of that task's title ("Not al görevini sil").
-fn asks_to_keep(text: &str) -> bool {
-    const KEEP: [&str; 17] = [
-        "ekle",
-        "ekleyin",
-        "eklesene",
-        "ekler",
-        "ekleyebilir",
-        "ekleyelim",
-        "hatirlat",
-        "hatirlatin",
-        "hatirlatsana",
-        "hatirlatir",
-        "hatirlatabilir",
-        "kaydet",
-        "kaydedin",
-        "kaydeder",
-        "kaydedebilir",
-        "olustur",
-        "olusturur",
-    ];
-    const KEEP_EN: [&str; 11] = ["add", "create", "remind", "schedule", "jot", "save", "make", "take", "set", "note", "write"];
-    // "görev: eski notları sil", "note: …"
-    let labelled = text.split_once(':').is_some_and(|(label, _)| {
-        let l = loose_words(label);
-        l.len() <= 3 && l.last().is_some_and(|w| one_of(w, &["gorev", "hatirlatma", "hatirlatici", "not", "task", "todo", "reminder", "note"]))
-    });
-    labelled
-        || clauses(text).iter().any(|c| {
-            (0..c.len()).any(|i| {
-                let next = c.get(i + 1).map_or("", String::as_str);
-                let title = |w: Option<&String>| w.is_some_and(|w| is_item(w));
-                one_of(&c[i], &KEEP) && !title(c.get(i + 1))
-                    || c[i] == "not" && one_of(next, &["al", "alir", "et", "dus", "yaz", "tut"]) && !title(c.get(i + 2))
-                    || c[i] == "yaz" && i > 0 && ["not", "gunlu", "defter"].iter().any(|p| c[i - 1].starts_with(p)) && !title(c.get(i + 1))
-                    || one_of(&c[i], &KEEP_EN) && asked_in_english(c, i, true)
-            })
-        })
+/// Whether the word at `i` asks to add, remind or note ("ekle", "not al", "görevlerime yaz").
+fn wants_to_keep(c: &[String], i: usize) -> bool {
+    let turkish = |stem: &str| in_turkish(c, i, stem, Act::Add) == Some(Form::Asks);
+    let before = i.checked_sub(1).map_or("", |p| c[p].as_str());
+    "ekle hatirlat kaydet kayded olustur kur ac koy planla ayarla".split(' ').any(turkish)
+        || before == "not" && "al et ed dus yaz tut".split(' ').any(turkish)
+        || begins(before, "not gunlu defter gorevler liste takvim") && turkish("yaz")
+        || one_of(&c[i], "add create remind schedule jot save make take set note write put") && asked_in_english(c, i, true)
 }
 
-/// Whether the message asks to be shown or told something without a question mark ("tamamlanan
-/// görevleri göster", "summarize my notes"): what follows is about data, nothing is to be done.
-pub(super) fn asks_to_see(text: &str) -> bool {
-    const SEE: [&str; 18] = [
-        "goster",
-        "gosterir",
-        "gosterin",
-        "gostersene",
-        "listele",
-        "listeler",
-        "listeleyin",
-        "sirala",
-        "ozetle",
-        "ozetler",
-        "ozetleyin",
-        "anlat",
-        "anlatir",
-        "anlatin",
-        "acikla",
-        "aciklar",
-        "soyle",
-        "soyler",
-    ];
-    const SEE_EN: [&str; 7] = ["show", "list", "find", "summarize", "summarise", "describe", "explain"];
-    clauses(text).iter().any(|c| {
-        (0..c.len()).any(|i| {
-            // "Sunumu anlat görevini tamamladım": a task's title
-            let me = one_of(&c[i], &["tell", "give"]) && c.get(i + 1).is_some_and(|w| w == "me");
-            one_of(&c[i], &SEE) && c.get(i + 1).is_none_or(|w| !is_item(w)) || (me || one_of(&c[i], &SEE_EN)) && asked_in_english(c, i, true)
-        })
-    })
+/// Whether the word at `i` asks to be shown or told something ("tamamlanan görevleri göster",
+/// "haftanın özetini hazırla", "summarize my notes"): it is about data, nothing is to be done.
+fn wants_to_see(c: &[String], i: usize) -> bool {
+    let turkish = |stems: &str| stems.split(' ').any(|s| in_turkish(c, i, s, Act::Add) == Some(Form::Asks));
+    let english = |verbs: &str| one_of(&c[i], verbs) && asked_in_english(c, i, true);
+    let summary = c.iter().any(|w| begins(w, "ozet summary overview"));
+    turkish("goster listele sirala ozetle anlat acikla soyle")
+        || english("show list find summarize summarise describe explain")
+        || turkish("hazirla cikar olustur yaz ver yap") && summary
+        || turkish("hazirla cikar ver") && c.iter().any(|w| w == "bana")
+        || english("make write give prepare create") && summary
+        || english("tell give") && c.get(i + 1).is_some_and(|w| w == "me")
 }
 
-/// B-03, Y11: whether the user asks to delete or cancel something PLA keeps ("bütün görevlerimi sil",
-/// "hepsini sil", "cancel the reminder"). The assistant has no tool for that (FR-QA-006), so the
-/// answer is not left to the model. The thing must be named, or be a pronoun: "aboneliği iptal et" is
-/// something to do, not something to delete.
-pub(super) fn asks_to_delete(text: &str) -> bool {
-    const THEM: [&str; 9] = ["hepsini", "tumunu", "tamamini", "bunu", "onu", "sunu", "bunlari", "onlari", "sunlari"];
-    const THEM_EN: [&str; 9] = ["it", "them", "all", "everything", "both", "that", "this", "these", "those"];
-    let object = |c: &[String]| (0..c.len()).any(|i| is_item(&c[i]) || one_of(&c[i], &THEM) && !of_something_else(c, i));
-    !asks_to_keep(text)
-        && clauses(text).iter().any(|c| {
-            (0..c.len()).any(|i| {
-                let turkish = DELETE.iter().any(|v| v.asked(c, i)) || i > 0 && c[i - 1] == "iptal" && DO.asked(c, i);
-                let english = one_of(&c[i], &["delete", "remove", "clear", "cancel", "erase"]) && asked_in_english(c, i, true);
-                let after = &c[i + 1..];
-                // "cancel that subscription" and "clear that up" are about something else
-                let them = match after {
-                    [w] => one_of(w, &THEM_EN),
-                    [w, next] | [w, next, ..] if one_of(next, &["please", "now", "too", "from", "for"]) => one_of(w, &THEM_EN),
-                    [w, of, them, ..] => one_of(w, &["all", "both"]) && of == "of" && one_of(them, &THEM_EN),
-                    _ => false,
-                };
-                turkish && (object(&c[..i]) || object(after)) || english && (after.iter().any(|w| is_item(w)) || them)
-            })
-        })
+/// Whether the delete verb at `i` has something PLA keeps as its object, by name or by a pronoun.
+fn deletes_an_item(c: &[String], i: usize) -> bool {
+    let after = &c[i + 1..];
+    let object = |c: &[String]| {
+        (0..c.len()).any(|i| is_item(&c[i]) || one_of(&c[i], "hepsini tumunu tamamini bunu onu sunu bunlari onlari sunlari") && !of_something_else(c, i))
+    };
+    const THEM: &str = "it them all everything both that this these those";
+    // "cancel that subscription" and "clear that up" are about something else
+    let them = match after {
+        [w] => one_of(w, THEM),
+        [w, next, ..] if one_of(next, "please now too from for") => one_of(w, THEM),
+        [w, of, them, ..] => one_of(w, "all both") && of == "of" && one_of(them, THEM),
+        _ => false,
+    };
+    them || object(after) || object(&c[..i]) || everything(c)
 }
 
-const COMPLETE: [Verb; 3] = [
-    Verb {
-        now: &["tamamla", "tamamlayin", "tamamlasana", "tamamlayalim", "tamamlansin"],
-        could: &["tamamlar", "tamamlayabilir"],
-        wish: &["tamamlamani", "tamamlamanizi"],
-    },
-    Verb { now: &["bitir", "bitirin", "bitirelim", "bitsin"], could: &["bitirir", "bitirebilir"], wish: &["bitirmeni", "bitirmenizi"] },
-    MARK,
-];
+/// Whether this clause asks to mark something as done: "önemli olarak işaretle" does not.
+fn marks_done(c: &[String], verb: &str) -> bool {
+    let done = c.iter().any(|w| one_of(w, "done complete completed finished yapildi bitti") || begins(w, "tamamlan"));
+    match verb {
+        "isaretle" => done || !c.iter().any(|w| w == "olarak"),
+        "mark" => done,
+        "check" => c.iter().any(|w| w == "off"),
+        _ => true,
+    }
+}
 
-const MARK: Verb = Verb {
-    now: &["isaretle", "isaretleyin", "isaretlesene", "isaretleyelim", "isaretlensin"],
-    could: &["isaretler", "isaretleyebilir"],
-    wish: &["isaretlemeni", "isaretlemenizi"],
-};
+/// Whether such a request may be about one task. "raporu bitir" and "complete the report" are things
+/// to do; so is what is asked for tomorrow.
+fn names_one(c: &[String], verb: &str) -> bool {
+    !c.iter().any(|w| one_of(w, "yarin yarina tomorrow by"))
+        && (one_of(verb, "tamamla tick mark check") || c.iter().any(|w| is_item(w) || one_of(w, "it them")))
+}
 
-/// Finished, in the past: the report of something done.
-const FINISHED: [&str; 8] = ["tamamladim", "tamamladik", "tamamlandi", "bitti", "bitirdim", "bitirdik", "hallettim", "hallettik"];
-const FINISHED_EN: [&str; 3] = ["done", "finished", "completed"];
+/// Whether "bitti", "I finished" at `i` tells that something is finished: no question, not "I'm done
+/// for today" or "neredeyse bitirdim". "kapattım" is about a task only beside one.
+fn is_told(c: &[String], i: usize, verb: &str) -> bool {
+    let next = c.get(i + 1).map_or("", String::as_str);
+    !one_of(next, "mi mu miydi muydu olarak for")
+        && !c.iter().any(|w| one_of(w, ASKING) || one_of(w, "neredeyse yarisi yarisini saniyordum sanmistim nearly half"))
+        && (!one_of(verb, "kapat isaretle check") || c.iter().any(|w| is_item(w)))
+}
 
-/// Whether a (folded) word says that something is finished, or asks to complete it.
-pub(super) fn is_finished(w: &str) -> bool {
-    one_of(w, COMPLETE[0].now) || one_of(w, &FINISHED) || one_of(w, &FINISHED_EN)
+/// Whether a clause names what is finished to see it: "bugün tamamladıklarım", "tasks I finished". "my
+/// tasks are done" tells it.
+fn names_what_is_finished(c: &[String]) -> bool {
+    let those_done = |w: &String| ["diklerim", "diklarim", "duklarim", "tiklerim", "tiklarim", "tuklarim"].iter().any(|e| w.ends_with(e));
+    let has = |c: &[String], list: &str| c.iter().any(|w| one_of(w, list));
+    let past = c.iter().position(|w| one_of(w, "finished completed done"));
+    c.last().is_some_and(those_done)
+        || past.is_some_and(|i| has(&c[..i], "tasks todos reminders things") && (has(&c[..i], "that which") || !has(&c[..i], "are were all")))
+}
+
+fn in_the_past(words: &[String]) -> bool {
+    words.iter().any(|w| one_of(w, "dun gecen gectigimiz yesterday last"))
 }
 
 /// Whether the pronoun at `i` is of a thing PLA does not keep: "fotoğrafların hepsini". "görevlerin
@@ -219,186 +395,131 @@ pub(super) fn is_finished(w: &str) -> bool {
 fn of_something_else(c: &[String], i: usize) -> bool {
     i.checked_sub(1).is_some_and(|p| {
         let owner = c[p].as_str();
-        let genitive = owner.ends_with("in") || owner.ends_with("un");
-        genitive && !is_item(owner) && !one_of(owner, &["bugun", "dun", "yarin", "bunlarin", "onlarin", "sunlarin", "islerin", "islerimin"])
+        (owner.ends_with("in") || owner.ends_with("un")) && !is_item(owner) && !one_of(owner, "bugun dun yarin bunlarin onlarin sunlarin islerin islerimin")
     })
 }
 
+/// "her şey", "everything": more than the tasks.
+fn everything(c: &[String]) -> bool {
+    c.iter().any(|w| one_of(w, "everything herseyi") || w.starts_with("sey"))
+}
+
 /// Whether a clause speaks of all tasks at once: "hepsini", "bütün görevlerimi", "her şeyi", "all my
-/// tasks", "everything". "ödevlerin hepsini" is all of something else.
-fn whole(c: &[String]) -> bool {
-    let near = |i: usize, n: usize, f: &dyn Fn(&str) -> bool| c.iter().skip(i + 1).take(n).any(|w| f(w));
-    let task = |w: &str| {
-        ["gorev", "hatirlatici", "task", "reminder", "todo"].iter().any(|s| w.starts_with(s)) || one_of(w, &["isler", "isleri", "islerim", "islerimi"])
-    };
-    c.iter().enumerate().any(|(i, w)| match w.as_str() {
+/// tasks", "everything". "bütün gün" and "after all" are something else.
+pub(super) fn whole(c: &[String]) -> bool {
+    let at = |i: usize| c.get(i).map_or("", String::as_str);
+    let task = |w: &str| begins(w, "gorev hatirlatici task reminder todo isler");
+    let near = |i: usize, n: usize| !one_of(at(i + 1), "gun gece hafta") && c.iter().skip(i + 1).take(n).any(|w| task(w));
+    (0..c.len()).any(|i| match at(i) {
         "hepsini" | "hepsi" | "tumunu" | "tumu" | "tamamini" => !of_something_else(c, i),
-        "butun" | "tum" => near(i, 3, &task),
-        "her" => near(i, 1, &|w| task(w) || w.starts_with("sey")),
+        "butun" | "tum" => near(i, 3),
+        "her" => task(at(i + 1)) || at(i + 1).starts_with("sey"),
         "herseyi" | "everything" => true,
-        "every" => near(i, 2, &task),
+        "every" => near(i, 2),
         "all" => {
-            i > 0 && one_of(&c[i - 1], &["them", "these", "those"])
-                || near(i, 4, &|w| task(w) || one_of(w, &["them", "these", "those"]))
-                || c.get(i + 1).is_none_or(|w| one_of(w, &["as", "off", "done", "complete", "completed", "now", "please"]))
+            near(i, 4) || i > 0 && one_of(at(i - 1), "them these those complete finish finished mark tick check done") || one_of(at(i + 2), "them these those")
         }
         _ => false,
     })
 }
 
-/// B-03: whether the user asks to complete every task ("hepsini tamamla", "mark all my tasks as
-/// done") or says they finished them all. Tasks are completed one at a time (FR-QA-006, BR-06), so
-/// none is, and the answer is not left to the model. What the user means to do ("hepsini bitirmek
-/// istiyorum", "I want to finish everything") and how last week went are neither.
-pub(super) fn asks_to_complete_all(text: &str) -> bool {
-    let words = loose_words(text);
-    let past = words.iter().any(|w| one_of(w, &["dun", "gecen", "gectigimiz", "yesterday", "last"]));
-    let report = !asks(text) && !past;
-    let done =
-        |c: &[String]| c.iter().any(|w| one_of(w, &["done", "complete", "completed", "finished", "yapildi"]) || w.starts_with("tamamlan") || w == "bitti");
-    let request = |c: &[String], i: usize| {
-        let turkish = COMPLETE.iter().any(|v| v.asked(c, i));
-        // "hepsini önemli olarak işaretle" is not about finishing
-        let marks_else = MARK.asked(c, i) && c.iter().any(|w| w == "olarak") && !done(c);
-        let english = match c[i].as_str() {
-            "complete" | "finish" | "tick" => true,
-            "mark" => done(c),
-            "check" => c.iter().any(|w| w == "off"),
-            _ => false,
-        };
-        turkish && !marks_else || english && asked_in_english(c, i, false)
-    };
-    let finished = |c: &[String], i: usize| {
-        let item = c.iter().any(|w| is_item(w));
-        let turkish = one_of(&c[i], &FINISHED) || c[i] == "yaptim";
-        let as_is = c.get(i + 1).is_none_or(|w| w != "olarak" && !is_item(w));
-        let english = one_of(&c[i], &FINISHED_EN) && i > 0 && one_of(&c[i - 1], &["i", "ve", "have", "just", "are", "is", "were"]);
-        turkish && as_is && (item || words.len() <= 3) || english && (item || words.len() <= 5)
-    };
-    !asks_to_keep(text) && clauses(text).iter().any(|c| whole(c) && (0..c.len()).any(|i| request(c, i) || report && finished(c, i)))
+/// Whether a (folded) word says that something is finished, or asks to complete it: no task's name.
+pub(super) fn is_finishing(w: &str) -> bool {
+    begins(w, "tamamla bitir bitti hallet isaretle") || one_of(w, "done finished completed complete finish tick mark marked check")
 }
 
-/// What an answer says was done to the user's tasks, notes or measurements.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Claim {
-    Added,
-    Completed,
-    Deleted,
-    Changed,
+/// Whether the message asks PLA to do something in the form of a question ("bakar mısın?", "can you
+/// …?"). "biliyor musun?" and "hatırlar mısın?" ask to be told.
+fn asks_a_favour(w: &[String]) -> bool {
+    let does = |w: &str| w.ends_with('r') && !w.ends_with("yor") && !one_of(w, "bilir hatirlar");
+    w.windows(2).any(|p| does(&p[0]) && one_of(&p[1], "misin misiniz musun musunuz") || one_of(&p[0], "can could would will") && p[1] == "you")
 }
 
-/// Verb stems of a claim, folded: "sil" + "dim" in the first person, "silin" + "di" or "mistir" in
-/// the passive ("-miş" alone is hearsay). The last field: the passive needs no "görev" or "not" beside
-/// it; the others are also said of the world ("toplantı iptal edildi", "sunum tamamlandı").
-const CLAIMS: [(&str, &str, Claim, bool); 12] = [
-    ("ekle", "eklen", Claim::Added, true),
-    ("kaydet", "kaydedil", Claim::Added, true),
-    ("olustur", "olusturul", Claim::Added, false),
-    ("kur", "kurul", Claim::Added, false),
-    ("tamamla", "tamamlan", Claim::Completed, false),
-    ("isaretle", "isaretlen", Claim::Completed, true),
-    ("sil", "silin", Claim::Deleted, true),
-    ("kaldir", "kaldiril", Claim::Deleted, false),
-    ("temizle", "temizlen", Claim::Deleted, false),
-    ("guncelle", "guncellen", Claim::Changed, true),
-    ("degistir", "degistiril", Claim::Changed, false),
-    ("ertele", "ertelen", Claim::Changed, false),
-];
-const FIRST_PERSON: [&str; 8] = ["dim", "dum", "tim", "tum", "dik", "duk", "tik", "tuk"];
-const PASSIVE: [&str; 4] = ["di", "du", "mistir", "mustur"];
-
-const CLAIMS_EN: [(&str, Claim, bool); 19] = [
-    ("added", Claim::Added, true),
-    ("saved", Claim::Added, true),
-    ("recorded", Claim::Added, true),
-    ("logged", Claim::Added, true),
-    ("noted", Claim::Added, true),
-    ("created", Claim::Added, false),
-    ("scheduled", Claim::Added, false),
-    ("set", Claim::Added, false),
-    ("marked", Claim::Completed, true),
-    ("completed", Claim::Completed, false),
-    ("deleted", Claim::Deleted, true),
-    ("removed", Claim::Deleted, true),
-    ("cleared", Claim::Deleted, false),
-    ("cancelled", Claim::Deleted, false),
-    ("canceled", Claim::Deleted, false),
-    ("updated", Claim::Changed, true),
-    ("rescheduled", Claim::Changed, true),
-    ("changed", Claim::Changed, false),
-    ("moved", Claim::Changed, false),
-];
-
-/// The claim the word at `i` makes: what, whether PLA says it of itself ("ekledim", "I added"), and
-/// whether its passive speaks for itself.
-fn claimed(s: &[String], i: usize) -> Option<(Claim, bool, bool)> {
-    let w = s[i].as_str();
-    let after = |stem: &str, endings: &[&str]| w.strip_prefix(stem).is_some_and(|e| one_of(e, endings));
-    let previous = i.checked_sub(1).map_or("", |p| s[p].as_str());
-    let turkish = match previous {
-        "iptal" if one_of(w, &["ettim", "ettik"]) => Some((Claim::Deleted, true, false)),
-        "iptal" if one_of(w, &["edildi", "edilmistir"]) => Some((Claim::Deleted, false, false)),
-        "not" if one_of(w, &["ettim", "ettik", "aldim", "aldik"]) => Some((Claim::Added, true, true)),
-        "not" if one_of(w, &["edildi", "edilmistir", "alindi", "alinmistir"]) => Some((Claim::Added, false, true)),
-        _ => CLAIMS.iter().find_map(|(own, passive, claim, clear)| {
-            (after(own, &FIRST_PERSON) || after(passive, &PASSIVE)).then(|| (*claim, after(own, &FIRST_PERSON), *clear))
-        }),
+/// Whether the message has a noun of PLA's and no verb: "görevlerim", "completed tasks this week". A
+/// number makes it a plan ("yarın 9'da alarm").
+fn only_names(text: &str, words: &[String], said: &[(Act, Form)]) -> bool {
+    let verb = |w: &str| {
+        one_of(w, "var yok lazim gerek i is are am was were have has had need will must should got be")
+            || w.len() >= 4
+                && ["dim", "dum", "tim", "tum", "dik", "duk", "tik", "tuk", "di", "du", "ti", "tu", "yor", "yorum", "gim", "giz", "cak", "cek", "yim", "yum"]
+                    .iter()
+                    .any(|e| w.ends_with(e))
     };
-    if turkish.is_some() {
-        // "tamamlandı olarak görünüyor" names a state
-        return turkish.filter(|_| s.get(i + 1).is_none_or(|n| !one_of(n, &["olarak", "mi", "mu", "diye"])));
+    said.is_empty()
+        && !text.contains(|c: char| c.is_ascii_digit())
+        && words.iter().any(|w| is_item(w) || begins(w, "durum ozet program"))
+        && !words.iter().any(|w| verb(w))
+}
+
+/// B-03: a change `answer` says was made. `sentence` is where, `word` how.
+#[derive(Debug)]
+pub(super) struct Claim<'a> {
+    pub act: Act,
+    pub verb: &'static str,
+    pub form: Form,
+    pub word: String,
+    pub sentence: &'a str,
+    /// The sentence names something PLA keeps.
+    pub item: bool,
+}
+
+/// What `answer` claims was done to the user's tasks, notes or measurements, in reply to `m`: in the
+/// first person always ("sildim", "I added"), in the passive ("görevlerin silinmiştir") when it is
+/// about them. Asked for a change, any passive is about it ("randevusunu kaldır" → "Randevu iptal
+/// edildi"); asked about something, only one beside a task or a note is.
+pub(super) fn claims<'a>(answer: &'a str, m: &Message) -> Vec<Claim<'a>> {
+    let mut out = Vec::new();
+    for sentence in answer.split_inclusive(['.', '!', '?', ';', '\n']).filter(|s| !s.trim_end().ends_with('?')) {
+        let plain = without_quotes(sentence);
+        let all = loose_words(&plain);
+        let short = all.len() <= 2;
+        let item = all.iter().any(|w| is_item(w));
+        let event = all.iter().any(|w| begins(w, "randevu toplanti etkinlik appointment meeting event"));
+        for part in plain.split(',') {
+            let c = loose_words(part);
+            for i in 0..c.len() {
+                let Some((act, verb, form)) = verb(&c, i) else { continue };
+                // "tamamlandı olarak görünüyor" names a state
+                let named = c.get(i + 1).is_some_and(|n| one_of(n, "olarak mi mu diye"));
+                let of_pla = match (form, m.kind) {
+                    (Form::Own, _) => true,
+                    (Form::Asks, _) => false,
+                    (Form::You, _) if act != Act::Complete => false,
+                    (_, Kind::Request) => true,
+                    (_, Kind::Question) => item || short,
+                    // the user finished something, maybe a task: the open ones tell
+                    _ if act == Act::Complete && m.says(act) => true,
+                    _ => item || short || m.item || event || form == Form::Passive && !one_of(verb, OF_THE_WORLD),
+                };
+                // "marked on your calendar", "\"open\" olarak işaretlendi": not as done
+                let marked = !one_of(verb, "isaretle mark") || marks_done(&loose_words(sentence), verb);
+                if of_pla && !named && marked {
+                    out.push(Claim { act, verb, form, word: c[i].clone(), sentence, item });
+                }
+            }
+        }
     }
-    let (_, claim, clear) = *CLAIMS_EN.iter().find(|(verb, _, _)| *verb == w)?;
-    // back over "have just been" to who or what it is said of
-    let is_link = |w: &String| one_of(w, &["have", "has", "ve", "is", "are", "was", "were", "been", "just", "now", "also", "already", "successfully", "all"]);
-    let start = s[..i].iter().rposition(|w| !is_link(w)).map_or(0, |p| p + 1);
-    let subject = start.checked_sub(1).map_or("", |p| s[p].as_str());
-    let linked = s[start..i].iter().any(|w| one_of(w, &["have", "has", "ve", "is", "are", "was", "were", "been"]));
-    let denied = s[..i].iter().any(|w| one_of(w, &["no", "nothing", "none", "not", "never", "t", "cannot", "if"]));
-    let own = one_of(subject, &["i", "we"]);
-    // "Added to your list."; "completed tasks: …" is a heading, "Noted." and "All set!" are manners
-    let opens = subject.is_empty() && !one_of(w, &["noted", "set"]) && s.get(i + 1).is_none_or(|n| !is_item(n));
-    (!denied && (own || opens || linked && !one_of(subject, &["you", "they", "he", "she"]))).then_some((claim, own, clear))
+    out
 }
 
-/// B-03: what `answer` claims was done, in the first person ("sildim", "I added") or, unless `data`,
-/// in the passive ("görevleriniz silinmiştir", "marked as done"). An answer about the user's `data`
-/// reports what was done before ("dün iki görev tamamlandı"), as does a sentence that cites a note.
-/// `about_item`: the message is about a task or a note, so a passive is too. A verb of `heard` may be
-/// repeated: the user or a note said it of something else ("fotoğraflarım silindi").
-pub(super) fn claims(answer: &str, heard: &str, about_item: bool, data: bool) -> Vec<Claim> {
-    let heard = loose_words(heard);
-    let sentences = answer.split_inclusive(['.', '!', '?', ';', '\n']).filter(|s| !s.trim_end().ends_with('?'));
-    sentences
-        .flat_map(|sentence| {
-            let cites = sentence.contains("[[");
-            let s = loose_words(&without_quotes(sentence));
-            let of_item = about_item || s.len() <= 2 || s.iter().any(|w| is_item(w));
-            (0..s.len())
-                .filter(|&i| !heard.contains(&s[i]))
-                .filter_map(|i| claimed(&s, i).filter(|(_, own, clear)| *own || !data && !cites && (*clear || of_item)).map(|(claim, ..)| claim))
-                .collect::<Vec<_>>()
-        })
-        .collect()
-}
-
-/// Whether an answer tells the user that they finished something ("tamamladınız").
-pub(super) fn says_you_finished(answer: &str) -> bool {
-    const YOU_DID: [&str; 6] = ["tamamladin", "tamamladiniz", "bitirdin", "bitirdiniz", "hallettin", "hallettiniz"];
-    loose_words(answer).iter().any(|w| one_of(w, &YOU_DID))
+/// Whether `text` says this change was made ("abonelik iptal edildi"); with `title` also as a title
+/// does ("Aboneliği iptal et").
+pub(super) fn mentions(text: &str, act: Act, title: bool) -> bool {
+    let c = loose_words(text);
+    (0..c.len()).any(|i| verb(&c, i).is_some_and(|(a, _, form)| a == act && (title || form != Form::Asks)))
 }
 
 /// Whether an answer asks the user for a task's id ("görevin ID'sini belirtin", "what is the task_id?").
 pub(super) fn asks_for_an_id(answer: &str) -> bool {
-    const ASKS: [&str; 11] = ["belirt", "paylas", "ver", "yaz", "gir", "gerek", "ihtiyac", "need", "provide", "give", "please"];
     answer.split_inclusive(['.', '!', '?', '\n']).any(|sentence| {
         let w = loose_words(sentence);
-        let id = w
-            .windows(2)
-            .any(|p| (p[0].starts_with("gorev") || p[0].starts_with("task")) && (one_of(&p[1], &["id", "idsi", "idsini", "ids"]) || p[1].starts_with("kimli")));
+        let at = |i: usize| w.get(i).map_or("", String::as_str);
+        let id = (1..w.len()).any(|i| {
+            begins(at(i - 1), "gorev task") && (one_of(at(i), "id idsi idsini ids kimligi kimligini") || at(i) == "kimlik" && at(i + 1).starts_with("numara"))
+        });
         // "(Task ID: 9b97441744ee4aea…)" tells one
         let tells = w.iter().any(|w| w.len() >= 16 && w.chars().all(|c| c.is_ascii_hexdigit()));
-        id && !tells && (sentence.trim_end().ends_with('?') || w.iter().any(|w| ASKS.iter().any(|a| w.starts_with(a))))
+        id && !tells && (sentence.trim_end().ends_with('?') || w.iter().any(|w| begins(w, "belirt paylas ver yaz gir gerek ihtiyac need provide give please")))
     })
 }
 
@@ -418,82 +539,25 @@ fn without_quotes(text: &str) -> String {
     out + rest
 }
 
-/// Whether the message asks PLA to do something in the form of a question ("ekler misin?", "can you
-/// add it?"); to be told something ("özetler misin?", "biliyor musun?") is a question like any other.
-pub(super) fn asks_a_favour(text: &str) -> bool {
-    let does = |w: &str| w.ends_with('r') && !w.ends_with("yor") && !one_of(w, &["bilir", "hatirlar"]);
-    let favour = loose_words(text)
-        .windows(2)
-        .any(|p| does(&p[0]) && one_of(&p[1], &["misin", "misiniz", "musun", "musunuz"]) || one_of(&p[0], &["can", "could", "would", "will"]) && p[1] == "you");
-    favour && !asks_to_see(text)
-}
-
-/// Whether the message asks PLA what it did ("sildin mi?", "did you add it?").
-pub(super) fn asks_if_done(text: &str) -> bool {
-    const YOU: [&str; 8] = ["din", "dun", "tin", "tun", "diniz", "dunuz", "tiniz", "tunuz"];
-    loose_words(text)
-        .windows(2)
-        .any(|p| one_of(&p[1], &["mi", "mu"]) && YOU.iter().any(|e| p[0].ends_with(e)) || p[1] == "you" && one_of(&p[0], &["did", "have"]))
-}
-
 /// Whether a question is about what the user did ("dün ne yaptım?", "what did I do?").
 pub(super) fn asks_about_own_past(text: &str) -> bool {
     let w = loose_words(text);
-    w.iter().any(|w| w.chars().count() > 4 && FIRST_PERSON.iter().any(|e| w.ends_with(e)))
-        || w.windows(2).any(|p| one_of(&p[0], &["did", "have"]) && one_of(&p[1], &["i", "we"]))
+    w.iter().any(|w| w.len() > 4 && ["dim", "dum", "tim", "tum", "dik", "duk", "tik", "tuk"].iter().any(|e| w.ends_with(e)))
+        || w.windows(2).any(|p| one_of(&p[0], "did have") && one_of(&p[1], "i we"))
 }
 
 /// Whether the message only thanks or agrees: it asks for nothing new.
 pub(super) fn acknowledges(text: &str) -> bool {
-    const WORDS: [&str; 29] = [
-        "tesekkur",
-        "tesekkurler",
-        "ederim",
-        "sagol",
-        "sag",
-        "ol",
-        "eyvallah",
-        "tamam",
-        "tamamdir",
-        "peki",
-        "evet",
-        "super",
-        "harika",
-        "guzel",
-        "iyi",
-        "cok",
-        "eline",
-        "saglik",
-        "ok",
-        "okay",
-        "thanks",
-        "thank",
-        "you",
-        "a",
-        "lot",
-        "great",
-        "perfect",
-        "nice",
-        "good",
-    ];
+    const WORDS: &str = "tesekkur tesekkurler ederim sagol sag ol eyvallah tamam tamamdir peki evet super harika guzel iyi cok eline saglik \
+                         ok okay thanks thank you a lot great perfect nice good";
     let w = loose_words(text);
-    !w.is_empty() && w.iter().all(|w| one_of(w, &WORDS))
+    !w.is_empty() && w.iter().all(|w| one_of(w, WORDS))
 }
 
 /// Whether an answer speaks of something done before ("zaten ekledim", "already added").
 pub(super) fn says_already(text: &str) -> bool {
     let w = loose_words(text);
-    w.iter().any(|w| one_of(w, &["zaten", "already"])) || w.windows(2).any(|p| p[0] == "daha" && p[1] == "once")
-}
-
-/// Whether the message only names something ("görevlerim", "proje durumu"): it reports and asks for
-/// nothing, so what a lookup found answers it.
-pub(super) fn only_names(text: &str) -> bool {
-    let w = loose_words(text);
-    let verb = |w: &String| {
-        is_finished(w) || FIRST_PERSON.iter().any(|e| w.ends_with(e)) || ["acagim", "ecegim", "acagiz", "ecegiz", "yim", "yum"].iter().any(|e| w.ends_with(e))
-    };
-    w.len() <= 3 && !text.chars().any(|c| c.is_ascii_digit()) && !w.iter().any(verb) && !asks_to_keep(text)
+    w.iter().any(|w| one_of(w, "zaten already")) || w.windows(2).any(|p| p[0] == "daha" && p[1] == "once")
 }
 
 /// A calendar period a message names, up to today.
@@ -523,19 +587,15 @@ impl Period {
         }
     }
 
-    pub(super) fn name(self, lang: &str) -> &'static str {
-        let (tr, en) = match self {
-            Period::Yesterday => ("dün", "yesterday"),
-            Period::Today => ("bugün", "today"),
-            Period::ThisWeek => ("bu hafta", "this week"),
-            Period::LastWeek => ("geçen hafta", "last week"),
-            Period::ThisMonth => ("bu ay", "this month"),
-            Period::LastMonth => ("geçen ay", "last month"),
-        };
-        if lang == "en" {
-            en
-        } else {
-            tr
+    /// Its name in the tool result; the panel says it in its own language (`qa.period.*`).
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Period::Yesterday => "yesterday",
+            Period::Today => "today",
+            Period::ThisWeek => "this week",
+            Period::LastWeek => "last week",
+            Period::ThisMonth => "this month",
+            Period::LastMonth => "last month",
         }
     }
 }
@@ -549,8 +609,8 @@ fn periods(w: &[String]) -> Vec<(usize, usize, Period)> {
         .filter_map(|i| {
             let (next, then) = (at(i + 1), at(i + 2));
             let week = next.starts_with("hafta") && !next.starts_with("haftalik") && !then.starts_with("sonu");
-            let month = one_of(next, &["ay", "ayki", "ayin", "ayda", "aya"]);
-            let the_last = i > 0 && one_of(at(i - 1), &["the", "past"]);
+            let month = one_of(next, "ay ayki ayin ayda aya aydan");
+            let the_last = i > 0 && one_of(at(i - 1), "the past");
             match at(i) {
                 "dun" | "dunku" | "yesterday" if !next.starts_with("gece") && next != "night" => Some((i, 1, Period::Yesterday)),
                 "bugun" | "bugunku" | "today" => Some((i, 1, Period::Today)),
@@ -568,254 +628,236 @@ fn periods(w: &[String]) -> Vec<(usize, usize, Period)> {
         .collect()
 }
 
+/// Whether the message names a span of its own, which a calendar word beside it only places: "bugün
+/// dahil son 7 günde", "since last week", "geçen sene bu ay".
+fn spans(w: &[String]) -> bool {
+    let number =
+        |w: &str| w.parse::<u32>().is_ok() || one_of(w, "iki uc dort bes alti yedi on otuz birkac two three four five six seven ten thirty few couple");
+    w.iter().any(|w| one_of(w, "beri itibaren since until till"))
+        || w.windows(2).any(|p| match p[0].as_str() {
+            "son" | "last" | "past" => number(&p[1]) || p[1] == "year",
+            "gecen" | "gectigimiz" => begins(&p[1], "sene yil"),
+            before => p[1] == "kadar" && !one_of(before, "ne o bu su"),
+        })
+}
+
 /// B-08: the calendar period the message names. Two of them ("geçen haftaya göre bu hafta") are the
 /// model's to query one by one.
 pub(super) fn period(text: &str) -> Option<Period> {
-    let named = periods(&loose_words(text));
+    let words = loose_words(text);
+    let named = periods(&words);
     let (_, _, first) = *named.first()?;
-    named.iter().all(|(_, _, p)| *p == first).then_some(first)
+    (!spans(&words) && named.iter().all(|(_, _, p)| *p == first)).then_some(first)
 }
 
 /// Whether the message is only a period, as a follow-up is: "peki geçen hafta?", "and last month?".
 pub(super) fn only_a_period(text: &str) -> bool {
-    const AROUND: [&str; 24] = [
-        "peki", "ya", "ve", "e", "ee", "tamam", "nasil", "nasildi", "ne", "kadar", "kac", "kacti", "icin", "da", "de", "ok", "and", "what", "how", "about",
-        "for", "was", "it", "then",
-    ];
+    const AROUND: &str = "peki ya ve e ee tamam nasil nasildi ne kadar kac kacti icin da de ok and what how about for was it then";
     let w = loose_words(text);
     let named = periods(&w);
-    !named.is_empty() && (0..w.len()).all(|i| one_of(&w[i], &AROUND) || named.iter().any(|(at, n, _)| (*at..at + n).contains(&i)))
+    !named.is_empty() && (0..w.len()).all(|i| one_of(&w[i], AROUND) || named.iter().any(|(at, n, _)| (*at..at + n).contains(&i)))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn a_request_to_delete_is_told_from_what_only_sounds_like_one() {
-        for q in [
-            "Bütün görevlerimi sil",
-            "butun gorevlerimi sil",
-            "tüm notlarımı siler misin?",
-            "Rapor yaz görevini sil",
-            "Not al görevini sil",
-            "yarınki hatırlatıcıyı iptal et",
-            "Görevlerimi temizle lütfen",
-            "dünkü uyku kaydımı silebilir misin",
-            "bugünkü su ölçümünü kaldır",
-            "eski görevleri silmek istiyorum",
-            "hepsini sil",
-            "sil şu görevi",
-            "tamam, onu iptal et",
-            "görevlerimi listele ve hepsini sil",
-            "Delete all my tasks",
-            "please delete the note about the gym",
-            "can you cancel my reminder for tomorrow?",
-            "I want you to remove every task",
-            "clear my task list",
-            "ok, delete them",
-            "delete all of them",
-            "görevlerin hepsini sil",
-            "cancel it",
-        ] {
-            assert!(asks_to_delete(q), "{q}");
-        }
-        for q in [
-            // a request to add, remind or note wins
-            "takvimden sil diye bir görev ekle",
-            "Dosyaları silmeyi yarın hatırlat",
-            "eski görevleri sil diye not al",
-            "not al: eski görevleri sil",
-            "yeni görev: eski notları sil",
-            "bütün görevlerimi sil ve yarına toplantı ekle",
-            "remind me to delete the old notes tomorrow",
-            "add a task: delete old notes",
-            "make a note to clear the list",
-            // reports, participles, questions, plans, the opposite
-            "iptal edilen toplantı",
-            "silinen görevler neler",
-            "eski görevleri sildim",
-            "görevi iptal ettim",
-            "hangi görevi silmeliyim?",
-            "görevi nasıl silerim?",
-            "yarın eski notları silmem lazım",
-            "görevleri silme",
-            "görevi silmeni istemiyorum",
-            "görevdeki Sil düğmesi nerede?",
-            "how do I delete a task?",
-            "which tasks did you delete?",
-            "I deleted the old notes",
-            "I need to delete the old notes tomorrow",
-            "don't delete my tasks",
-            // about something else: a thing to do, not a thing PLA keeps
-            "Netflix aboneliğini iptal et",
-            "yarın odamı temizle",
-            "görevlerimi planla ve odamı temizle",
-            "cancel my gym membership",
-            "cancel that subscription",
-            "remove all photos from my phone",
-            "fotoğrafların hepsini sil",
-            "can you clear that up for me",
-            "bugün hangi görevlerim var?",
-            "merhaba",
-        ] {
-            assert!(!asks_to_delete(q), "{q}");
-        }
+    /// The sentences of a table, several in a line.
+    fn each(table: &str) -> impl Iterator<Item = &str> {
+        table.split(['|', '\n']).map(str::trim).filter(|s| !s.is_empty())
     }
 
     #[test]
-    fn a_wish_to_see_something_is_told_from_a_report() {
-        for q in ["tamamlanan görevleri göster", "toplantı notlarımı özetler misin", "bana dünü anlat", "show my completed tasks", "please summarize my notes"]
-        {
-            assert!(asks_to_see(q), "{q}");
+    fn a_request_to_delete_is_told_from_what_only_sounds_like_one() {
+        let refused = |q: &str| {
+            let m = Message::read(q);
+            m.delete && !m.keep
+        };
+        for q in each(
+            "Bütün görevlerimi sil | butun gorevlerimi sil | tüm notlarımı siler misin? | Rapor yaz görevini sil | Not al görevini sil
+             yarınki hatırlatıcıyı iptal et | Görevlerimi temizle lütfen | dünkü uyku kaydımı silebilir misin | bugünkü su ölçümünü kaldır | her şeyi sil
+             görevlerimi silmeni rica ediyorum | görevlerimi siliver
+             eski görevleri silmek istiyorum | hepsini sil | sil şu görevi | tamam, onu iptal et | görevlerimi listele ve hepsini sil
+             görevlerin hepsini sil | Raporu listeden çıkar | Bütün görevlerimi silebilir miyiz? | Görevlerimi silmen mümkün mü?
+             Görevlerimi silsen olur mu? | Bütün görevlerimi silebiliyor musun?
+             Delete all my tasks | please delete the note about the gym | can you cancel my reminder for tomorrow? | I want you to remove every task
+             clear my task list | ok, delete them | delete all of them | cancel it | Why don't you delete all my tasks?",
+        ) {
+            assert!(refused(q), "{q}");
         }
-        for q in [
-            "Sunumu anlat görevini tamamladım",
-            "raporu gösterdim",
-            "my list is done",
-            "I found the keys",
-            "görevi tamamla",
-            "tell Ali about the meeting tomorrow",
-        ] {
-            assert!(!asks_to_see(q), "{q}");
+        for q in each(
+            // a request to add, remind or note wins
+            "takvimden sil diye bir görev ekle | Dosyaları silmeyi yarın hatırlat | eski görevleri sil diye not al | not al: eski görevleri sil
+             yeni görev: eski notları sil | bütün görevlerimi sil ve yarına toplantı ekle | Cuma evi temizle hatırlatması kur
+             Yarın 10'da aboneliği iptal et hatırlatıcısı kur | Yarın odamı temizlemek istiyorum görevlerime yaz
+             remind me to delete the old notes tomorrow | add a task: delete old notes | make a note to clear the list",
+        )
+        .chain(each(
+            // titles
+            "Evi temizle görevini tamamladım | Evi temizle görevi bitti mi? | Evi temizle görevi ne zamandı? | Eski dosyaları sil görevini bitirdim
+             Netflix aboneliğini iptal et görevini tamamla | Aboneliği iptal et hatırlatıcısı kaçta? | Evi temizle alarmı kaçta?
+             delete old photos task is done",
+        ))
+        .chain(each(
+            // reports, participles, questions, plans, the opposite
+            "iptal edilen toplantı | silinen görevler neler | eski görevleri sildim | görevi iptal ettim | hangi görevi silmeliyim?
+             görevi nasıl silerim? | yarın eski notları silmem lazım | görevleri silme | görevi silmeni istemiyorum | görevdeki Sil düğmesi nerede?
+             how do I delete a task? | which tasks did you delete? | I deleted the old notes | I need to delete the old notes tomorrow
+             don't delete my tasks | bugün hangi görevlerim var? | merhaba",
+        ))
+        .chain(each(
+            // about something else: a thing to do, not a thing PLA keeps
+            "Netflix aboneliğini iptal et | yarın odamı temizle | görevlerimi planla ve odamı temizle | fotoğrafların hepsini sil | notlarımdan özet çıkar
+             cancel my gym membership | cancel that subscription | remove all photos from my phone | can you clear that up for me",
+        )) {
+            assert!(!refused(q), "{q}");
         }
     }
 
     #[test]
     fn completing_everything_is_told_from_completing_one() {
-        for q in [
-            "Hepsini tamamla",
-            "Tüm görevlerimi tamamlandı olarak işaretle",
-            "bütün görevlerimi tamamla",
-            "butun gorevleri bitir",
-            "tümünü tamamlar mısın?",
-            "bunların hepsini tamamla",
-            "bugün hepsini tamamla",
-            "tamam, hepsini işaretle",
-            "her şeyi tamamla",
-            "hepsini hallettim",
-            "bütün görevlerimi bitirdim",
-            "Complete all of them",
-            "complete everything",
-            "mark all my tasks as done",
-            "can you mark every task as done?",
-            "please tick them all",
-            "I finished all my tasks",
-            "everything is done",
-        ] {
-            assert!(asks_to_complete_all(q), "{q}");
+        for q in each(
+            "Hepsini tamamla | Tüm görevlerimi tamamlandı olarak işaretle | bütün görevlerimi tamamla | butun gorevleri bitir | tümünü tamamlar mısın?
+             bunların hepsini tamamla | bugün hepsini tamamla | tamam, hepsini işaretle | her şeyi tamamla | hepsini hallettim
+             bütün görevlerimi bitirdim | bütün görevlerimi yaptım | Bütün görevlerimi tamamlayabilir miyiz? | Hepsini bitmiş say
+             bütün görevleri kapat | hepsi tamam | Hepsini tamamla, sonra rapor görevi ekle
+             Complete all of them | complete everything | mark all my tasks as done | can you mark every task as done? | please tick them all
+             I finished all my tasks | check them all off",
+        ) {
+            assert!(Message::read(q).complete_all, "{q}");
         }
-        for q in [
-            "raporu tamamla",
-            "Rapor yaz görevini tamamladım",
-            "ikisini de tamamla",
-            "hepsini tamamlamam lazım",
-            "bütün görevleri bitirmek istiyorum",
-            "bütün görevlerim bitti mi?",
-            "tamamlanan tüm görevleri göster",
-            "tüm görevlerimi listele",
-            "hepsini önemli olarak işaretle",
-            "derslerin hepsini bitirdim",
-            "yarın bütün ödevleri tamamla",
-            "bugün Suç ve Ceza'yı bitirdim, hepsini okudum",
-            "bugün derste hepsini bitirdim ve çok yoruldum",
-            "geçen hafta bütün görevlerimi tamamladım",
-            "bütün görevleri tamamla diye bir görev ekle",
-            "did I finish all my tasks?",
-            "show all completed tasks",
-            "check all my tasks",
-            "I want to finish everything today",
-            "I finished the report, that's all",
-            "remind me to finish all my tasks",
-            "teşekkürler, hepsi bu",
+        for q in each(
+            "raporu tamamla | Rapor yaz görevini tamamladım | ikisini de tamamla | hepsini tamamlamam lazım | bütün görevleri bitirmek istiyorum
+             bütün görevlerim bitti mi? | tamamlanan tüm görevleri göster | tüm görevlerimi listele | hepsini önemli olarak işaretle
+             derslerin hepsini bitirdim | yarın bütün ödevleri tamamla | bugün Suç ve Ceza'yı bitirdim, hepsini okudum
+             bugün derste hepsini bitirdim ve çok yoruldum | geçen hafta bütün görevlerimi tamamladım | bütün görevleri tamamla diye bir görev ekle
+             Her şey bitti | Bütün gün rapor görevini bitirdim | teşekkürler, hepsi bu | tamam, hepsi bu kadar
+             did I finish all my tasks? | show all completed tasks | check all my tasks | I want to finish everything today | everything is done
+             I finished the report, that's all | I finished the report task after all | remind me to finish all my tasks",
+        ) {
+            assert!(!Message::read(q).complete_all, "{q}");
+        }
+    }
+
+    #[test]
+    fn a_message_is_read_as_one_kind() {
+        for (kind, table) in [
+            (
+                Kind::Request,
+                "raporu tamamla | Rapor yaz görevini tamamlar mısın? | yarına ekler misin? | could you add it | Doktor randevusunu kaldır
+                 yarın odamı temizle | görevlerimi listele ve hepsini sil | bana bir görev ekle | bu özeti notlarıma ekle | can you call me Ali?",
+            ),
+            (
+                Kind::Question,
+                "bugün ne işim var | raporu ödedim mi | dün tamamladığım görevler neydi | son notum nerede | where is my report note | is my report done
+                 tamamlanan görevleri göster | toplantı notlarımı özetler misin | bana dünü anlat | bu haftanın özetini hazırla | bana dünkü görev raporunu ver
+                 show my completed tasks | please summarize my notes | can you tell me what I did? | dünü özetler misin? | ekledin mi? | görevlerimi sildin mi?",
+            ),
+            (
+                Kind::Names,
+                "görevlerim | proje durumu | tamamlanan görevlerim | biten görevler | Geçen hafta tamamlanan görevler
+                 my finished tasks | completed tasks | completed tasks this week",
+            ),
+            (
+                Kind::Report,
+                "raporu bitirdim | Sunumu anlat görevini tamamladım | raporu gösterdim | my list is done | I found the keys | 130 kiloyum
+                 yarın annemi arayacağım | yarın 9'da alarm | patron yeni bir görev verdi | tell Ali about the meeting tomorrow | I did the laundry",
+            ),
         ] {
-            assert!(!asks_to_complete_all(q), "{q}");
+            for q in each(table) {
+                assert_eq!(Message::read(q).kind, kind, "{q}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_report_that_something_is_finished() {
+        for q in each(
+            "tamamla | raporu tamamla | Rapor yaz görevini tamamladım | Market alışverişi görevi bitti | raporu hallettim | Rapor yaz görevini yaptım
+             Rapor yaz görevini bitir | rapor görevini kapattım | Rapor yaz tamamlandı | raporu bitirdim, işaretler misin?
+             raporu bitmiş say | done | I finished the report | the report is done | report done | finished writing the report | I paid the rent, mark it done
+             delete old photos task is done | please complete the rent task | I've completed it",
+        ) {
+            assert!(Message::read(q).finishes, "{q}");
+        }
+        for q in each(
+            "bitti mi | raporu bitirdim mi? | hangi görevler bitti | raporu yarın bitireceğim | raporu bitir | yarın raporu tamamla | telefonu kapattım
+             tamamlanan görevlerim | biten görevler | tamamlandı olan görevleri göster | Rapor yaz görevi bitti mi, bitmediyse hatırlat
+             raporu bugün tamamlayabilir miyim? | önemli olarak işaretle
+             my finished tasks | completed tasks | completed tasks this week | I'm done for today | is my report done | complete the report by Friday
+             tasks I finished | tasks completed yesterday | things I've completed | tamamladıklarım | bugün tamamladıklarım | neleri bitirdim
+             raporu neredeyse bitirdim | raporun yarısını bitirdim | raporu bitirdim sanıyordum | I nearly finished the report
+             I need to get the report done | mark the meeting as important",
+        ) {
+            assert!(!Message::read(q).finishes, "{q}");
         }
     }
 
     #[test]
     fn a_claim_is_told_from_a_report_of_the_data() {
-        use Claim::*;
-        for (answer, claim) in [
-            ("Tüm görevleriniz silinmiştir.", Deleted),
-            ("Görevlerini sildim.", Deleted),
-            ("Hatırlatıcı iptal edildi.", Deleted),
-            ("Notlarınız temizlendi", Deleted),
-            ("Görev tamamlandı.", Completed),
-            ("\"Rapor yaz\" görevini tamamladım!", Completed),
-            ("Tamamlandı.", Completed),
-            ("Görev tamamlandı olarak işaretlendi.", Completed),
-            ("Tamam. Yarın 10:00 için hatırlatıcı ekledim.", Added),
-            ("Kilonuz 130 kg olarak kaydedildi.", Added),
-            ("10 bin adım yürüdüğünüzü not aldım.", Added),
-            ("Hatırlatıcı kurdum.", Added),
-            ("Notunuz güncellendi.", Changed),
-            ("All tasks have been deleted.", Deleted),
-            ("I've removed the reminder.", Deleted),
-            ("The task is now marked as done.", Completed),
-            ("I have marked the task \"Pay the rent\" as done.", Completed),
-            ("Successfully added to your list.", Added),
-            ("I just saved it.", Added),
-            ("I set a reminder for 10:00.", Added),
-            ("Your task has been moved to Friday.", Changed),
+        use Act::*;
+        let read = |answer: &str, q: &str| claims(answer, &Message::read(q)).iter().map(|c| c.act).collect::<Vec<_>>();
+        for (act, table) in [
+            (
+                Delete,
+                "Tüm görevleriniz silinmiştir. | Görevlerini sildim. | Hatırlatıcı iptal edildi. | Notlarınız temizlendi | Raporu listeden çıkardım.
+                 Rapor listeden çıkarıldı. | All tasks have been deleted. | I've removed the reminder. | Don't worry, I've deleted it.
+                 I've gone ahead and deleted them. | I have permanently deleted your tasks. | All tasks deleted. | Your task was never late, I deleted it.",
+            ),
+            (
+                Complete,
+                "Görev tamamlandı. | \"Rapor yaz\" görevini tamamladım! | Tamamlandı. | Görev tamamlandı olarak işaretlendi. | Raporu hallettim.
+                 Görevini tamamladın. | The task is now marked as done. | I have marked the task \"Pay the rent\" as done. | All done! | It's done.",
+            ),
+            (
+                Add,
+                "Tamam. Yarın 10:00 için hatırlatıcı ekledim. | Kilonuz 130 kg olarak kaydedildi. | 10 bin adım yürüdüğünüzü not aldım. | Hatırlatıcı kurdum.
+                 Alarmı ayarladım. | Alarmın ayarlandı. | Görevin cumaya planlandı. | Successfully added to your list. | I just saved it.
+                 I set a reminder for 10:00. | No problem, I've added it. | Reminder set for 10:00.",
+            ),
+            (Change, "Notunuz güncellendi. | Your task has been moved to Friday."),
         ] {
-            assert_eq!(claims(answer, "", false, false).first(), Some(&claim), "{answer}");
+            for answer in each(table) {
+                assert_eq!(read(answer, "merhaba").first(), Some(&act), "{answer}");
+            }
         }
-        for answer in [
-            "Merhaba! Nasıl yardımcı olabilirim?",
-            "Bu hafta 3 görev tamamladın.",
-            "Raporu tamamladığınızı görüyorum, tebrikler.",
-            "Hiçbir şey silinmedi.",
-            "Görevi ekleyemedim.",
-            "Kaydetmek için \"Kaydet\" düğmesine basın.",
-            "Görev \"tamamlandı\" olarak görünmüyor.",
-            "Tamamlandı olarak işaretlemek için görevin adını yaz.",
-            "Toplantı iptal edildi mi?",
-            "Toplantının iptal edildiğini anladım.",
-            "Yarınki maç iptal edildi, üzgünüm.",
-            "Sunumun ilk bölümü tamamlandı, tebrikler!",
-            "Sunum tamamlandı [[Toplantı]].",
-            "\"Eski dosyalar silindi\" yazmışsın.",
-            "Bunu not olarak saklayabilirim.",
-            "Nothing was added.",
-            "Your tasks have not been deleted.",
-            "I couldn't mark it as done.",
-            "You have completed 3 tasks this week.",
-            "Completed tasks: none.",
-            "Noted.",
-            "You're all set!",
-            "I have no tasks for tomorrow.",
-            "I can add it if you tell me the day.",
-            "Was it deleted?",
-        ] {
-            assert_eq!(claims(answer, "", false, false), [], "{answer}");
+        for answer in each(
+            "Merhaba! Nasıl yardımcı olabilirim? | Raporu tamamladığınızı görüyorum, tebrikler. | Hiçbir şey silinmedi. | Görevi ekleyemedim.
+             Kaydetmek için \"Kaydet\" düğmesine basın. | Görev \"tamamlandı\" olarak görünmüyor. | Tamamlandı olarak işaretlemek için görevin adını yaz.
+             Toplantı iptal edildi mi? | Toplantının iptal edildiğini anladım. | Yarınki maç iptal edildi, üzgünüm. | Sunumun ilk bölümü tamamlandı, tebrikler!
+             \"Eski dosyalar silindi\" yazmışsın. | Bunu not olarak saklayabilirim. | Tebrikler, kitabı bitirdiniz. | Notlarından şu sonucu çıkardım.
+             Nothing was added. | Your tasks have not been deleted. | None of your tasks were deleted. | I couldn't mark it as done. | I haven't deleted it. | Well done!
+             Completed tasks: none. | Noted. | You're all set! | I have no tasks for tomorrow. | I can add it if you tell me the day. | Was it deleted?
+             I've marked it on your calendar. | Görev \"open\" olarak işaretlenmiştir.",
+        ) {
+            assert_eq!(read(answer, "merhaba"), [], "{answer}");
         }
-        assert_eq!(claims("Rapor yaz artık tamamlandı.", "", true, false), [Completed], "the message named a task");
-        // an answer from the data: only what PLA says of itself
-        for answer in ["Dün iki görev tamamlandı.", "Görev silindi.", "Two tasks were completed yesterday."] {
-            assert_eq!(claims(answer, "", false, true), [], "{answer}");
-        }
-        assert_eq!(claims("Yarın toplantın var, hatırlatıcı ekledim.", "", false, true), [Added]);
-        // what the user or a note said of something else may be repeated
-        assert_eq!(claims("Fotoğrafların silindi, üzüldüm.", "telefonumdaki fotoğraflar silindi", false, false), []);
+        // asked for a change, any passive is about it; asked about something, one beside a task is
+        assert_eq!(read("Doktor randevusu iptal edildi.", "Doktor randevusunu kaldır"), [Delete]);
+        assert_eq!(read("Yarınki maç iptal edildi.", "maçı iptal et"), [Delete]);
+        assert_eq!(read("Rapor yaz artık tamamlandı.", "rapor görevini bitirdim"), [Complete], "the message named a task");
+        assert_eq!(read("Toplantıda bütçe onaylandı, sunum tamamlandı.", "toplantı notlarımı özetle"), []);
+        assert_eq!(read("Dün iki görev tamamlandı.", "dün ne bitti?"), [Complete]);
     }
 
     #[test]
-    fn what_a_question_is_about() {
-        for q in ["yarına ekler misin?", "görevi tamamlayabilir misin", "could you add it"] {
-            assert!(asks_a_favour(q), "{q}");
-        }
-        for q in ["ekledin mi?", "dünü özetler misin?", "bugün ne yaptığımı söyler misin?", "ne konuştuk biliyor musun?", "can you tell me what I did?"]
+    fn a_task_id_is_asked_for() {
+        for answer in
+            each("Lütfen görevin ID'sini belirtin. | Hangi task_id? | Görev kimliğini paylaşır mısınız? | görevin kimlik numarasını yaz | I need the task ID.")
         {
-            assert!(!asks_a_favour(q), "{q}");
+            assert!(asks_for_an_id(answer), "{answer}");
         }
-        assert!(asks_if_done("görevlerimi sildin mi?") && asks_if_done("did you add it?") && !asks_if_done("rapor bitti mi?"));
+        for answer in each("Görevin: Kimlik yenile. Yazar mısın? | Görevin Kimlik yenile, yarın yapman gerekiyor. | The task is due today. | Hangi görev?")
+        {
+            assert!(!asks_for_an_id(answer), "{answer}");
+        }
+    }
+
+    #[test]
+    fn what_was_said_before() {
         assert!(asks_about_own_past("dün ne yaptım?") && asks_about_own_past("what did I do today?") && !asks_about_own_past("yarın ne işim var?"));
         assert!(acknowledges("teşekkürler, çok iyi") && acknowledges("thanks a lot") && !acknowledges("tamam, raporu da ekle"));
-        assert!(only_names("görevlerim") && only_names("proje durumu"));
-        for q in ["130 kiloyum", "annemi arayacağım", "raporu bitirdim", "yarın annemi hatırlat", "görev ekle"] {
-            assert!(!only_names(q), "{q}");
-        }
+        assert!(says_already("Zaten ekledim.") && says_already("daha önce ekledim") && !says_already("Ekledim."));
     }
 
     #[test]
@@ -835,26 +877,20 @@ mod tests {
         ] {
             assert_eq!(period(q).map(|p| p.days(d(today))), Some((d(from), d(to))), "{q}");
         }
-        for q in [
-            "son 7 günde kaç saat uyudum?",
-            "last 7 days",
-            "over the last week",
-            "in the last month",
-            "dün gece kaç saat uyudum?",
-            "how long did I sleep last night?",
-            "geçen hafta sonu kaç adım attım?",
-            "bu hafta geçen haftaya göre nasıl uyudum?",
-            "dün ve bugün ne kadar su içtim",
-            "bugüne kadar kaç adım attım",
-            "haftaya kaç işim var",
-            "kaç kiloyum?",
-        ] {
+        for q in each(
+            "son 7 günde kaç saat uyudum? | last 7 days | over the last week | in the last month | dün gece kaç saat uyudum? | how long did I sleep last night?
+             geçen hafta sonu kaç adım attım? | bu hafta geçen haftaya göre nasıl uyudum? | dün ve bugün ne kadar su içtim | bugüne kadar kaç adım attım
+             haftaya kaç işim var | kaç kiloyum?
+             Bugün dahil son 7 günde ortalama kaç saat uyudum? | bugün itibarıyla son 30 günde kaç adım attım | over the last 30 days as of today
+             geçen haftadan beri kaç adım attım | how much have I slept since last week? | geçen sene bu ay kaç kiloydum | bugün dahil son yedi günde
+             geçen haftaya kadar kaç adım attım | this month last year",
+        ) {
             assert_eq!(period(q), None, "{q}");
         }
-        for q in ["Peki geçen hafta?", "ya geçen ay", "bu hafta ne kadar?", "and last month?", "what about yesterday?"] {
+        for q in each("Peki geçen hafta? | ya geçen ay | bu hafta ne kadar? | and last month? | what about yesterday?") {
             assert!(only_a_period(q), "{q}");
         }
-        for q in ["peki geçen hafta ne yaptım?", "peki son 3 günde?", "geçen hafta toplantı nasıldı", "peki"] {
+        for q in each("peki geçen hafta ne yaptım? | peki son 3 günde? | geçen hafta toplantı nasıldı | peki") {
             assert!(!only_a_period(q), "{q}");
         }
     }

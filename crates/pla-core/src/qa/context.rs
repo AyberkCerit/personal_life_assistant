@@ -68,6 +68,8 @@ pub struct Context {
     pub persona: crate::settings::Persona,
     /// The phone's shorter prompt (`engine::compact`).
     pub compact: bool,
+    /// The ids of the open tasks the user says they did (`engine::meant`).
+    pub done: Vec<String>,
 }
 
 fn stamp(ms: i64) -> String {

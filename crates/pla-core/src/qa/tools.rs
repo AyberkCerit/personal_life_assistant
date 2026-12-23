@@ -145,10 +145,9 @@ pub fn write_note(vault: &Vault, title: &str, body: &str) -> Result<String, Stri
     Ok(rel)
 }
 
-/// The titles of the open tasks, all of them (`query_tasks` shows the first ones).
-pub(super) fn open_titles(env: &ToolEnv<'_>) -> Vec<String> {
-    let today = env.now.date_naive();
-    OPEN_LISTS.iter().flat_map(|l| tasks::list_tasks(env.pla, *l, today).unwrap_or_default()).map(|t| t.title).collect()
+/// The open tasks, all of them, the earlier day first (`query_tasks` shows the first ones).
+pub(super) fn open_tasks(env: &ToolEnv<'_>) -> Vec<tasks::TaskView> {
+    OPEN_LISTS.iter().flat_map(|l| tasks::list_tasks(env.pla, *l, env.now.date_naive()).unwrap_or_default()).collect()
 }
 
 /// Whether a task title fits the words the model searched with. Turkish endings vary ("faturayı

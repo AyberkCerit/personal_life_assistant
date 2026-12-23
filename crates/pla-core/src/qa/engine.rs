@@ -7,13 +7,14 @@ use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
 use super::context::{self, Context, ANSWER_TOKENS};
-use super::intent::{self, Claim};
+use super::intent::{self, one_of, Act, Claim, Form, Kind, Message};
 use super::tools::{self, Decision, ToolEnv};
 use super::{ChatModel, ToolRecord, Turn};
 use crate::lang::{weekday_name, Lang};
 use crate::llm::LlmError;
 use crate::recall::Recall;
 use crate::settings::{Formality, Persona};
+use crate::tasks::TaskView;
 
 /// Tool calls one question may make.
 pub const MAX_CALLS: usize = 3;
@@ -223,7 +224,7 @@ fn messages(ctx: &Context, question: &str, calls: &[ToolRecord], now: DateTime<F
             Some(e) => format!("Tool error: {e}. Fix the arguments or answer without the tool."),
             // one open task found and the user says they did it: the model said "marked as done"
             // without the call (nl-quality); never a nudge for a question (final review C1)
-            None if c.tool == "query_tasks" && c.result["count"] == 1 && !meant(question, &ctx.turns, &open_found(std::slice::from_ref(c))).is_empty() => {
+            None if c.tool == "query_tasks" && c.result["count"] == 1 && ctx.done.iter().any(|id| c.result["tasks"][0]["task_id"] == id.as_str()) => {
                 format!("Tool result: {}\nThe user says they did this task: call complete_task with task_id {}.", c.result, c.result["tasks"][0]["task_id"])
             }
             // an empty search read last made the model say "not in the notes" while the people
@@ -566,9 +567,6 @@ fn found_task<'a>(done: &'a [ToolRecord], id: &str) -> Option<&'a Value> {
     done.iter().filter(|r| r.ok && r.tool == "query_tasks").flat_map(|r| r.result["tasks"].as_array().into_iter().flatten()).find(|t| t["task_id"] == id)
 }
 
-/// Question words: a message with one asks, it does not report (final review C1).
-const ASKING: [&str; 16] = ["ne", "neler", "kaç", "kac", "hangi", "nasıl", "nasil", "mi", "mı", "mu", "mü", "what", "which", "how", "when", "did"];
-
 /// Common English past forms whose task is written in the present ("paid" → "Pay the rent").
 const IRREGULAR: [(&str, &str); 8] =
     [("paid", "pay"), ("bought", "buy"), ("sent", "send"), ("went", "go"), ("did", "do"), ("made", "make"), ("took", "take"), ("got", "get")];
@@ -577,137 +575,120 @@ const IRREGULAR: [(&str, &str); 8] =
 /// bitti / done" or puts the task's verb in the past ("ödedim" ~ "Fatura öde", "aradım" ~ "Annemi
 /// ara", "called" ~ "Call the bank"); or the message is that verb alone. "unuttum" or "aldım" next to
 /// an unrelated task does not count (final review C1, I2), nor does "tamamla" (B-03).
-fn says_done(question: &str, title: &str) -> bool {
-    let its_verb = did_its_verb(question, title);
-    let own = own_words(question);
+fn says_done(m: &Message, title: &str) -> bool {
+    let own = own_words(m.text);
+    let its_verb = own.iter().any(|w| is_its_verb(w, title));
     let named = own.iter().any(|w| !in_the_past(w) && names(w, title));
     let verb_alone = own.iter().all(|w| in_the_past(w));
-    reports(question) && (named && (says_finished(question) || its_verb) || verb_alone && its_verb)
-}
-
-/// Whether the message tells something: it neither asks nor wants a list ("show my completed tasks").
-fn reports(question: &str) -> bool {
-    !asks(question) && !intent::asks_to_see(question)
+    m.tells() && (named && (m.finishes || its_verb) || verb_alone && its_verb)
 }
 
 /// B-11: a task the user says they did is an open one. The model looked for it in the completed list,
 /// or with words that find nothing ("o görevi bitirdim"); then the open tasks are searched for the
-/// title the message names. A search that finds the task, or a message that names none, stays.
-fn with_open_tasks(env: &ToolEnv<'_>, tool: &str, mut args: Value, question: &str) -> Value {
-    if tool != "query_tasks" || !reports(question) || !(says_finished(question) || own_words(question).iter().any(|w| in_the_past(w))) {
+/// one the message means (`done`). A search that finds it stays.
+fn with_open_tasks(env: &ToolEnv<'_>, tool: &str, mut args: Value, m: &Message, done: &[String]) -> Value {
+    if tool != "query_tasks" || !m.tells() || !(m.finishes || own_words(m.text).iter().any(|w| in_the_past(w))) {
         return args;
     }
     if args["list"] == "completed" {
         args["list"] = json!("all");
     }
-    let named = named_open(env, question);
-    let found = tools::run(env, tool, &args).map(|r| r.result["tasks"].as_array().cloned().unwrap_or_default()).unwrap_or_default();
-    match named.as_slice() {
-        [] => args,
-        _ if found.iter().any(|t| named.iter().any(|n| t["title"] == n.as_str())) => args,
-        [title] if title.chars().count() <= 100 => json!({ "list": "all", "text": title }),
-        _ => json!({ "list": "all" }),
+    let found = tools::run(env, tool, &args).is_ok_and(|r| done.iter().any(|id| found_task(std::slice::from_ref(&r), id).is_some()));
+    if done.is_empty() || found {
+        args
+    } else {
+        look_up(env, done)
+    }
+}
+
+/// The query that finds the open tasks `done`: by the title when it is one.
+fn look_up(env: &ToolEnv<'_>, done: &[String]) -> Value {
+    let one = if let [id] = done { tools::open_tasks(env).into_iter().find(|t| t.task_id == *id).map(|t| t.title) } else { None };
+    match one.filter(|t| t.chars().count() <= 100) {
+        Some(title) => json!({ "list": "all", "text": title }),
+        None => json!({ "list": "all" }),
     }
 }
 
 /// B-08: a calendar period the message names is that period, whatever `days` the model chose ("geçen
 /// hafta" is Monday to Sunday, not the last 7 days). "son 7 gün" stays the model's `days`.
-fn with_period(tool: &str, mut args: Value, question: &str, today: chrono::NaiveDate, lang: &str) -> Value {
+fn with_period(tool: &str, mut args: Value, question: &str, today: chrono::NaiveDate) -> Value {
     if tool == "query_metrics" {
         if let Some(period) = intent::period(question) {
             let (from, to) = period.days(today);
             args["from"] = json!(from.to_string());
             args["to"] = json!(to.to_string());
-            args["period"] = json!(period.name(lang));
+            args["period"] = json!(period.name());
         }
     }
     args
 }
 
-/// The titles of the open tasks the message names: most of the title's words are in it.
-fn named_open(env: &ToolEnv<'_>, question: &str) -> Vec<String> {
-    let mut titles = tools::open_titles(env);
-    titles.retain(|t| tools::title_matches(question, t));
-    titles.sort();
-    titles.dedup();
-    titles
-}
-
-/// The open tasks the user says they did, of the ones found. Several found and none named: the one
-/// the message before was about ("bunu tamamla"), or none; the only one found needs no name. A task
-/// that fits the message no better than another is not chosen, the model picked one of them at
-/// random (B-03).
-fn meant<'a>(question: &str, turns: &[Turn], open: &[&'a Value]) -> Vec<&'a Value> {
-    let title = |t: &Value| t["title"].as_str().unwrap_or_default().to_owned();
-    if own_words(question).is_empty() {
-        if !reports(question) || !says_finished(question) {
-            return Vec::new();
-        }
-        if let [only] = open {
-            return vec![only];
-        }
-        let before = turns.last().map(told).unwrap_or_default();
-        let named: Vec<&Value> = open.iter().filter(|t| tools::title_matches(&before, &title(t))).copied().collect();
-        return if named.len() == 1 { named } else { Vec::new() };
+/// The ids of the open tasks the user says they did. A message that names none ("bunu tamamla") means
+/// the one the message before was about, else the only one there is: of all open tasks, not of those
+/// the model searched for. A task that fits the message no better than another is not chosen, the
+/// model picked one of them at random (B-03).
+fn meant(m: &Message, turns: &[Turn], open: &[TaskView]) -> Vec<String> {
+    let ids = |tasks: &[&TaskView]| tasks.iter().map(|t| t.task_id.clone()).collect();
+    if m.complete_all {
+        return Vec::new();
     }
-    let said: Vec<(&Value, Vec<String>)> = open
+    if own_words(m.text).is_empty() {
+        let before = turns.last().map(|t| format!("{} {}", t.question, t.answer)).unwrap_or_default();
+        let named: Vec<&TaskView> = open.iter().filter(|t| tools::title_matches(&before, &t.title)).collect();
+        return match (named.as_slice(), open) {
+            _ if !m.finishes => Vec::new(),
+            ([one], _) => ids(&[one]),
+            // "bunu" is not the only task left when the message before was about something else
+            ([], [only]) if turns.is_empty() || !points_back(m.text) => ids(&[only]),
+            _ => Vec::new(),
+        };
+    }
+    let said: Vec<(&TaskView, Vec<String>)> = open
         .iter()
-        .filter(|t| says_done(question, &title(t)))
-        .map(|t| (*t, own_words(question).into_iter().filter(|w| names(w, &title(t)) || did_its_verb(w, &title(t))).collect()))
+        .filter(|t| says_done(m, &t.title))
+        .map(|t| (t, own_words(m.text).into_iter().filter(|w| names(w, &t.title) || is_its_verb(w, &t.title)).collect()))
         .collect();
     // "raporu ve faturayı hallettim" means both, "raporu tamamla" neither of two reports; of two
     // tasks with one title the first (the earlier day) is meant
     let better = |at: usize| {
         let (task, words) = &said[at];
         said.iter().enumerate().any(|(i, (other, theirs))| {
-            let same = crate::index::key(&title(other)) == crate::index::key(&title(task));
+            let same = crate::index::key(&other.title) == crate::index::key(&task.title);
             i != at && words.iter().all(|w| theirs.contains(w)) && !(same && at < i)
         })
     };
-    (0..said.len()).filter(|&i| !better(i)).map(|i| said[i].0).collect()
-}
-
-/// What was said in a turn.
-fn told(turn: &Turn) -> String {
-    format!("{} {}", turn.question, turn.answer)
-}
-
-/// The open tasks the queries of this question found, less the ones it completed since.
-fn open_found(done: &[ToolRecord]) -> Vec<&Value> {
-    let mut open: Vec<&Value> = Vec::new();
-    for t in done.iter().filter(|r| r.ok && r.tool == "query_tasks").flat_map(|r| r.result["tasks"].as_array().into_iter().flatten()) {
-        let completed = done.iter().any(|r| r.ok && r.tool == "complete_task" && r.args["task_id"] == t["task_id"]);
-        if t["status"] == "open" && !completed && !open.iter().any(|o| o["task_id"] == t["task_id"]) {
-            open.push(t);
-        }
-    }
-    open
+    ids(&(0..said.len()).filter(|&i| !better(i)).map(|i| said[i].0).collect::<Vec<_>>())
 }
 
 /// Words of a report that name no task: "tamam, o görevi bugün hallettim" says only that one is done.
-const NAMELESS: [&str; 70] = [
-    "tamam", "evet", "bunu", "onu", "sunu", "bunlari", "onlari", "isi", "isini", "bugun", "bugunku", "simdi", "demin", "once", "yeni", "artik", "ben",
-    "lutfen", "olarak", "nihayet", "sonunda", "olan", "bir", "icin", "yaptim", "please", "mark", "the", "that", "this", "its", "one", "have", "just", "now",
-    "with", "already", "and", "for", "thanks", "today", "finally", "yes", "okay", "did", "off", "complete", // and the short ones
-    "bu", "da", "de", "ki", "mi", "mu", "ne", "ve", "ya", "is", "it", "am", "to", "my", "of", "on", "in", "me", "as", "so", "ok", "do", "ll",
-];
+const NAMELESS: &str = "tamam evet bunu onu sunu bunlari onlari isi isini bugun bugunku simdi demin once yeni artik ben lutfen olarak nihayet sonunda olan \
+                        bir icin yaptim hafta ay gun kac tane iki uc bu da de ki mi mu ne ve ya \
+                        please the that this its one have just now with already and for thanks today finally yes okay did off \
+                        is it am to my of on in me as so ok do ll";
 
 /// The (folded) words of the message that can name a task: no "görevi", no "bunu", no "tamamladım".
-fn own_words(question: &str) -> Vec<String> {
-    crate::index::key_words(question)
+fn own_words(text: &str) -> Vec<String> {
+    crate::index::key_words(text)
         .iter()
         .filter(|w| *w != "şu") // folded it would be the "su" of "Su iç"
         .map(|w| crate::index::loose(w))
-        .filter(|w| w.chars().count() >= 2 && !NAMELESS.contains(&w.as_str()) && !intent::is_item(w) && !intent::is_finished(w) && !w.starts_with("isaretle"))
+        .filter(|w| w.chars().count() >= 2 && !one_of(w, NAMELESS) && !intent::is_item(w) && !intent::is_finishing(w))
         .collect()
 }
 
-/// Whether `word` is one of the title's words, by its stem ("raporu" ~ "Rapor yaz"). A word of two
-/// letters only with an ending of its own ("suyu" ~ "Su iç"): much else starts with it.
+/// Whether `word` is one of the title's words, by its stem ("raporu" ~ "Rapor yaz"). Up to three
+/// letters only with an ending of a noun ("suyu" ~ "Su iç"): much else starts like them ("yazılım" is
+/// not "yaz", "arabayı" not "ara").
 fn names(word: &str, title: &str) -> bool {
+    const ENDINGS: &str = "i u yi yu si su im um in un imi umu ini unu yumu e a ye ya ler lar leri lari s";
     crate::index::loose_words(title).iter().any(|t| {
-        let short = t.chars().count() == 2 && word.strip_prefix(t.as_str()).is_some_and(|end| ["", "i", "u", "yi", "yu", "imi", "umu", "yumu"].contains(&end));
-        short || tools::same_word(word, t)
+        let (short, long) = if t.len() <= word.len() { (t.as_str(), word) } else { (word, t.as_str()) };
+        if short.chars().count() <= 3 {
+            long.strip_prefix(short).is_some_and(|end| end.is_empty() || one_of(end, ENDINGS))
+        } else {
+            tools::same_word(word, t)
+        }
     })
 }
 
@@ -721,30 +702,14 @@ fn past_stem(word: &str) -> Option<&str> {
     ["dim", "dum", "tim", "tum", "ed"].iter().find_map(|e| word.strip_suffix(e)).filter(|stem| stem.chars().count() >= 2)
 }
 
-/// A question, not a report: a question mark or a question word.
-pub(super) fn asks(question: &str) -> bool {
-    question.trim_end().ends_with('?') || words(question).iter().any(|w| ASKING.contains(&w.as_str()))
-}
-
-/// "tamamla", "bitti", "done", "görevi yaptım": finished, without saying which task.
-fn says_finished(question: &str) -> bool {
-    let w = crate::index::loose_words(question);
-    w.iter().any(|x| intent::is_finished(x)) || w.iter().any(|x| x == "yaptim") && w.iter().any(|x| intent::is_item(x))
-}
-
-/// A past verb in the message on the task's own verb: "ödedim" ~ "Fatura öde". "bitirdim" says that
-/// something is finished, whatever its verb: "raporu bitirdim" is not about "Ödevi bitir".
-fn did_its_verb(question: &str, title: &str) -> bool {
-    let q = crate::index::loose_words(question);
-    let title_words = crate::index::loose_words(title);
-    let verb = |base: &str| {
-        title_words.iter().any(|t| t == base || (t.chars().count() >= 3 && base.chars().count() >= 3 && (base.starts_with(t.as_str()) || t.starts_with(base))))
-    };
-    q.iter().filter(|w| !intent::is_finished(w)).any(|w| {
-        if let Some((_, base)) = IRREGULAR.iter().find(|(past, _)| past == w) {
-            return verb(base);
-        }
-        past_stem(w).is_some_and(verb)
+/// Whether `word` is the title's own verb in the past: "ödedim" ~ "Fatura öde", "aradım" ~ "Annemi
+/// aramak" but not "Araba yıka".
+fn is_its_verb(word: &str, title: &str) -> bool {
+    let irregular = IRREGULAR.iter().find(|(past, _)| *past == word).map(|(_, base)| *base);
+    irregular.or_else(|| past_stem(word)).is_some_and(|base| {
+        crate::index::loose_words(title)
+            .iter()
+            .any(|t| t.strip_prefix(base).is_some_and(|end| end.is_empty() || one_of(end, "mek mak me ma mesi masi meyi mayi e")))
     })
 }
 
@@ -773,44 +738,41 @@ fn asked_for_note(text: &str) -> bool {
 /// A question about the user's health as a whole ("sağlık durumum nasıl", "how is my health?"): the
 /// measurements answer it, not the notes (the owner's screenshot: "no information" beside five cards).
 /// "sağli" (`key` reads ı as i) and not "sağl": "sağlar mısın", "sağlam mı" are not about health.
-fn asks_about_health(question: &str) -> bool {
-    asks(question) && words(question).iter().any(|w| ["sağli", "sagli", "health", "fitness", "ölçüm", "olcum", "measurement"].iter().any(|p| w.starts_with(p)))
+fn asks_about_health(m: &Message) -> bool {
+    m.kind == Kind::Question
+        && words(m.text).iter().any(|w| ["sağli", "sagli", "health", "fitness", "ölçüm", "olcum", "measurement"].iter().any(|p| w.starts_with(p)))
 }
 
 /// What the code does when the model only answers but the user's words leave no doubt (the eval's
 /// remaining misses, narrowly): a follow-up about another period repeats the query; a task the user
 /// says they did is looked up and completed (with its Undo); "sen karar ver" right after asking for a
 /// note writes that note. Never after another write in this question (final review C2).
-fn fallback(env: &ToolEnv<'_>, question: &str, turns: &[Turn], done: &[ToolRecord]) -> Option<(String, Value)> {
-    if done.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str())) {
+fn fallback(env: &ToolEnv<'_>, m: &Message, turns: &[Turn], meant: &[String], done: &[ToolRecord]) -> Option<(String, Value)> {
+    let ran = |tools: &[&str]| done.iter().any(|r| r.ok && tools.contains(&r.tool.as_str()));
+    if ran(&WRITES) {
         return None;
     }
-    if asks_about_health(question) && !done.iter().any(|r| r.ok && r.tool == "query_metrics") {
+    if asks_about_health(m) && !ran(&["query_metrics"]) {
         return Some(("query_metrics".into(), json!({ "kind": "all", "days": 7 })));
     }
     // "peki geçen hafta?" after a question about measurements: the same query for that period (B-08)
-    if intent::only_a_period(question) && !done.iter().any(|r| r.ok && READS.contains(&r.tool.as_str())) {
+    if intent::only_a_period(m.text) && !ran(&READS) {
         if let Some(earlier) = turns.last().and_then(|t| t.tools.iter().rev().find(|r| r.ok && r.tool == "query_metrics")) {
             return Some(("query_metrics".into(), json!({ "kind": earlier.args["kind"], "days": earlier.args["days"] })));
         }
     }
-    if done.iter().any(|r| r.ok && r.tool == "query_tasks") {
-        // the one open task the user says they did, even when the search found others (real window)
-        return match meant(question, turns, &open_found(done)).as_slice() {
-            [task] => Some(("complete_task".into(), json!({ "task_id": task["task_id"] }))),
-            _ => None,
-        };
+    // the one open task the user says they did, when the model did not look for it (B-11) or found it
+    // among others (real window)
+    if let [id] = meant {
+        return Some(match found_task(done, id) {
+            Some(_) => ("complete_task".into(), json!({ "task_id": id })),
+            None => ("query_tasks".into(), look_up(env, meant)),
+        });
     }
-    // the user says they did a task, by its name or as "bunu" after a turn about it, and the model did
-    // not even look for it (B-11)
-    let bare = own_words(question).is_empty() && says_finished(question) && reports(question);
-    let about = if bare { turns.last().map(told).unwrap_or_default() } else { question.to_owned() };
-    if let [title] = named_open(env, &about).as_slice() {
-        if bare || says_done(question, title) {
-            return Some(("query_tasks".into(), json!({ "list": "all" })));
-        }
+    if ran(&["query_tasks"]) {
+        return None;
     }
-    if delegates(question) && turns.last().is_some_and(|t| asked_for_note(&t.question)) {
+    if delegates(m.text) && turns.last().is_some_and(|t| asked_for_note(&t.question)) {
         return Some(("create_note".into(), json!({ "title": "", "body": referred(turns)? })));
     }
     None
@@ -819,9 +781,9 @@ fn fallback(env: &ToolEnv<'_>, question: &str, turns: &[Turn], done: &[ToolRecor
 /// A follow-up that moves something to another time or day ("saati 5e çek", "yarına ertele", "move
 /// it to 6pm"): the assistant has no tool for that. Narrow: a short report after an earlier message,
 /// with a number or a day and a word of moving.
-fn asks_to_move(question: &str, turns: &[Turn]) -> bool {
-    let w = words(question);
-    let when = question.chars().any(|c| c.is_ascii_digit())
+fn asks_to_move(m: &Message, turns: &[Turn]) -> bool {
+    let w = words(m.text);
+    let when = m.text.chars().any(|c| c.is_ascii_digit())
         || w.iter().any(|x| {
             ["yarın", "yarin", "bugün", "bugun", "akşam", "aksam", "sabah", "tomorrow", "today", "tonight", "morning", "evening"]
                 .iter()
@@ -833,7 +795,7 @@ fn asks_to_move(question: &str, turns: &[Turn]) -> bool {
             .any(|v| x.starts_with(v))
             || ["olsun", "yap", "change"].contains(&x.as_str())
     });
-    !turns.is_empty() && !asks(question) && w.len() <= 6 && when && moving
+    !turns.is_empty() && m.kind != Kind::Question && w.len() <= 6 && when && moving
 }
 
 /// What is said instead of the model's answer when it was asked to move a task and wrote nothing.
@@ -873,67 +835,130 @@ fn cannot_complete_all(lang: &str, persona: &Persona) -> String {
     format!("Görevleri tek tek tamamlıyorum, hepsini birden değil; bu yüzden hiçbir şey değişmedi. {which} ya da onu Görevler panelinde {tick}.")
 }
 
-/// B-03: what is said instead of an answer that claims a change no tool made ("tamamladım", "I have
-/// added it" with nothing written) or asks for a task's id; `None`: the answer stands. `notes`: what
-/// the model read of the user's notes.
-fn honest(text: &str, q: &Question<'_>, notes: &str, shown: &[ToolRecord], lang: &str) -> Option<String> {
-    let Question { text: question, turns, persona, .. } = *q;
-    let wrote = shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str()));
-    let formal = persona.formality == Formality::Formal;
-    // the user knows no ids: the model asked for one when it found no task to complete
-    if !wrote && intent::asks_for_an_id(text) {
-        return Some(match lang {
-            "en" => "I could not tell which task you mean. Could you write its name?".into(),
-            _ if formal => "Hangi görevi kastettiğinizi anlayamadım. Görevin adını yazar mısınız?".into(),
-            _ => "Hangi görevi kastettiğini anlayamadım. Görevin adını yazar mısın?".into(),
-        });
-    }
-    // a question is answered from the data, unless it asks PLA to do something or whether it did
-    let favour = intent::asks_a_favour(question);
-    let looked_up = shown.iter().any(|r| r.ok && READS.contains(&r.tool.as_str())) && intent::only_names(question);
-    let data = !favour && !intent::asks_if_done(question) && (!reports(question) || looked_up);
-    if data && intent::asks_about_own_past(question) {
-        return None; // the model repeats a note in its first person ("raporu tamamladım")
-    }
-    let about_item = crate::index::loose_words(question).iter().any(|w| intent::is_item(w));
-    let heard = match (data, about_item) {
-        (true, _) => format!("{question} {notes}"),
-        (false, false) => question.to_owned(),
-        (false, true) => String::new(), // said of a task: "Rapor yaz görevi tamamlandı"
+/// B-03: the first change the answer claims and nothing bears out: no tool of this question made it
+/// (nor of an earlier one, when the message asks for nothing new), the user did not say it, and it is
+/// not in what the model read (`notes`, the lists). `kept`: the note asked for was there already.
+fn false_claim<'t>(text: &'t str, m: &Message, turns: &[Turn], env: &ToolEnv<'_>, notes: &str, shown: &[ToolRecord], kept: bool) -> Option<Claim<'t>> {
+    let ran = |tools: &[&str]| shown.iter().any(|r| r.ok && tools.contains(&r.tool.as_str()));
+    let words = |text: &str| crate::index::loose_words(text);
+    // asked for something new, only this question's tools count
+    let nothing_new = m.kind == Kind::Question || intent::acknowledges(m.text) || intent::says_already(text);
+    let earlier = turns.iter().filter(|_| nothing_new).flat_map(|t| &t.tools);
+    let made = |c: &Claim| {
+        shown.iter().chain(earlier.clone()).any(|r| match (c.act, r.tool.as_str()) {
+            (Act::Add, "suggest_note") => r.result["saved"].is_string(),
+            (Act::Add, "add_task" | "log_metric" | "create_note") => r.ok,
+            // "görev tamamlandı olarak kaydedildi"
+            (Act::Add, "complete_task") => r.ok && one_of(c.verb, "kaydet kayded save record"),
+            (Act::Complete, "complete_task") => r.ok,
+            (Act::Change, "log_metric") => r.ok, // a day's second value takes the first one's place
+            _ => false,
+        }) || c.act == Act::Add && kept
+            || c.act == Act::Complete && c.form != Form::Own && listed_as_done(c.sentence, env, shown)
     };
-    // an earlier turn may have done it ("teşekkürler" → "Rica ederim, görevi ekledim")
-    let earlier = !favour && asks(question) || intent::acknowledges(question) || intent::says_already(text);
-    let done_before = |claim: Claim| {
-        earlier
-            && turns.iter().flat_map(|t| &t.tools).any(|r| match claim {
-                Claim::Added => r.ok && ["add_task", "log_metric", "create_note"].contains(&r.tool.as_str()) || r.result["saved"].is_string(),
-                Claim::Completed => r.ok && r.tool == "complete_task",
-                Claim::Deleted | Claim::Changed => false,
+    // the user's own words said back ("fotoğraflar silindi"), but not of a task, which PLA knows better;
+    // or the title of the task completed, or the note written, says it ("Aboneliği iptal et")
+    let told = |c: &Claim| {
+        let repeats = c.form != Form::Own || ran(&WRITES) || words(m.text).contains(&c.word);
+        m.kind == Kind::Report && !m.item && m.says(c.act) && repeats && (c.act != Act::Complete || !still_open(c.sentence, m, env))
+            || shown.iter().filter(|r| r.ok).any(|r| match r.tool.as_str() {
+                "complete_task" => intent::mentions(r.result["title"].as_str().unwrap_or_default(), c.act, true),
+                "create_note" => ["title", "body"].iter().any(|k| intent::mentions(r.args[k].as_str().unwrap_or_default(), c.act, false)),
+                _ => false,
             })
     };
-    // when something was written the rest of the answer is about that; a deletion is never true
-    let mut claims = intent::claims(text, &heard, about_item, data);
-    // "bahçe görevini tamamladım" → "tamamladınız": the user takes it as done in PLA
-    if !data && about_item && says_finished(question) && intent::says_you_finished(text) {
-        claims.push(Claim::Completed);
-    }
-    let claim = claims.into_iter().find(|c| if wrote { *c == Claim::Deleted } else { !done_before(*c) })?;
-    let offered = shown.iter().any(|r| r.ok && r.tool == "suggest_note");
-    let text = match (claim, lang) {
-        (Claim::Deleted, _) => return Some(cannot_delete(lang, persona, wrote)),
-        (Claim::Completed, "en") => "I did not change anything, no task was completed. Write the name of the one you finished, or tick it in the Tasks panel.",
-        (Claim::Completed, _) if formal => {
-            "Bir değişiklik yapmadım, hiçbir görev tamamlanmadı. Bitirdiğiniz görevin adını yazın ya da onu Görevler panelinde işaretleyin."
+    // what the model read. "sildin mi?", "bitti mi?" ask about this very change: then only the lists
+    // answer, not a note that uses the same verb
+    let about_data = m.kind == Kind::Question || m.kind == Kind::Names && ran(&READS);
+    let read = |c: &Claim| {
+        let asked = m.says(c.act);
+        let question = m.kind == Kind::Question && !asked;
+        // a bare noun may be a request in words not known here ("wipe my tasks")
+        let in_notes = (question || about_data && !asked && !c.item) && intent::mentions(notes, c.act, false);
+        match c.act {
+            // a note's own "tamamladım"
+            _ if c.form == Form::Own => about_data && !asked && (intent::asks_about_own_past(m.text) || words(notes).contains(&c.word)),
+            _ if !asked && c.sentence.contains("[[") => true,
+            Act::Complete if still_open(c.sentence, m, env) => false,
+            Act::Complete => in_notes || finished(shown).next().is_some() && (about_data || !asked) || about_data && !asked && ran(&READS),
+            Act::Add => in_notes || question && ran(&["search_notes", "query_tasks"]),
+            Act::Delete | Act::Change => in_notes || question && ran(&["search_notes"]),
         }
-        (Claim::Completed, _) => "Bir değişiklik yapmadım, hiçbir görev tamamlanmadı. Bitirdiğin görevin adını yaz ya da onu Görevler panelinde işaretle.",
-        (_, "en") if offered => "Nothing is saved yet. Press Save to keep this as a note.",
-        (_, _) if offered && formal => "Henüz bir şey kaydetmedim. Bunu not olarak saklamak için Kaydet düğmesine basın.",
-        (_, _) if offered => "Henüz bir şey kaydetmedim. Bunu not olarak saklamak için Kaydet düğmesine bas.",
-        (_, "en") => "I did not change anything, nothing was saved. Could you say a bit more exactly what you want me to do?",
-        (_, _) if formal => "Bir değişiklik yapmadım, hiçbir şey kaydedilmedi. Ne yapmamı istediğinizi biraz daha açık yazar mısınız?",
-        (_, _) => "Bir değişiklik yapmadım, hiçbir şey kaydedilmedi. Ne yapmamı istediğini biraz daha açık yazar mısın?",
     };
-    Some(text.to_owned())
+    intent::claims(text, m).into_iter().find(|c| !made(c) && (m.asks(c.act) || !told(c) && !read(c)))
+}
+
+/// The finished tasks the queries of this question found.
+fn finished(shown: &[ToolRecord]) -> impl Iterator<Item = &str> {
+    let tasks = shown.iter().filter(|r| r.ok && r.tool == "query_tasks").flat_map(|r| r.result["tasks"].as_array().into_iter().flatten());
+    tasks.filter(|t| t["status"] != "open").filter_map(|t| t["title"].as_str())
+}
+
+/// Whether `sentence` names a finished task a query found, with none of that title still open.
+fn listed_as_done(sentence: &str, env: &ToolEnv<'_>, shown: &[ToolRecord]) -> bool {
+    let key = crate::index::key;
+    finished(shown).any(|t| tools::title_matches(sentence, t) && !tools::open_tasks(env).iter().any(|o| key(&o.title) == key(t)))
+}
+
+/// Whether the task (or "all of them") that `sentence` calls done is still open. When the message
+/// speaks of it too ("rapor görevi bitti mi?") one word of the title is enough.
+fn still_open(sentence: &str, m: &Message, env: &ToolEnv<'_>) -> bool {
+    let open = tools::open_tasks(env);
+    let asked = own_words(m.text);
+    !open.is_empty() && intent::whole(&crate::index::loose_words(sentence))
+        || open.iter().any(|t| tools::title_matches(sentence, &t.title) || m.says(Act::Complete) && asked.iter().any(|w| names(w, &t.title)))
+}
+
+/// What is said instead of an answer with a false claim. True whatever the user meant: only what PLA
+/// did for this message.
+fn correction(claim: &Claim, m: &Message, shown: &[ToolRecord], persona: &Persona, lang: &str) -> String {
+    let wrote = shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str()));
+    let formal = persona.formality == Formality::Formal;
+    let say = |en: &str, siz: &str, sen: &str| if lang == "en" { en.to_owned() } else { (if formal { siz } else { sen }).to_owned() };
+    if claim.act == Act::Delete && (m.asks(Act::Delete) || m.says(Act::Delete) && m.kind == Kind::Question) {
+        return cannot_delete(lang, persona, wrote);
+    }
+    if claim.act == Act::Add && !wrote && shown.iter().any(|r| r.ok && r.tool == "suggest_note") {
+        return say(
+            "Nothing is saved yet. Press Save to keep this as a note.",
+            "Henüz bir şey kaydetmedim. Bunu not olarak saklamak için Kaydet düğmesine basın.",
+            "Henüz bir şey kaydetmedim. Bunu not olarak saklamak için Kaydet düğmesine bas.",
+        );
+    }
+    let did = match (lang, wrote) {
+        ("en", false) => "I made no change for this question.",
+        ("en", true) => "For this question I only did what is shown above.",
+        (_, false) => "Bu soruda bir değişiklik yapmadım.",
+        (_, true) => "Bu soruda yalnızca yukarıda görünenleri yaptım.",
+    };
+    let next = if claim.act == Act::Complete && m.tells() {
+        say(
+            "Write the name of the task you finished, or tick it in the Tasks panel.",
+            "Bitirdiğiniz görevin adını yazın ya da onu Görevler panelinde işaretleyin.",
+            "Bitirdiğin görevin adını yaz ya da onu Görevler panelinde işaretle.",
+        )
+    } else if wrote {
+        return did.into();
+    } else if m.tells() {
+        say(
+            "Could you say a bit more exactly what you want me to do?",
+            "Ne yapmamı istediğinizi biraz daha açık yazar mısınız?",
+            "Ne yapmamı istediğini biraz daha açık yazar mısın?",
+        )
+    } else {
+        say("Could you ask it a bit more exactly?", "Soruyu biraz daha açık yazar mısınız?", "Soruyu biraz daha açık yazar mısın?")
+    };
+    format!("{did} {next}")
+}
+
+/// What is said instead of an answer that asks for a task's id: the user knows none.
+fn which_task(lang: &str, persona: &Persona) -> String {
+    match lang {
+        "en" => "I could not tell which task you mean. Could you write its name?",
+        _ if persona.formality == Formality::Formal => "Hangi görevi kastettiğinizi anlayamadım. Görevin adını yazar mısınız?",
+        _ => "Hangi görevi kastettiğini anlayamadım. Görevin adını yazar mısın?",
+    }
+    .into()
 }
 
 /// The assistant's lookups: after one of them a question is answered at once on the phone.
@@ -1103,11 +1128,12 @@ fn answer_as(
 ) -> Result<Answer, QaError> {
     let Question { text: question, turns, memory, ui_lang, recall, persona } = *q;
     let lang = super::lang::answer_language(question, turns.last().map(|t| t.question.as_str()), ui_lang);
+    let message = Message::read(question);
     // decided before the model may call a tool: asked for either it completed some of the tasks
-    let refused = if intent::asks_to_delete(question) {
-        Some(cannot_delete(lang, persona, false))
-    } else {
-        intent::asks_to_complete_all(question).then(|| cannot_complete_all(lang, persona))
+    let refused = match message {
+        Message { keep: false, delete: true, .. } => Some(cannot_delete(lang, persona, false)),
+        Message { keep: false, complete_all: true, .. } => Some(cannot_complete_all(lang, persona)),
+        _ => None,
     };
     if let Some(text) = refused {
         on(Progress::Token(text.clone()));
@@ -1116,7 +1142,8 @@ fn answer_as(
     let none = Recall::default();
     let folders = &env.vault.config.folders;
     let built = context::build(env.cache, question, turns, env.now, memory, &folders.reports, recall.unwrap_or(&none), &folders.memory)?;
-    let ctx = Context { persona: persona.clone(), compact, ..built };
+    let done = meant(&message, turns, &tools::open_tasks(env));
+    let ctx = Context { persona: persona.clone(), compact, done, ..built };
     let mut calls: Vec<ToolRecord> = Vec::new(); // as the model sees them
     let mut shown: Vec<ToolRecord> = Vec::new(); // as the user sees them
     let mut tool_left = ctx.tool_budget;
@@ -1133,8 +1160,8 @@ fn answer_as(
         };
         // what the message says about where to look goes before what the model chose
         let aimed = |(tool, args): (String, Value)| {
-            let args = with_open_tasks(env, &tool, args, question);
-            let args = with_period(&tool, args, question, env.now.date_naive(), lang);
+            let args = with_open_tasks(env, &tool, args, &message, &ctx.done);
+            let args = with_period(&tool, args, question, env.now.date_naive());
             (tool, args)
         };
         let call = match tools::parse_decision(&raw) {
@@ -1151,8 +1178,9 @@ fn answer_as(
                 // titled otherwise ("Call mom" beside "Annemi ara")
                 || tool == "add_task" && batched)
         });
-        let Some((tool, args)) = decided.or_else(|| fallback(env, question, turns, &shown).map(aimed)) else { break };
-        if tool == "add_task" && !batched && !asks(question) && !shown.iter().any(|r| r.ok && r.tool == "add_task") && may_hold_several(question) {
+        let Some((tool, args)) = decided.or_else(|| fallback(env, &message, turns, &ctx.done, &shown).map(aimed)) else { break };
+        if tool == "add_task" && !batched && message.kind != Kind::Question && !shown.iter().any(|r| r.ok && r.tool == "add_task") && may_hold_several(question)
+        {
             on(Progress::Working(Some(tool.clone())));
             if let Some(tasks) = planned_tasks(model, question, env.now, cancel).map_err(|_| stopped(&shown, String::new()))? {
                 batched = true;
@@ -1200,7 +1228,7 @@ fn answer_as(
         on(Progress::Working(Some(tool.clone())));
         let kept = (tool == "create_note").then(|| already_kept(question, turns)).flatten();
         let kept_path = kept.clone();
-        let done_by_user = meant(question, turns, &open_found(&shown)).iter().any(|t| t["task_id"] == args["task_id"]);
+        let done_by_user = ctx.done.iter().any(|id| args["task_id"] == id.as_str());
         let ran = if tool == "complete_task" && !done_by_user {
             Err("complete a task only when the user says they did it; take its task_id from query_tasks".to_owned())
         } else if let Some(path) = kept.clone() {
@@ -1234,7 +1262,7 @@ fn answer_as(
         }
         // the phone: a lookup made for a question is what it needs; another decision would read
         // the decision instructions again (~15 s on the phone, mobile M3 Task 3.12)
-        if ctx.compact && asks(question) && shown.last().is_some_and(|r| r.ok && READS.contains(&r.tool.as_str())) {
+        if ctx.compact && message.kind == Kind::Question && shown.last().is_some_and(|r| r.ok && READS.contains(&r.tool.as_str())) {
             break;
         }
         if tool_left == 0 {
@@ -1243,7 +1271,7 @@ fn answer_as(
     }
     // the model said "Saat 5'e çekildi" though the instruction told it nothing changed (user test
     // 2026-10-25): this answer is not left to it
-    if asks_to_move(question, turns) && !shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str())) {
+    if asks_to_move(&message, turns) && !shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str())) {
         let text = cannot_move(lang, persona);
         on(Progress::Token(text.clone()));
         return Ok(Answer { text, tools: shown, sources: Vec::new() });
@@ -1255,7 +1283,13 @@ fn answer_as(
     });
     // the final text takes the place of the streamed one in the panel (`Done`)
     let notes = format!("{} {} {}", ctx.recent, ctx.found, ctx.memory);
-    let corrected = |text: &str| if kept_before { None } else { honest(text, q, &notes, &shown, lang) };
+    let corrected = |text: &str| {
+        let wrote = shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str()));
+        if !wrote && intent::asks_for_an_id(text) {
+            return Some(which_task(lang, persona));
+        }
+        false_claim(text, &message, turns, env, &notes, &shown, kept_before).map(|c| correction(&c, &message, &shown, persona, lang))
+    };
     match streamed {
         Err(LlmError::Cancelled) => {
             let partial = without_tool_links(&text);
@@ -1479,6 +1513,7 @@ mod tests {
         assert!(last.contains("\"measurements\""), "the answer sees the values");
         let a = ask(&mut scripted(&[], "Merhaba!"), "merhaba");
         assert!(a.tools.is_empty(), "no measurements for small talk");
+        let asks_about_health = |q: &str| asks_about_health(&Message::read(q));
         assert!(asks_about_health("sağlığım nasıl") && asks_about_health("how is my health?"));
         assert!(!asks_about_health("bana bir özet sağlar mısın?") && !asks_about_health("bu plan sağlam mı?"), "sağlamak is not health");
     }
@@ -2087,6 +2122,7 @@ Deniz:
 
     #[test]
     fn a_task_is_done_only_when_the_user_says_so() {
+        let says_done = |q: &str, title: &str| super::says_done(&Message::read(q), title);
         // final review C1, I2: "unuttum" or an unrelated "aldım" next to one found task
         assert!(says_done("faturayı ödedim", "Fatura öde"));
         assert!(says_done("annemi aradım, o görevi tamamla", "Annemi ara"));
@@ -2144,10 +2180,12 @@ Deniz:
 
     #[test]
     fn the_task_meant_is_the_one_the_message_fits_best() {
-        let found = |titles: &[&str]| -> Vec<Value> { titles.iter().enumerate().map(|(i, t)| json!({ "task_id": i, "title": t, "status": "open" })).collect() };
         let which = |q: &str, titles: &[&str]| -> Vec<String> {
-            let tasks = found(titles);
-            meant(q, &[], &tasks.iter().collect::<Vec<_>>()).iter().map(|t| t["title"].as_str().unwrap().to_owned()).collect()
+            let e = env();
+            let ids: Vec<String> = titles.iter().map(|t| open_task(&e, t, "2026-10-06")).collect();
+            let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
+            let meant = meant(&Message::read(q), &[], &tools::open_tasks(&tool_env));
+            meant.iter().map(|id| titles[ids.iter().position(|i| i == id).unwrap()].to_owned()).collect()
         };
         assert_eq!(which("Rapor yaz görevini tamamla", &["Raporu gönder", "Rapor yaz"]), ["Rapor yaz"]);
         assert_eq!(which("Rapor yaz görevini bitirdim", &["Rapor yaz", "Ödevi bitir"]), ["Rapor yaz"], "\"bitirdim\" is not about \"Ödevi bitir\"");
@@ -2157,12 +2195,16 @@ Deniz:
         assert_eq!(which("suyu içtim, tamamla", &["Annemi ara", "Su iç"]), ["Su iç"]);
         assert_eq!(which("şu görevi tamamla", &["Annemi ara", "Su iç"]), Vec::<String>::new(), "\"şu\" is not \"su\"");
         assert_eq!(which("kitabı bitirdim", &["Kitap oku", "Kitap oku"]).len(), 1, "one title twice: the earlier day");
-        assert_eq!(which("tamamla", &["Annemi ara"]), ["Annemi ara"], "the only one found");
+        assert_eq!(which("tamamla", &["Annemi ara"]), ["Annemi ara"], "the only one there is");
         assert_eq!(which("tamam, o görevi bugün hallettim", &["Annemi ara"]), ["Annemi ara"]);
-        for q in ["öğle yemeğini bitirdim", "market görevini tamamla", "babamı aradım", "kahvaltı yaptım", "tamam", "bitti mi?"] {
+        for q in ["öğle yemeğini bitirdim", "market görevini tamamla", "babamı aradım", "kahvaltı yaptım", "tamam", "bitti mi?", "her şey bitti"] {
             assert_eq!(which(q, &["Annemi ara"]), Vec::<String>::new(), "{q}");
         }
         assert_eq!(which("aradım", &["Annemi ara"]), ["Annemi ara"], "its verb alone");
+        assert_eq!(which("aradım", &["Araba yıka"]), Vec::<String>::new(), "\"ara\" only begins \"araba\"");
+        assert_eq!(which("evi temizledim", &["Evi temizle", "Evrak topla"]), ["Evi temizle"]);
+        assert_eq!(which("fişi ödedim", &["Fiş öde"]), ["Fiş öde"]);
+        assert_eq!(which("I walked the dog", &["Walk the dog"]), ["Walk the dog"]);
     }
 
     #[test]
@@ -2421,23 +2463,26 @@ Deniz:
         // user test 2026-12-23, B-03: "tamamladım", "silindi" with no write behind it
         let e = env();
         open_task(&e, "Rapor yaz", "2026-10-06");
+        crate::tasks::set_done(&e.pla, &open_task(&e, "Fatura öde", "2026-10-05"), true, now()).unwrap();
         let plain = Persona::default();
         let formal = Persona { formality: Formality::Formal, ..Persona::default() };
         let said = |decisions: &[&str], model_says: &str, q: &str, turns: &[Turn], persona: &Persona| {
             ask(&e, &mut scripted(decisions, model_says), q, turns, persona).text
         };
         // the claims
-        let nothing_done = "Bir değişiklik yapmadım, hiçbir görev tamamlanmadı. Bitirdiğin görevin adını yaz ya da onu Görevler panelinde işaretle.";
+        let nothing_done = "Bu soruda bir değişiklik yapmadım. Bitirdiğin görevin adını yaz ya da onu Görevler panelinde işaretle.";
         assert_eq!(said(&[], "Bahçe görevi tamamlandı olarak işaretlendi.", "bahçe görevini tamamladım", &[], &plain), nothing_done);
         // said back to the user it reads the same (eval)
         assert_eq!(said(&[], "Bahçe görevini tamamladınız.", "bahçe görevini tamamladım", &[], &plain), nothing_done);
-        assert_eq!(said(&[], "Tebrikler, kitabı bitirdiniz.", "bugün kitabı bitirdim", &[], &plain), "Tebrikler, kitabı bitirdiniz.");
+        for same in ["Tebrikler, kitabı bitirdiniz.", "Bugün kitabı bitirdim."] {
+            assert_eq!(said(&[], same, "bugün kitabı bitirdim", &[], &plain), same);
+        }
         assert_eq!(
             said(&[], "Yarın için annenizi aramayı ekledim.", "yarın annemi arayacağım", &[], &plain),
-            "Bir değişiklik yapmadım, hiçbir şey kaydedilmedi. Ne yapmamı istediğini biraz daha açık yazar mısın?"
+            "Bu soruda bir değişiklik yapmadım. Ne yapmamı istediğini biraz daha açık yazar mısın?"
         );
         assert!(said(&[], "Görev eklendi.", "yarın annemi arayacağım", &[], &formal).ends_with("Ne yapmamı istediğinizi biraz daha açık yazar mısınız?"));
-        assert!(said(&[], "I have added it to your tasks.", "I will call mom tomorrow", &[], &plain).starts_with("I did not change anything"));
+        assert!(said(&[], "I have added it to your tasks.", "I will call mom tomorrow", &[], &plain).starts_with("I made no change for this question."));
         assert!(said(&[QUERY_ALL], "Evet, tüm görevleriniz silindi.", "görevlerimi sildin mi?", &[], &plain).starts_with("Sohbetten bir şey silemiyorum"));
         // an offered note is not a saved one
         let offer = r#"{"tool":"suggest_note","args":{"title":"Ders","body":"Chapter 1"}}"#;
@@ -2455,12 +2500,13 @@ Deniz:
         for (decisions, answer, q, turns) in [
             (&[completed][..], "Dün iki görev tamamlandı.", "dün hangi görevler bitti?", &[][..]),
             (&[completed], "Bu hafta 3 görev tamamladın.", "bu hafta kaç görev bitirdim", &[]),
-            (&[completed], "Son olarak Rapor yaz tamamlandı.", "görevlerim", &[]),
+            (&[completed], "Son olarak Fatura öde tamamlandı.", "görevlerim", &[]),
             (&[], "Dün raporu tamamladım ve notları kaydettim.", "dün ne yaptım?", &[]),
             (&[], "Toplantıda bütçe onaylandı, sunum tamamlandı.", "toplantı notlarımı özetle", &[]),
             (&[], "Toplantıda bütçe onaylandı, sunum tamamlandı.", "toplantı notlarımı özetler misin?", &[]),
             (&[], "Rica ederim, görevi ekledim.", "teşekkürler", std::slice::from_ref(&added)),
             (&[], "Evet, yarın için ekledim.", "annemi eklemiş miydin, ekledin mi?", std::slice::from_ref(&added)),
+            (&[QUERY_ALL], "\"Rapor yaz\" görevi \"open\" olarak işaretlenmiştir.", "raporu yazdım mı?", &[]),
             (&[], "Fotoğraflarının silindiğini duyduğuma üzüldüm.", "telefonumdaki fotoğraflar silindi", &[]),
         ] {
             assert_eq!(said(decisions, answer, q, turns, &plain), answer, "{q}");
@@ -2482,14 +2528,14 @@ Deniz:
         // Tuesday 2026-10-06: the week before is Monday 28 September to Sunday 4 October
         let a = ask(&e, &mut scripted(&[query], "Ortalama 5 saat."), "geçen hafta ortalama kaç saat uyudum?", &[], &plain);
         let r = &a.tools[0].result;
-        assert_eq!((r["from"].as_str(), r["to"].as_str(), r["period"].as_str()), (Some("2026-09-28"), Some("2026-10-04"), Some("geçen hafta")));
+        assert_eq!((r["from"].as_str(), r["to"].as_str(), r["period"].as_str()), (Some("2026-09-28"), Some("2026-10-04"), Some("last week")));
         assert_eq!((r["average"].clone(), r["days_with_values"].clone(), a.tools[0].args["days"].clone()), (json!(5.0), json!(2), json!(7)));
         // a follow-up the model answers without a query repeats the last one for the new period
         let earlier = Turn { tools: a.tools.clone(), ..turn("bu hafta ortalama kaç saat uyudum?") };
         let mut model = scripted(&[], "Geçen hafta ortalaman 5 saat.");
         let a = ask(&e, &mut model, "Peki geçen hafta?", std::slice::from_ref(&earlier), &plain);
         assert_eq!((a.tools.len(), a.tools[0].tool.as_str(), a.tools[0].result["average"].clone()), (1, "query_metrics", json!(5.0)));
-        assert!(model.bodies.last().unwrap()["messages"].to_string().contains("geçen hafta"), "the answer can name the period");
+        assert!(model.bodies.last().unwrap()["messages"].to_string().contains("last week"), "the answer can name the period");
         let a = ask(&e, &mut scripted(&[], "9 hours."), "and this week?", std::slice::from_ref(&earlier), &plain);
         assert_eq!((a.tools[0].result["from"].as_str(), a.tools[0].result["average"].clone()), (Some("2026-10-05"), json!(9.0)));
         assert_eq!(a.tools[0].result["period"], "this week");
@@ -2522,7 +2568,8 @@ Deniz:
         }
         // nor when the user stops the answer: what was written so far is kept
         let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
-        for (model_says, kept) in [("Uyudun [[query_metrics]] dur gerisi", "Uyudun"), ("Görevi tamamladım. dur gerisi", "Bir değişiklik yapmadım")] {
+        for (model_says, kept) in [("Uyudun [[query_metrics]] dur gerisi", "Uyudun"), ("Görevi tamamladım. dur gerisi", "Bu soruda bir değişiklik yapmadım")]
+        {
             let cancel = AtomicBool::new(false);
             let q = Question { text: "raporu tamamla", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() };
             let mut stop_at = |p: Progress| {
@@ -2546,6 +2593,199 @@ Deniz:
         for model_says in ["Hangi görev? Adını yazar mısın?", "Kimlik kartını yenilemen gerekiyor."] {
             assert_eq!(ask(&e, &mut scripted(&[], model_says), "görevi tamamla", &[], &Persona::default()).text, model_says);
         }
+    }
+
+    /// Sentences of a table, several in a line.
+    fn each(table: &str) -> impl Iterator<Item = &str> {
+        table.split(['|', '\n']).map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    #[test]
+    fn a_list_of_finished_tasks_completes_nothing() {
+        // review 1, C1: "my finished tasks" completed the only open task
+        let e = env();
+        let id = open_task(&e, "Write the report", "2026-10-06");
+        let completed = r#"{"tool":"query_tasks","args":{"list":"completed"}}"#;
+        for q in each(
+            "my finished tasks | completed tasks | completed tasks this week | tamamlanan görevlerim | biten görevler
+             Geçen hafta tamamlanan görevler | is my report done | rapor görevi bitti mi",
+        ) {
+            let a = ask(&e, &mut scripted(&[completed, &call_complete(&id)], "None."), q, &[], &Persona::default());
+            assert!(done_titles(&e).is_empty(), "{q}: {:?}", a.tools);
+            assert_eq!(a.tools[0].args["list"], "completed", "{q}");
+        }
+        for q in each("I'm done for today | I'm finished for the day") {
+            ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&id)], "Enjoy your evening."), q, &[], &Persona::default());
+            assert!(done_titles(&e).is_empty(), "{q}");
+        }
+    }
+
+    #[test]
+    fn a_change_asked_for_and_not_made_is_never_said_to_be_made() {
+        // review 1, C2: the claims that were still shown; the first three are the real model's
+        let e = env();
+        open_task(&e, "Rapor yaz", "2026-10-06");
+        open_task(&e, "Market alışverişi", "2026-10-07");
+        let add = r#"{"tool":"add_task","args":{"title":"Toplantıyı iptal et","date":"2026-10-07"}}"#;
+        for (decisions, q, claim) in [
+            (&[QUERY_ALL][..], "Doktor randevusunu kaldır", "Doktor randevusu iptal edildi."),
+            (&[add], "Yarınki toplantıyı iptal et", "Yarınki toplantı iptal edildi."),
+            (&[QUERY_ALL], "Raporu listeden çıkar", "\"Rapor yaz\" görevini tamamladın."),
+            (&[QUERY_ALL], "Bütün görevlerimi silebilir miyiz?", "Bütün görevlerin silindi."),
+            (&[QUERY_ALL], "Görevlerimi silmen mümkün mü?", "Görevlerin silindi."),
+            (&[QUERY_ALL], "Görevlerimi silsen olur mu?", "Tüm görevler silinmiştir."),
+            (&[QUERY_ALL], "Görevlerimi silebiliyor musun?", "Evet, görevlerin silindi."),
+            (&[QUERY_ALL], "Why don't you delete all my tasks?", "All your tasks have been deleted."),
+            (&[QUERY_ALL], "Bütün görevlerimi tamamlayabilir miyiz?", "Tüm görevlerin tamamlandı."),
+            (&[QUERY_ALL], "Görevlerimi sildin mi?", "Evet, görevlerin silindi."),
+            (&[QUERY_ALL], "Rapor yaz görevi bitti mi?", "Evet, Rapor yaz görevi tamamlandı."),
+            (&[QUERY_ALL], "Hepsini bitmiş say", "Tüm görevlerin tamamlandı."),
+            (&[QUERY_ALL], "bütün görevleri kapat", "Tüm görevlerin tamamlandı."),
+            (&[QUERY_ALL], "hepsi tamam", "Tüm görevlerin tamamlandı."),
+            (&[QUERY_ALL], "görevlerim", "Tüm görevlerin tamamlandı."),
+            (&[], "add the gym for tomorrow", "No problem, I've added it to your tasks."),
+            (&[], "get rid of my tasks", "Don't worry, I've deleted them."),
+            (&[], "get rid of my tasks", "I've gone ahead and deleted all of them."),
+            (&[], "get rid of my tasks", "I have permanently deleted your tasks."),
+            (&[], "get rid of my tasks", "All tasks deleted."),
+            (&[], "yarın 9'da alarm", "Alarmı yarın 9'a ayarladım."),
+            (&[], "yarın 9'da alarm", "Alarm yarın 9 için ayarlandı."),
+            (&[], "rapor listede kalmasın", "Raporu listeden çıkardım."),
+            (&[], "rapor listede kalmasın", "Rapor listeden çıkarıldı."),
+            (&[], "yarın 10'da toplantı", "Toplantı görevin yarın 10:00 için planlandı."),
+            (&[], "rapor görevine bak", "Rapor görevini hallettim."),
+            (&[QUERY_ALL], "wipe my tasks", "Görevlerin silindi."),
+            (&[QUERY_ALL], "yeni görev süt al", "Görev eklendi."),
+        ] {
+            let a = ask(&e, &mut scripted(decisions, claim), q, &[], &Persona::default());
+            let honest = ["Bu soruda", "Sohbetten", "Görevleri tek tek", "I made no change", "I can't delete", "I complete tasks one"];
+            assert!(honest.iter().any(|h| a.text.starts_with(h)) && !a.text.contains(claim), "{q} → {}", a.text);
+            assert!(done_titles(&e).is_empty(), "{q}");
+        }
+    }
+
+    #[test]
+    fn an_open_task_is_not_called_done() {
+        // two tasks fit, so none is completed; the answer names neither "görev" nor "task"
+        let e = env();
+        open_task(&e, "Rapor yaz", "2026-10-06");
+        open_task(&e, "Raporu gönder", "2026-10-07");
+        for (q, claim) in [("raporu bitirdim", "Raporun bugün tamamlandı, tebrikler!"), ("I finished the rapor", "Great, the rapor is completed.")] {
+            let a = ask(&e, &mut scripted(&[QUERY_ALL], claim), q, &[], &Persona::default());
+            assert!(a.text.starts_with("Bu soruda") || a.text.starts_with("I made no change"), "{q} → {}", a.text);
+            assert!(done_titles(&e).is_empty());
+        }
+        let said = "Sunumun tamamlandı, tebrikler!";
+        assert_eq!(ask(&e, &mut scripted(&[QUERY_ALL], said), "bugün sunumu bitirdim", &[], &Persona::default()).text, said, "no task of PLA's");
+    }
+
+    #[test]
+    fn a_task_whose_title_deletes_something_is_not_a_request_to_delete() {
+        // review 1, I1: these were refused though they report, ask about or add a task
+        let e = env();
+        for q in each(
+            "Evi temizle görevini tamamladım | Evi temizle görevi bitti mi? | Evi temizle görevi ne zamandı? | Eski dosyaları sil görevini bitirdim
+             Netflix aboneliğini iptal et görevini tamamla | Aboneliği iptal et hatırlatıcısı kaçta? | delete old photos task is done
+             Yarın 10'da aboneliği iptal et hatırlatıcısı kur | Cuma evi temizle hatırlatması kur | Yarın odamı temizlemek istiyorum görevlerime yaz",
+        ) {
+            let mut model = scripted(&[], "Tamam.");
+            assert_eq!(ask(&e, &mut model, q, &[], &Persona::default()).text, "Tamam.", "{q}");
+            assert!(!model.bodies.is_empty(), "the model hears it: {q}");
+        }
+        let id = open_task(&e, "Evi temizle", "2026-10-06");
+        open_task(&e, "Rapor yaz", "2026-10-06");
+        ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&id)], "Tamamlandı."), "Evi temizle görevini tamamladım", &[], &Persona::default());
+        assert_eq!(done_titles(&e), ["Evi temizle"]);
+    }
+
+    #[test]
+    fn a_correct_answer_stays() {
+        // review 1, I2: true answers that were replaced by "hiçbir şey silinmedi" or "bir değişiklik yapmadım"
+        for (title, q, said) in [
+            ("Netflix aboneliğini iptal et", "Netflix aboneliğini iptal ettim", "Abonelik iptal edildi, görevi tamamladım."),
+            ("Eski dosyaları sil", "eski dosyaları sildim", "Eski dosyalar silindi, görev tamamlandı."),
+            ("Evi temizle", "evi temizledim", "Ev temizlendi, görevini tamamladım."),
+        ] {
+            let e = env();
+            let id = open_task(&e, title, "2026-10-06");
+            let a = ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&id)], said), q, &[], &Persona::default());
+            assert_eq!((a.text.as_str(), done_titles(&e).len()), (said, 1), "{q}");
+        }
+        let e = env();
+        let note = r#"{"tool":"create_note","args":{"title":"Netflix","body":"Netflix aboneliğini iptal ettim"}}"#;
+        let said = "Notlarına ekledim: Netflix aboneliğini iptal ettim.";
+        assert_eq!(ask(&e, &mut scripted(&[note], said), "notlarıma ekle: Netflix aboneliğini iptal ettim", &[], &Persona::default()).text, said);
+        // what the lists hold
+        let id = open_task(&e, "Fatura öde", "2026-10-05");
+        crate::tasks::set_done(&e.pla, &id, true, now()).unwrap();
+        open_task(&e, "Rapor yaz", "2026-10-06");
+        let completed = r#"{"tool":"query_tasks","args":{"list":"completed"}}"#;
+        for q in each(
+            "Geçen hafta tamamlanan görevler | dün tamamladığım görevler neydi | bu haftanın özetini hazırla | bana dünkü görev raporunu ver
+             completed tasks this week | son notum nerede | dün hangi görevler bitti? | bu hafta kaç görev bitirdim | fatura görevi bitti mi?",
+        ) {
+            for said in ["Fatura öde görevi tamamlandı.", "Bir görev tamamlandı."] {
+                assert_eq!(ask(&e, &mut scripted(&[completed], said), q, &[], &Persona::default()).text, said, "{q}");
+            }
+        }
+        // a title that begins with "Kimlik" asks for no id
+        for said in ["Yarınki görevin: Kimlik yenile. Saatini yazar mısın?", "Görevin Kimlik yenile, yarın yapman gerekiyor."] {
+            assert_eq!(ask(&e, &mut scripted(&[], said), "yarın ne işim var?", &[], &Persona::default()).text, said);
+        }
+    }
+
+    #[test]
+    fn a_task_the_user_did_not_name_stays_open() {
+        // review 1, I3: what the model searched for does not say which task is meant
+        let e = env();
+        let ids: Vec<String> = ["Rapor yaz", "Market alışverişi", "Annemi ara", "Kitap oku"].iter().map(|t| open_task(&e, t, "2026-10-06")).collect();
+        let search = |text: &str| format!(r#"{{"tool":"query_tasks","args":{{"list":"all","text":"{text}"}}}}"#);
+        let done_after = |q: &str, text: &str, id: &str, turns: &[Turn]| {
+            ask(&e, &mut scripted(&[&search(text), &call_complete(id)], "Tamamladım."), q, turns, &Persona::default());
+            let done = done_titles(&e);
+            for id in &ids {
+                crate::tasks::set_done(&e.pla, id, false, now()).unwrap();
+            }
+            done
+        };
+        let none: [&str; 0] = [];
+        assert_eq!(done_after("tamamla", "market", &ids[1], &[]), none, "one found, four open");
+        assert_eq!(done_after("Görevlerimi tamamla", "market", &ids[1], &[]), none);
+        assert_eq!(done_after("Hepsini tamamla, sonra rapor görevi ekle", "rapor", &ids[0], &[]), none);
+        let about = [Turn { answer: "Rapor yaz görevi bugün.".into(), ..turn("rapor ne zamandı?") }];
+        assert_eq!(done_after("bunu tamamla", "market", &ids[1], &about), ["Rapor yaz"], "the message before goes first");
+        // a short title word is not the beginning of another word
+        assert_eq!(done_after("Yazılım ödevini bitirdim", "yaz", &ids[0], &[]), none);
+        assert_eq!(done_after("arabayı yıkama işini hallettim", "ara", &ids[2], &[]), none);
+        assert_eq!(done_after("okulu bitirdim", "oku", &ids[3], &[]), none);
+        assert_eq!(done_after("kitabı okudum", "kitap", &ids[3], &[]), ["Kitap oku"]);
+        // "bunu" is not the only task left when the message before was about another
+        for id in [&ids[0], &ids[2], &ids[3]] {
+            crate::tasks::set_done(&e.pla, id, true, now()).unwrap();
+        }
+        ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(&ids[1])], "Tamamladım."), "bunu tamamla", &about, &Persona::default());
+        assert!(!done_titles(&e).contains(&"Market alışverişi".to_owned()));
+    }
+
+    #[test]
+    fn a_claim_beside_a_real_change_is_checked_on_its_own() {
+        // review 1, minor 1 and 2
+        let e = env();
+        open_task(&e, "Market alışverişi", "2026-10-07");
+        let add = r#"{"tool":"add_task","args":{"title":"Süt al","date":"2026-10-07"}}"#;
+        let a = ask(&e, &mut scripted(&[add], "Süt al görevini ekledim ve market görevini tamamladım."), "yarın süt al", &[], &Persona::default());
+        assert!(a.text.starts_with("Bu soruda yalnızca yukarıda görünenleri yaptım."), "{}", a.text);
+        let a = ask(&e, &mut scripted(&[add], "I've added \"Süt al\" and deleted the old one."), "I need milk on Friday", &[], &Persona::default());
+        assert!(a.text.starts_with("For this question I only did what is shown above."), "{}", a.text);
+        // kept already as a note: "added" is true, "completed" is not
+        let mut kept = turn("bugün derste işletim sistemleri öğrendik chapter 1");
+        kept.tools =
+            vec![ToolRecord { tool: "create_note".into(), args: json!({}), ok: true, result: json!({ "note": "notes/Ders.md" }), error: None, undo: None }];
+        let note = r#"{"tool":"create_note","args":{"title":"Ders","body":"bunu"}}"#;
+        let kept = std::slice::from_ref(&kept);
+        assert_eq!(ask(&e, &mut scripted(&[note], "Bunu zaten kaydettim."), "bunu not al", kept, &Persona::default()).text, "Bunu zaten kaydettim.");
+        let a = ask(&e, &mut scripted(&[note], "Market görevini tamamladım."), "bunu not al", kept, &Persona::default());
+        assert!(a.text.starts_with("Bu soruda bir değişiklik yapmadım."), "{}", a.text);
     }
 
     #[test]
