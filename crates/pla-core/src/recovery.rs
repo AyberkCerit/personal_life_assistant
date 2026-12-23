@@ -56,7 +56,7 @@ pub fn before_open(data_dir: &Path, vault_root: &Path, this_device: Option<&str>
         Some((Some(device), _)) if Some(device) != this_device => !crate::device::recently_seen(vault_root, device, now) && !syncs(vault_root, device),
         _ => true,
     };
-    let backup = crate::jobs::backups(vault_root).into_iter().filter(offerable).find(|name| intact(&folder.join(name)));
+    let backup = crate::jobs::backups(vault_root).into_iter().filter(offerable).find(|name| backup_intact(&folder.join(name)));
     let offer = (backup.is_some() || damaged).then_some(RestoreOffer { backup, damaged });
     if let Some(offer) = &offer {
         std::fs::write(data_dir.join(OFFER), serde_json::to_string(offer).expect("offer serializes"))?;
@@ -126,11 +126,36 @@ pub(crate) fn put_back(data_dir: &Path, kept: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// SQLite's full integrity check (FR-LOG-006); a file it cannot even open fails it.
-pub fn intact(db: &Path) -> bool {
-    Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .and_then(|c| c.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)))
-        .is_ok_and(|check| check == "ok")
+/// SQLite's full integrity check (FR-LOG-006) of a `pla.db` with its WAL; a file it cannot even open
+/// fails it.
+fn intact(db: &Path) -> bool {
+    Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY).is_ok_and(|c| passes(&c))
+}
+
+/// `intact` for a backup in the vault.
+pub(crate) fn backup_intact(backup: &Path) -> bool {
+    read_backup(backup, |c| Ok(passes(c))).unwrap_or(false)
+}
+
+fn passes(conn: &Connection) -> bool {
+    conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).is_ok_and(|check| check == "ok")
+}
+
+/// Reads a backup and leaves its folder as it was. A backup is in WAL mode like the database it came
+/// from, so even a reader makes an empty `-wal` and a `-shm` beside it, in the user's vault, and a
+/// read-only connection does not remove them. Those that were there before stay.
+pub(crate) fn read_backup<T>(backup: &Path, read: impl FnOnce(&Connection) -> rusqlite::Result<T>) -> rusqlite::Result<T> {
+    let beside = ["-wal", "-shm"].map(|end| {
+        let mut name = backup.as_os_str().to_owned();
+        name.push(end);
+        PathBuf::from(name)
+    });
+    let made: Vec<PathBuf> = beside.into_iter().filter(|p| !p.exists()).collect();
+    let result = Connection::open_with_flags(backup, OpenFlags::SQLITE_OPEN_READ_ONLY).and_then(|c| read(&c));
+    for file in made {
+        let _ = std::fs::remove_file(file); // the connection is closed: nothing reads them
+    }
+    result
 }
 
 /// The files `before_open` moved aside, newest first (for the restore dialog to name).

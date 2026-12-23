@@ -207,13 +207,12 @@ pub fn restore(data_dir: &Path, vault_root: &Path, name: &str, now: DateTime<Fix
         return Err(RestoreError::Unknown(name.to_owned()));
     }
     let source = vault_root.join(".pla").join("backup").join(name);
-    if !crate::recovery::intact(&source) {
+    if !crate::recovery::backup_intact(&source) {
         return Err(RestoreError::Damaged(name.to_owned()));
     }
     // a newer PLA's schema is refused before anything moves (final review C2)
-    let version: i64 = Connection::open_with_flags(&source, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .and_then(|c| c.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |r| r.get(0)))
-        .unwrap_or(0);
+    let version: i64 =
+        crate::recovery::read_backup(&source, |c| c.query_row("SELECT COALESCE(MAX(version), 0) FROM schema_version", [], |r| r.get(0))).unwrap_or(0);
     if version > crate::db::pla_schema_supported() {
         return Err(RestoreError::NewerSchema(name.to_owned()));
     }
@@ -434,6 +433,26 @@ mod tests {
         let err = restore(&data, &vault, "pla-2026-10-05.db", at("2026-10-06T10:00:00+03:00")).unwrap_err();
         assert!(matches!(err, RestoreError::NewerSchema(_)), "{err:?}");
         assert_eq!(titles(&data), ["Dişçi", "Sonra"], "pla.db is where it was");
+    }
+
+    #[test]
+    fn checking_and_restoring_a_backup_leaves_nothing_beside_it() {
+        // user tests: `.db-shm` and `.db-wal` stayed in the vault's backup folder and were synced
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = tmp.path().join("kasa ığşçöü");
+        let conn = open_databases(&tmp.path().join("old")).unwrap().pla;
+        let file = backup(&conn, &vault, d("2026-12-20"), None).unwrap();
+        drop(conn);
+        let new = tmp.path().join("new");
+        let offer = crate::recovery::before_open(&new, &vault, None, at("2026-12-23T09:00:00+03:00")).unwrap();
+        assert_eq!(offer.unwrap().backup.as_deref(), Some("pla-2026-12-20.db"), "the check could read it");
+        restore(&new, &vault, "pla-2026-12-20.db", at("2026-12-23T09:01:00+03:00")).unwrap();
+        let left: Vec<_> = std::fs::read_dir(file.parent().unwrap()).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(left, ["pla-2026-12-20.db"]);
+        // one that was there before is not PLA's to remove
+        std::fs::write(file.with_extension("db-shm"), "").unwrap();
+        restore(&new, &vault, "pla-2026-12-20.db", at("2026-12-23T09:02:00+03:00")).unwrap();
+        assert!(file.with_extension("db-shm").exists() && !file.with_extension("db-wal").exists());
     }
 
     #[test]
