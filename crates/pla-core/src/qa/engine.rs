@@ -908,7 +908,8 @@ fn with_nothing_changed(text: String, m: &Message, lang: &str) -> String {
     if text.is_empty() || NOTHING_CHANGED.iter().any(|said| text.contains(said)) || !intent::may_claim(&text, m) {
         return text;
     }
-    format!("{text} {}", NOTHING_CHANGED[usize::from(lang == "en")])
+    let gap = if text.contains('\n') { "\n\n" } else { " " };
+    format!("{text}{gap}{}", NOTHING_CHANGED[usize::from(lang == "en")])
 }
 
 /// What PLA did for this message; `wrote`: the tools above the answer show it.
@@ -2777,6 +2778,10 @@ Deniz:
             let a = ask(&e, &mut scripted(&[QUERY_ALL], said), q, &[], &Persona::default());
             assert_eq!(a.text, format!("{said} Bu mesajla hiçbir şey değişmedi."), "{q}");
         }
+        // after a list it stands on a line of its own
+        let said = "Görevlerin:\n1. Rapor yaz\n2. Write the report";
+        let a = ask(&e, &mut scripted(&[QUERY_ALL], said), "görevlerimi uçur", &[], &Persona::default());
+        assert_eq!(a.text, format!("{said}\n\nBu mesajla hiçbir şey değişmedi."));
         // a question back, a refusal, an offer; a question, a report, what is for the memory, a text
         for (q, said) in [
             ("görevlerimi uçur", "Hangi görevi kastettin?"),
@@ -2931,6 +2936,15 @@ Deniz:
             ),
             ("Rapor yaz | Fatura öde", "raporu ve faturayı ödemedim, işi bitirdim | raporu bitirdim ama hepsini değil"),
             ("Babamı ziyaret et", "babamı aradım, sunumu bitirdim"),
+            // what is excepted, what somebody else did, a wish
+            (
+                "Write the report | Pay the rent",
+                "I finished everything but the report | everything but the rent is paid | everything except the report is done
+                 all done except the rent | I want the rent paid | I'm supposed to have paid the rent | he sent me the report, I finished lunch",
+            ),
+            ("Rapor yaz | Fatura öde", "rapor hariç her şeyi bitirdim | rapor dışında hepsi bitti | raporu bitirdim diyemem | raporu bitirdim demedim"),
+            ("Call the bank", "the bank called me | I could have called the bank | I hardly called the bank"),
+            ("Fatura öde", "faturayı ödedim gibi hissediyorum"),
         ] {
             for q in each(table) {
                 assert_eq!(done_after(open, q), [""; 0], "{q}");
@@ -2949,6 +2963,10 @@ Deniz:
             ("Rapor yaz | Fatura öde", "raporu bitirdim faturayı yarın öderim, ödemem lazım", "Rapor yaz"),
             ("Rapor yaz | Fatura öde", "raporu bitirdim, fatura kaldı", "Rapor yaz"),
             ("Rapor yaz | Fatura öde", "raporu bitirdim, sırada fatura var", "Rapor yaz"),
+            ("Rapor yaz | Fatura öde", "raporu bitirdim, sıra faturada", "Rapor yaz"),
+            ("Babamı ara | Annemi ara", "babamı aradım annemi sonra", "Babamı ara"),
+            ("Write the report | Pay the rent", "finished the report. rent tomorrow.", "Write the report"),
+            ("Write the report | Pay the rent", "I finished the report and the rent later", "Write the report"),
             ("Rapor yaz | Fatura öde", "raporu bitirdim, faturayı hatırlat", "Rapor yaz"),
             ("Write the report | Pay the rent", "I finished the report and will pay the rent tomorrow", "Write the report"),
             // the name in one clause, the end of it in the next
@@ -2958,6 +2976,13 @@ Deniz:
             ("Go to the gym", "I forgot to tick off the gym task, can you mark it done?", "Go to the gym"),
         ] {
             assert_eq!(done_after(open, q), [done], "{q}");
+        }
+        for (open, q) in [
+            ("Fatura öde | Rapor yaz", "raporu ve faturayı hallettim"),
+            ("Fatura öde | Rapor yaz", "raporu bitirdim, faturayı da"),
+            ("Pay the rent | Write the report", "I finished the report and the rent"),
+        ] {
+            assert_eq!(done_after(open, q).join(" | "), open, "{q}");
         }
     }
 

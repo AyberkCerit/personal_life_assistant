@@ -18,13 +18,17 @@ pub(super) fn past_stem(word: &str) -> Option<&str> {
     ["dim", "dum", "tim", "tum", "ed"].iter().find_map(|e| word.strip_suffix(e)).filter(|stem| stem.chars().count() >= 2)
 }
 
-/// The stem of a Turkish verb that says something is not done ("ödemedim", "ödemeden" → "ode").
+/// The stem of a Turkish verb that says something is not done ("ödemedim", "ödemeden" → "ode"). "namaz"
+/// and "tamam" are none.
 pub(super) fn undone_stem(word: &str) -> Option<&str> {
-    const ENDINGS: [&str; 22] = [
+    const ENDINGS: [&str; 24] = [
         "medim", "madim", "medik", "madik", "medin", "madin", "medi", "madi", "mediler", "madilar", "memisim", "mamisim", "memis", "mamis", "miyorum",
-        "muyorum", "miyor", "muyor", "meden", "madan", "mez", "maz",
+        "muyorum", "miyor", "muyor", "meden", "madan", "mez", "maz", "mem", "mam",
     ];
-    ENDINGS.iter().find_map(|e| word.strip_suffix(e)).filter(|stem| stem.chars().count() >= if word.ends_with('z') { 3 } else { 2 })
+    ENDINGS
+        .iter()
+        .find_map(|e| word.strip_suffix(e))
+        .filter(|stem| stem.chars().count() >= if word.ends_with(['z', 'm']) && !word.ends_with("im") { 3 } else { 2 })
 }
 
 /// "ödeyeceğim", "ödemeliyim": still to be done.
@@ -35,8 +39,8 @@ pub(super) fn is_planned(w: &str) -> bool {
 /// Whether a clause says that something is not done, or not yet: "I haven't paid the rent", "aradım
 /// sayılmaz", "neredeyse bitirdim", "ödemem lazım". "I forgot to tick it off" does not.
 pub(super) fn is_open(c: &[String]) -> bool {
-    const NOT_DONE: &str = "degil neredeyse yarisi yarisini sandim saniyordum sanmistim yerine lazim gerek gerekiyor gerekli \
-                            not never t havent hasnt hadnt didnt isnt arent wasnt nearly almost neither without thought wish should if \
+    const NOT_DONE: &str = "degil neredeyse yarisi yarisini sandim saniyordum sanmistim yerine lazim gerek gerekiyor gerekli haric disinda gibi \
+                            not never t havent hasnt hadnt didnt isnt arent wasnt nearly almost hardly barely neither without thought wish want supposed should if except excluding but \
                             will ll going need must";
     let next = |i: usize| c.get(i + 1).map_or("", String::as_str);
     let marks = c.iter().any(|w| begins(w, "isaretle tamamla") || one_of(w, "mark tick check"));
@@ -47,7 +51,9 @@ pub(super) fn is_open(c: &[String]) -> bool {
             || one_of(w, "unuttum forgot") && !marks
             || one_of(w, "half instead") && one_of(next(i), "of the my")
             || one_of(w, "have has got") && next(i) == "to"
+            || one_of(w, "could would might") && next(i) == "have"
             || w == "before" && next(i).ends_with("ing")
+            || in_the_past(w) && one_of(next(i), "me us") // "the bank called me"
     })
 }
 
@@ -65,7 +71,7 @@ fn own(words: &[String]) -> impl Iterator<Item = String> + '_ {
 
 /// Every word of a message that can name a task.
 pub(super) fn own_words(text: &str) -> Vec<String> {
-    own(&clauses(text).concat()).collect()
+    own(&clauses(text).0.concat()).collect()
 }
 
 /// What one clause of a message says was done.
@@ -78,9 +84,9 @@ pub(super) struct Did {
 }
 
 /// What the clauses say was done, and the words of what they leave open ("faturayı ödemedim", "will
-/// pay the rent"). A clause without a verb goes with the one beside it ("raporu ve faturayı
-/// hallettim"), a verb alone with the clause before ("raporu teslim ettim, tamamla").
-pub(super) fn done_and_open(clauses: &[Vec<String>], asks: &[Option<Act>], finishes: &[bool]) -> (Vec<Did>, Vec<String>) {
+/// pay the rent"). A clause without a verb goes with the one after it ("raporu ve faturayı
+/// hallettim"), or when it is `joined` with the one before ("I finished the report and the rent"), a verb alone with the clause before ("raporu teslim ettim, tamamla").
+pub(super) fn done_and_open(clauses: &[Vec<String>], joined: &[bool], asks: &[Option<Act>], finishes: &[bool]) -> (Vec<Did>, Vec<String>) {
     #[derive(Clone, Copy, PartialEq)]
     enum Part {
         Did,
@@ -97,6 +103,7 @@ pub(super) fn done_and_open(clauses: &[Vec<String>], asks: &[Option<Act>], finis
             Some(_) => Part::Open,
             None if (0..c.len()).any(|i| wants_to_keep(c, i)) || is_open(c) => Part::Open,
             None if *finishes || c.iter().any(|w| is_finishing(w) || in_the_past(w)) => Part::Did,
+            None if c.iter().any(|w| one_of(w, "tomorrow later next yarin sonra")) => Part::Open,
             None if c.iter().any(|w| is_finite(w)) => Part::Says,
             None => Part::Bare,
         })
@@ -155,8 +162,11 @@ pub(super) fn done_and_open(clauses: &[Vec<String>], asks: &[Option<Act>], finis
         waiting.clear();
         before = parts[i];
     }
-    // "I paid the rent and the report"
+    // "I paid the rent and the report", "raporu bitirdim, faturayı da"; "sıra faturada" goes with nothing
+    let last = clauses.len().saturating_sub(1);
+    let too = clauses.last().is_some_and(|c| joined[last] || c.iter().any(|w| one_of(w, "da de too also well")));
     match before {
+        Part::Did if !too => {}
         Part::Did => did.last_mut().expect("the clause before").own.append(&mut waiting),
         Part::Open => open.append(&mut waiting),
         _ => {}

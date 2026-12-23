@@ -20,32 +20,39 @@ pub(super) fn begins(w: &str, list: &str) -> bool {
 /// object and the verb of a request stand in one clause; "ve"/"and" and "ama"/"but" start another
 /// ("görevlerimi planla ve odamı temizle" deletes nothing), and so does a Turkish verb, which ends
 /// its own ("raporu bitirdim faturayı ödeyeceğim").
-pub(super) fn clauses(text: &str) -> Vec<Vec<String>> {
-    const STAYS: &str = "mi mu miydi muydu olarak diye dedi ki say sayilir sayilmaz degil sandim sanirim saniyordum sanmistim galiba ya de da";
-    let mut out = vec![Vec::new()];
+///
+/// With each clause, whether "ve"/"and" joins it to the one before.
+pub(super) fn clauses(text: &str) -> (Vec<Vec<String>>, Vec<bool>) {
+    const STAYS: &str = "mi mu miydi muydu olarak diye dedi ki say sayilir sayilmaz degil sandim sanirim saniyordum sanmistim gibi galiba ya de da";
+    let ends = |w: &str| w == "bitti" || !w.ends_with("ed") && past_stem(w).is_some() || w.ends_with("yorum") || is_planned(w);
+    let mut out: Vec<(Vec<String>, bool)> = Vec::new();
     for part in text.split([',', ';', '.', ':', '!', '?', '(', ')', '\n']) {
-        out.push(Vec::new());
+        out.push((Vec::new(), false));
         let mut ended = false;
         for w in key_words(part) {
             // folded "şu" would be the "su" of "Su iç"
             let w = if w == "şu" { "o".to_owned() } else { loose(&w) };
-            let clause = out.last_mut().expect("one is there");
+            let (clause, _) = out.last_mut().expect("one is there");
+            let last = clause.last().map_or("", String::as_str);
             // the "ve" of "I've" joins nothing
-            if one_of(&w, "and ama fakat but") || w == "ve" && !clause.last().is_some_and(|p: &String| one_of(p, "i we you they")) {
-                out.push(Vec::new());
+            let joins = w == "and" || w == "ve" && !one_of(last, "i we you they");
+            // "everything but the report" is one clause
+            if joins || one_of(&w, "ama fakat") || w == "but" && !clause.iter().any(|w| one_of(w, "everything all")) {
+                out.push((Vec::new(), joins));
                 ended = false;
                 continue;
             }
-            if ended && !one_of(&w, STAYS) {
-                out.push(Vec::new());
+            // "bitirdim diyemem", "aradım sayılmaz"
+            if ended && !one_of(&w, STAYS) && !(ends(last) && undone_stem(&w).is_some()) {
+                out.push((Vec::new(), false));
                 ended = false;
             }
-            ended |= w == "bitti" || !w.ends_with("ed") && past_stem(&w).is_some() || w.ends_with("yorum") || is_planned(&w);
-            out.last_mut().expect("one is there").push(w);
+            ended |= ends(&w);
+            out.last_mut().expect("one is there").0.push(w);
         }
     }
-    out.retain(|c| !c.is_empty());
-    out
+    out.retain(|(c, _)| !c.is_empty());
+    out.into_iter().unzip()
 }
 
 /// Whether a (folded) word names something PLA keeps: a task, a reminder, a note, a record, a
@@ -298,7 +305,7 @@ impl<'a> Message<'a> {
             let pair = |at: usize| c.get(at..at + 2).is_some_and(|p| title_words.iter().any(|t| t.windows(2).any(|q| p == q)));
             pair(i) || i > 0 && pair(i - 1)
         };
-        let clauses = clauses(text);
+        let (clauses, joined) = clauses(text);
         let words = loose_words(text);
         let item = words.iter().any(|w| is_item(w));
         let sees = clauses.iter().any(|c| (0..c.len()).any(|i| wants_to_see(c, i)));
@@ -358,7 +365,7 @@ impl<'a> Message<'a> {
             finished.push(finishes);
         }
         m.finishes = finished.contains(&true);
-        (m.did, m.open) = done_and_open(&clauses, &asked, &finished);
+        (m.did, m.open) = done_and_open(&clauses, &joined, &asked, &finished);
         let favour = !sees && asks_a_favour(&words);
         m.kind = match () {
             _ if favour || m.keep || m.said.iter().any(|(_, f)| *f == Form::Asks) => Kind::Request,
@@ -638,7 +645,6 @@ pub(super) fn may_claim(answer: &str, m: &Message) -> bool {
         let open = |w: &String| {
             one_of(w, "not t cannot never unable nothing none no yok degil hicbir can could would may might if")
                 || undone_stem(w).is_some()
-                || (w.ends_with("mem") || w.ends_with("mam")) && w != "tamam"
                 || w.contains("ebilir")
                 || w.contains("abilir")
         };
