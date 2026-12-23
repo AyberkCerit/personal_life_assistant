@@ -14,7 +14,7 @@ use crate::errors::{ue, UserError};
 use chrono::NaiveDate;
 use chrono::{DateTime, FixedOffset, Local};
 use pla_core::device::Device;
-use pla_core::llm::LlmError;
+use pla_core::llm::{LlmError, ServerStart};
 use pla_core::pipeline::items::ItemRef;
 use pla_core::pipeline::{
     enqueue_all, enqueue_on, has_interactive, process_queue_with, queued_notes, release_claims, Channel, Extractor, Outcome, PipelineSettings, DESKTOP_OWNER,
@@ -356,6 +356,8 @@ impl Extractor for Cancellable<'_> {
 pub enum ModelState {
     NotInstalled,
     Off,
+    /// llama-server is reading the model file (user test finding B-20).
+    Starting,
     Running,
 }
 
@@ -397,6 +399,38 @@ pub enum ReportOutcome {
 type ReportListener = Box<dyn Fn(pla_core::report::Week, &ReportOutcome) + Send>;
 
 type Notify = Box<dyn Fn(&WorkerStatus) + Send>;
+
+/// What the page was told last. The model host shares it: from inside a request that holds the
+/// worker it says that its server starts, and how that went (user test finding B-20). So the model's
+/// state is kept here, and what the worker sends takes it from here.
+#[derive(Clone)]
+struct Told(Arc<Mutex<(Notify, WorkerStatus)>>);
+
+impl Told {
+    fn send(&self, status: &WorkerStatus) {
+        let (notify, last) = &mut *self.0.lock().expect("told lock");
+        *last = WorkerStatus { model: last.model, ..status.clone() };
+        notify(last);
+    }
+
+    /// The model's state between requests, told with the next `send`.
+    fn settle(&self, model: ModelState) {
+        self.0.lock().expect("told lock").1.model = model;
+    }
+
+    fn start_listener(&self) -> pla_core::llm::OnStart {
+        let told = self.clone();
+        Box::new(move |step| {
+            let (notify, last) = &mut *told.0.lock().expect("told lock");
+            last.model = match step {
+                ServerStart::Starting => ModelState::Starting,
+                ServerStart::Running => ModelState::Running,
+                ServerStart::Failed(_) => ModelState::Off,
+            };
+            notify(last);
+        })
+    }
+}
 type Clock = Box<dyn Fn() -> DateTime<FixedOffset> + Send>;
 type MemoryWriter = Box<dyn Fn(&Connection) -> bool + Send>;
 type ExtractorFactory = Box<dyn Fn(pla_core::llm::ServerConfig) -> Box<dyn Extractor + Send> + Send>;
@@ -417,7 +451,7 @@ pub struct Worker {
     conn: Connection,
     extractor: Option<Box<dyn Extractor + Send>>,
     make_extractor: ExtractorFactory,
-    notify: Notify,
+    told: Told,
     clock: Clock,
     external_delay: Duration,
     later: HashMap<String, Instant>,
@@ -474,8 +508,11 @@ impl Worker {
         let model = if extractor.is_some() { ModelState::Off } else { ModelState::NotInstalled };
         let reader = conn.path().and_then(|p| Connection::open(p).ok());
         let interrupt = Arc::new(AtomicBool::new(false));
+        let status = WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false };
+        let told = Told(Arc::new(Mutex::new((notify, status.clone()))));
         if let Some(x) = extractor.as_mut() {
             x.set_interrupt(Arc::clone(&interrupt));
+            x.set_start_listener(told.start_listener());
         }
         let round_before = pla_core::sync::cycle::status(&conn).ok().and_then(|s| s.last_sync_ms);
         Self {
@@ -483,7 +520,7 @@ impl Worker {
             conn,
             extractor,
             make_extractor: Box::new(|cfg| Box::new(pla_core::llm::ModelHost::new(cfg, MODEL_IDLE_AFTER)) as Box<dyn Extractor + Send>),
-            notify,
+            told,
             clock: Box::new(|| Local::now().fixed_offset()),
             external_delay: EXTERNAL_DELAY,
             later: HashMap::new(),
@@ -509,7 +546,7 @@ impl Worker {
             device: None,
             model_file: None,
             on_runtime_wanted: None,
-            status: WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false },
+            status,
         }
     }
 
@@ -657,6 +694,7 @@ impl Worker {
                     }
                     let mut extractor = (self.make_extractor)(cfg);
                     extractor.set_interrupt(Arc::clone(&self.interrupt));
+                    extractor.set_start_listener(self.told.start_listener());
                     self.extractor = Some(extractor);
                     self.status.model = self.model_state();
                     self.status.last_error = None;
@@ -828,10 +866,10 @@ impl Worker {
             self.interrupt.store(false, Ordering::SeqCst);
             self.status.busy = true;
             self.status.queued = pla_core::pipeline::due_count(&self.conn, (self.clock)()).unwrap_or(0);
-            (self.notify)(&self.status); // field borrows: the extractor stays borrowed
+            self.told.send(&self.status); // field borrows: the extractor stays borrowed
             let now = (self.clock)();
             let mut guarded = Cancellable { inner: extractor.as_mut(), stops: &self.stops };
-            let (reader, listener, notify) = (&self.reader, &self.on_added, &self.notify);
+            let (reader, listener, told) = (&self.reader, &self.on_added, &self.told);
             // what is left is published after every note: the phone's runtime notification counts down
             let mut live = self.status.clone();
             // Each note's additions are reported as soon as it is done (FR-EXT-015), not at the end of a long run.
@@ -845,7 +883,7 @@ impl Worker {
                     .collect();
                 live.added += outcomes.iter().filter(|o| matches!(o, Outcome::Added(_))).count();
                 live.queued = live.queued.saturating_sub(1);
-                notify(&live);
+                told.send(&live);
                 if let (Some(listener), false) = (listener, items.is_empty()) {
                     listener(&items);
                 }
@@ -904,7 +942,7 @@ impl Worker {
         };
         self.interrupt.store(false, Ordering::SeqCst);
         self.status.busy = true;
-        (self.notify)(&self.status);
+        self.told.send(&self.status);
         let folders = self.vault.config.folders.clone();
         // a question, a pause, a model removal or closing: later (final review I3)
         let stops = self.stops.clone(); // read while the model borrows the extractor
@@ -1040,7 +1078,7 @@ impl Worker {
                 continue;
             }
             self.status.busy = true;
-            (self.notify)(&self.status);
+            self.told.send(&self.status);
             match summarize_day(model, &cache, &sources, &self.interrupt, &self.clock) {
                 Ok(DaySummary::Saved) => {
                     if let Some(listener) = &self.on_summary {
@@ -1098,7 +1136,7 @@ impl Worker {
                 break;
             }
             self.status.busy = true;
-            (self.notify)(&self.status);
+            self.told.send(&self.status);
             match infer::infer_note(&self.vault, &self.conn, model, note, now, lang, &self.interrupt) {
                 Ok(n) => written += n,
                 Err(infer::InferError::Model(LlmError::Cancelled)) => break,
@@ -1163,7 +1201,7 @@ impl Worker {
         // the question's own vector joins the keyword search.
         // Busy from here on: the panel shows it and the indexer leaves the CPU to the question.
         self.status.busy = true;
-        (self.notify)(&self.status);
+        self.told.send(&self.status);
         let mut vector: Option<(Vec<f32>, String)> = None;
         if let Some(embedder) = memory.lock().expect("embeds lock").as_mut() {
             let pending = pla_core::memory::embed_pending(&cache, embedder.as_mut(), 8, Instant::now() + Duration::from_secs(10), &cancel);
@@ -1391,15 +1429,17 @@ impl Worker {
     }
 
     fn model_state(&self) -> ModelState {
-        match &self.extractor {
+        let model = match &self.extractor {
             None => ModelState::NotInstalled,
             Some(x) if x.is_running() => ModelState::Running,
             Some(_) => ModelState::Off,
-        }
+        };
+        self.told.settle(model);
+        model
     }
 
     fn publish(&self) {
-        (self.notify)(&self.status);
+        self.told.send(&self.status);
     }
 }
 
@@ -2029,6 +2069,45 @@ mod tests {
         let s = wait_for(&statuses, |s| s.last_error.is_some());
         let error = s.last_error.unwrap();
         assert!(error.starts_with("model|"), "{error}");
+    }
+
+    /// A model host whose server starts at the first request, as `ModelHost` does; `false`: it fails.
+    struct Starts {
+        works: bool,
+        up: bool,
+        listener: Option<pla_core::llm::OnStart>,
+    }
+    impl Extractor for Starts {
+        fn extract_raw(&mut self, _: NaiveDate, _: &str) -> Result<String, LlmError> {
+            let say = self.listener.as_ref().expect("the worker listens");
+            if !self.up {
+                say(ServerStart::Starting);
+                if !self.works {
+                    let e = LlmError::Exited("exit code 1".into());
+                    say(ServerStart::Failed(&e));
+                    return Err(e);
+                }
+                self.up = true;
+                say(ServerStart::Running);
+            }
+            Ok(TASK.into())
+        }
+        fn is_running(&self) -> bool {
+            self.up
+        }
+        fn set_start_listener(&mut self, listener: pla_core::llm::OnStart) {
+            self.listener = Some(listener);
+        }
+    }
+
+    #[test]
+    fn the_status_says_that_the_model_is_starting_and_then_that_it_runs() {
+        // user test finding B-20: it said "idle" while llama-server read the file, and to the run's end
+        let (_tmp, _handle, statuses, _data) = setup(Some(Box::new(Starts { works: true, up: false, listener: None })));
+        wait_for(&statuses, |s| s.model == ModelState::Running && !s.busy);
+        let mut seen: Vec<(ModelState, bool)> = statuses.lock().unwrap().iter().map(|s| (s.model, s.busy)).collect();
+        seen.dedup();
+        assert_eq!(seen, [(ModelState::Off, true), (ModelState::Starting, true), (ModelState::Running, true), (ModelState::Running, false)]);
     }
 
     /// A model that is there but does not answer (llama-server would not start).

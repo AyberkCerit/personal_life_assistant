@@ -64,7 +64,7 @@
   .dot { width: 0.5rem; height: 0.5rem; border-radius: var(--radius-full); background: var(--color-text-muted); }
   .running .dot { background: var(--color-accent); }
   /* only while it is working, not all the time the model is loaded (deferred design minor) */
-  .running.busy .dot { animation: pulse 1.6s var(--ease-standard) infinite; }
+  .starting .dot, .running.busy .dot { animation: pulse 1.6s var(--ease-standard) infinite; }
   .error { display: inline-flex; gap: var(--space-1); align-items: center; color: var(--color-danger); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .end { margin-left: auto; display: inline-flex; }
   /* the status row is 1.75rem tall with a border: a smaller gear keeps it from pushing the page */

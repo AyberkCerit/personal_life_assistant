@@ -638,6 +638,7 @@
             modelMissing={status.model === "not_installed"}
             {notesOnly}
             paused={status.paused}
+            modelStarting={status.model === "starting"}
             {assistantName}
             onOpenNote={(p) => void openNote(p)}
             onOpenLink={(target) => void openCited(target)}

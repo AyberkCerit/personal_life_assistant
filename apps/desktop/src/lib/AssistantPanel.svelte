@@ -11,7 +11,7 @@
   import { noteName } from "./links";
   import { failure, lang, say, t, tf, type Key } from "./i18n";
   import { APP_VERSION, canReport, reportMail } from "./report";
-  import { answerParts, apply, qaError, shown, started, toolLine, warmDue, type QaEvent, type ShownTurn } from "./qa";
+  import { answerParts, apply, qaError, shown, started, toolLine, warmDue, workingKey, type QaEvent, type ShownTurn } from "./qa";
   import Button from "./ui/Button.svelte";
   import IconButton from "./ui/IconButton.svelte";
 
@@ -22,6 +22,7 @@
     modelMissing,
     notesOnly = false,
     paused = false,
+    modelStarting = false,
     assistantName = "",
     onOpenNote,
     onOpenLink,
@@ -32,6 +33,8 @@
     notesOnly?: boolean;
     /** Background AI paused: no read-ahead (and none counted, so it comes once resumed). */
     paused?: boolean;
+    /** llama-server is reading the model file: a question waits for that first. */
+    modelStarting?: boolean;
     /** The name the user gave the assistant ("" = the default title). */
     assistantName?: string;
     onOpenNote: (path: string) => void;
@@ -306,7 +309,7 @@
             {/if}
           {/if}
           {#if turn.status === "running" && turn.working !== undefined}
-            <p class="working">{turn.working ? t(`qa.using.${turn.working}` as Key) : t("qa.thinking")}</p>
+            <p class="working">{t(workingKey(turn.working, modelStarting))}</p>
           {/if}
           {#if turn.status === "stopped"}<p class="muted">{t("qa.stopped")}</p>{/if}
           {#if turn.status === "failed"}<p class="error"><CircleAlert size={14} strokeWidth={2} aria-hidden="true" />{turnFailure(turn)}</p>{/if}

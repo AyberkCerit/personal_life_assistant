@@ -8,7 +8,7 @@
   import PenLine from "@lucide/svelte/icons/pen-line";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import type { PluginListener } from "@tauri-apps/api/core";
-  import { api, inTauri, type MetricRecord, type TreeEntry, type VaultInfo } from "./lib/api";
+  import { api, inTauri, type MetricRecord, type TreeEntry, type VaultInfo, type WorkerStatus } from "./lib/api";
   import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
   import { applyTheme, type ThemePref } from "./theme/mode";
   import type { RestoreOffer, Section } from "./lib/settings";
@@ -120,6 +120,7 @@
   // Task 3.12: the assistant tab, on a class A phone once the model is installed (mobileShell.ts)
   let assistantEnabled = $state(false);
   let modelMissing = $state(true);
+  let modelState = $state<WorkerStatus["model"]>("off");
   let assistantName = $state("");
   let aiPaused = $state(false);
   const tabs = $derived(tabsFor(assistantEnabled));
@@ -684,7 +685,8 @@
     const unModel = api.onModelChanged(() => void readAssistant());
     const unRemoved = api.onModelRemoved(() => void readAssistant());
     const unPaused = api.onPausedChanged((p) => (aiPaused = p));
-    void api.workerStatus().then((s) => (aiPaused = s.paused)).catch(() => {});
+    const unStatus = api.onStatus((s) => (modelState = s.model));
+    void api.workerStatus().then((s) => ((aiPaused = s.paused), (modelState = s.model))).catch(() => {});
     return () => {
       window.removeEventListener("popstate", onPop);
       void listenForBack(false);
@@ -700,6 +702,7 @@
       void unModel.then((f) => f());
       void unRemoved.then((f) => f());
       void unPaused.then((f) => f());
+      void unStatus.then((f) => f());
     };
   });
 </script>
@@ -815,6 +818,7 @@
             <AssistantPanel
               {modelMissing}
               paused={aiPaused}
+              modelStarting={modelState === "starting"}
               {assistantName}
               onOpenNote={(p) => void openNote(p)}
               onOpenLink={(target) => void openCited(target)}

@@ -84,6 +84,12 @@ const periodName = (p: string) => lookup(`qa.period.${p.replace(" ", "_")}`) ?? 
 
 const s = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
+/** What a question waits for: the tool at work, the model that is still starting, or its thinking. */
+export function workingKey(tool: string | null, modelStarting: boolean): Key {
+  if (tool) return `qa.using.${tool}` as Key;
+  return modelStarting ? "status.model.starting" : "qa.thinking";
+}
+
 /** What a tool call did, as an i18n key and its values (FR-QA-008: shown with Undo). */
 export function toolLine(r: ToolRecord): { key: Key; values: Record<string, string> } {
   // the tool's own check is written for the model, in English: the line names the tool only, the

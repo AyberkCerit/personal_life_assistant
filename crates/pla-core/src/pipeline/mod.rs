@@ -34,6 +34,8 @@ pub trait Extractor {
     /// A switch that stops the call in flight (removing the model, a question, pause, closing):
     /// once set, `extract_raw` returns `LlmError::Cancelled` within about a second.
     fn set_interrupt(&mut self, _flag: std::sync::Arc<std::sync::atomic::AtomicBool>) {}
+    /// Who hears that the model process starts, and how that went (FR-MDL-014).
+    fn set_start_listener(&mut self, _listener: crate::llm::OnStart) {}
     /// The same model for the Q&A panel (FR-QA-003), when this extractor has one.
     fn chat_model(&mut self) -> Option<&mut dyn crate::qa::ChatModel> {
         None
