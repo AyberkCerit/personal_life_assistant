@@ -2708,6 +2708,7 @@ Deniz:
         // review 1, I2: true answers that were replaced by "hiçbir şey silinmedi" or "bir değişiklik yapmadım"
         for (title, q, said) in [
             ("Netflix aboneliğini iptal et", "Netflix aboneliğini iptal ettim", "Abonelik iptal edildi, görevi tamamladım."),
+            ("Aboneliği iptal et", "aboneliği iptal ettim", "Abonelik iptal edildi, görevi tamamladım."),
             ("Eski dosyaları sil", "eski dosyaları sildim", "Eski dosyalar silindi, görev tamamlandı."),
             ("Evi temizle", "evi temizledim", "Ev temizlendi, görevini tamamladım."),
         ] {
@@ -2720,6 +2721,16 @@ Deniz:
         let note = r#"{"tool":"create_note","args":{"title":"Netflix","body":"Netflix aboneliğini iptal ettim"}}"#;
         let said = "Notlarına ekledim: Netflix aboneliğini iptal ettim.";
         assert_eq!(ask(&e, &mut scripted(&[note], said), "notlarıma ekle: Netflix aboneliğini iptal ettim", &[], &Persona::default()).text, said);
+        // the model's own words after a note it wrote
+        for (n, said) in each(
+            "Notun başarıyla eklendi. | Not başarıyla oluşturuldu. | Notuna ekledim. | Notlarımıza ekledim. | Kitap önerileri notunu oluşturdum.
+             Note created with the title \"Boiler Valve Issue\".",
+        )
+        .enumerate()
+        {
+            let note = format!(r#"{{"tool":"create_note","args":{{"title":"Ders {n}","body":"İşletim sistemleri, bölüm {n}"}}}}"#);
+            assert_eq!(ask(&e, &mut scripted(&[&note], said), "notlarıma ekle bunu", &[], &Persona::default()).text, said);
+        }
         // what the lists hold
         let id = open_task(&e, "Fatura öde", "2026-10-05");
         crate::tasks::set_done(&e.pla, &id, true, now()).unwrap();
