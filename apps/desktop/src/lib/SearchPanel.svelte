@@ -1,11 +1,12 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Hash from "@lucide/svelte/icons/hash";
   import X from "@lucide/svelte/icons/x";
   import { api, type SearchHit, type TagCount, type TreeEntry } from "./api";
   import { t, tf } from "./i18n";
   import { snippetParts } from "./links";
   import { fold } from "./media";
+  import type { SearchMemo } from "./searchMemo";
   import IconButton from "./ui/IconButton.svelte";
 
   // FR-EDT-012/014/015: full-text search with folder and tag filters, and the tag list.
@@ -13,12 +14,21 @@
     entries,
     onOpen,
     onClose,
-  }: { entries: TreeEntry[]; onOpen: (path: string, line: string | null) => void; onClose: () => void } = $props();
+    memo,
+  }: {
+    entries: TreeEntry[];
+    /** `line`: the result's snippet where it marks a word (the editor finds that line), else the index's line. */
+    onOpen: (path: string, line: string | null) => void;
+    onClose: () => void;
+    /** The phone keeps the search here while a result is open (user test O15). */
+    memo?: SearchMemo;
+  } = $props();
 
-  let query = $state("");
-  let folder = $state("");
-  let tag = $state("");
-  let hits = $state<SearchHit[]>([]);
+  const before = untrack(() => memo);
+  let query = $state(before?.query ?? "");
+  let folder = $state(before?.folder ?? "");
+  let tag = $state(before?.tag ?? "");
+  let hits = $state<SearchHit[]>(before?.hits ?? []);
   let tags = $state<TagCount[]>([]);
   let input: HTMLInputElement | undefined = $state();
   let loading = $state(false);
@@ -27,6 +37,10 @@
 
   const folders = $derived(entries.filter((e) => e.is_dir && e.depth === 0).map((e) => e.path));
   const searching = $derived(query.trim() !== "" || tag !== "");
+
+  $effect(() => {
+    if (memo) Object.assign(memo, { query, folder, tag, hits });
+  });
 
   $effect(() => {
     const [q, f, g] = [query, folder, tag];
@@ -59,6 +73,7 @@
   export function showTag(name: string) {
     tag = fold(name); // as the index keeps tags, so the list shows it selected
     query = "";
+    folder = "";
   }
 
   export function focus() {
@@ -67,7 +82,8 @@
   }
 
   onMount(() => {
-    focus();
+    // coming back to a search, the results are wanted, not the keyboard over them
+    if (!before?.query && !before?.tag) focus();
     void loadTags();
     const un = api.onIndexChanged(() => {
       void loadTags();
@@ -106,7 +122,7 @@
     <ul class="hits">
       {#each hits as h (h.note_path)}
         <li>
-          <button onclick={() => onOpen(h.note_path, h.line_text)}>
+          <button onclick={() => onOpen(h.note_path, h.snippet.includes("\u0002") ? h.snippet : h.line_text)}>
             <span class="title">{h.title}</span>
             <span class="snippet">{#each snippetParts(h.snippet) as part, i (i)}{#if part.hit}<mark>{part.text}</mark>{:else}{part.text}{/if}{/each}</span>
             <span class="path">{h.note_path}</span>

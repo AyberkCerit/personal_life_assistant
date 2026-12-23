@@ -14,7 +14,7 @@
   import { NoteDoc } from "./saving";
   import { NoteSession } from "./triggers";
   import { revealRange } from "./tasks";
-  import { completionQuery, linkAt, linkRest, tappedLink } from "./links";
+  import { completionQuery, linkAt, linkRest, snippetRange, tappedLink } from "./links";
   import { tookRoom, type Room } from "./keyboard";
   import { autocompletion, startCompletion, type CompletionContext } from "@codemirror/autocomplete";
   import { applyMd, diff, type MdAction } from "./mdToolbar";
@@ -224,7 +224,8 @@
     sync();
     readMeta(note.text, 0);
     if (reveal) {
-      const range = revealRange(note.text, reveal);
+      // a search result hands over its snippet (marked), anything else the text of the block
+      const range = reveal.includes("\u0002") ? snippetRange(note.text, reveal) : revealRange(note.text, reveal);
       if (range) {
         current.dispatch({ selection: range, scrollIntoView: true });
         current.focus(); // show the selected source line (FR-TSK-017)

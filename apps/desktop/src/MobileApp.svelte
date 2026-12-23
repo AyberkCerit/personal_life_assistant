@@ -46,6 +46,7 @@
   import type { MdAction } from "./lib/mdToolbar";
   import TodayTasks from "./lib/mobile/TodayTasks.svelte";
   import NotesTab from "./lib/mobile/NotesTab.svelte";
+  import { freshSearch } from "./lib/searchMemo";
   import AssistantPanel from "./lib/AssistantPanel.svelte";
 
   let loaded = $state(false);
@@ -93,6 +94,7 @@
   let treeMenu = $state(false);
   let blockMenu = $state(false);
   let searchOpen = $state(false);
+  let searchMemo = $state(freshSearch()); // the Notes tab's search, kept while a result is open
   let settingsOpen = $state(false);
   let settingsSection = $state<Section>("general");
   let settingsRefocus = $state<string | null>(null);
@@ -335,6 +337,7 @@
   }
 
   async function vaultOpened(info: VaultInfo) {
+    if (info.path !== vaultPath) searchMemo = freshSearch(); // another vault's results
     vaultPath = info.path;
     inbox = info.inbox;
     folders = info.folders;
@@ -782,6 +785,7 @@
           bind:windowOpen={treeDialog}
           bind:menuOpen={treeMenu}
           bind:searchOpen
+          bind:memo={searchMemo}
           onOpen={(p, line) => void openNote(p, line)}
         />
       {:else if screen.tab === "tasks"}

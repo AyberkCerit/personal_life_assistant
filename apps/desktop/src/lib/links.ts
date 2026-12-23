@@ -75,3 +75,22 @@ export function snippetParts(snippet: string): { text: string; hit: boolean }[] 
   }
   return parts;
 }
+
+/**
+ * The line a search result shows, in the editor's text (user test O15). The index gives the first
+ * line holding any searched word, which is often not the line in the result's snippet; so the
+ * snippet's own text is looked for (after the front matter, which is not searched), and the line of
+ * its first marked word selected. A note changed since it was indexed: the first line with that word.
+ */
+export function snippetRange(fileText: string, snippet: string): { anchor: number; head: number } | null {
+  const text = fileText.replace(/\r\n?/g, "\n");
+  const body = /^\uFEFF?---\n[\s\S]*?\n(?:---|\.\.\.)(?:\n|$)/.exec(text)?.[0].length ?? 0;
+  const shown = snippet.replace(/^…|…$/g, "");
+  const word = /\u0002([^\u0003]*)\u0003/.exec(shown);
+  if (!word) return null;
+  const at = text.indexOf(shown.replace(/[\u0002\u0003]/g, ""), body);
+  const hit = at >= 0 ? at + word.index : text.indexOf(word[1], body);
+  if (hit < 0) return null;
+  const end = text.indexOf("\n", hit);
+  return { anchor: text.lastIndexOf("\n", hit) + 1, head: end < 0 ? text.length : end };
+}

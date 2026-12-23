@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { completionQuery, linkAt, linkRest, noteName, snippetParts, tappedLink, wikilinks } from "./links";
+import { completionQuery, linkAt, linkRest, noteName, snippetParts, snippetRange, tappedLink, wikilinks } from "./links";
 
 describe("links helpers", () => {
   it("names a note by its path or file name", () => {
@@ -66,5 +66,31 @@ describe("links helpers", () => {
       { text: " <b>var</b>…", hit: false },
     ]);
     expect(snippetParts("")).toEqual([]);
+  });
+});
+
+describe("the line a search result opens (user test O15)", () => {
+  const line = (file: string, snippet: string) => {
+    const r = snippetRange(file, snippet);
+    return r && file.replace(/\r\n/g, "\n").slice(r.anchor, r.head);
+  };
+  const hit = (word: string) => `\u0002${word}\u0003`;
+
+  it("is the line the result shows, not the first one holding a word", () => {
+    const file = "süt al\nsonra eve dön\nyarın dişçi için süt yok";
+    expect(line(file, `…yarın ${hit("dişçi")} için ${hit("süt")} yok`)).toBe("yarın dişçi için süt yok");
+  });
+  it("is the whole line of the first marked word when the snippet runs over two", () => {
+    const file = "bir iki üç\ndört beş";
+    expect(line(file, `…iki ${hit("üç")}\ndört…`)).toBe("bir iki üç");
+  });
+  it("is not found in the front matter, which is not searched", () => {
+    const file = "---\r\naliases: [Dişçi]\r\n---\r\nDişçi\r\n";
+    expect(snippetRange(file, hit("Dişçi"))).toEqual({ anchor: 25, head: 30 });
+    expect(line(file, hit("Dişçi"))).toBe("Dişçi");
+  });
+  it("falls back to the marked word when the note has changed since it was indexed", () => {
+    expect(line("yeni satır\nsüt aldım", `eski ${hit("süt")} al`)).toBe("süt aldım");
+    expect(snippetRange("başka", hit("süt"))).toBeNull();
   });
 });
