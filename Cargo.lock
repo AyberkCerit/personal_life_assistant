@@ -2987,6 +2987,7 @@ name = "pla-desktop"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "gio",
  "jni",
  "notify-debouncer-full",
  "pla-android-alarms",

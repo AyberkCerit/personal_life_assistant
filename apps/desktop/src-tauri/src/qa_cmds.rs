@@ -150,7 +150,7 @@ pub fn qa_save_suggestion(app: AppHandle, state: State<AppState>, turn_id: Strin
     Ok(rel)
 }
 
-/// FR-QA-008: takes back tool call `index` of turn `turn_id`. A note goes to the Recycle Bin.
+/// FR-QA-008: takes back tool call `index` of turn `turn_id`. A note goes to the trash.
 #[tauri::command]
 pub fn qa_undo(app: AppHandle, state: State<AppState>, turn_id: String, index: usize) -> Result<(), String> {
     let kind = with_session(&state, |session| {
