@@ -31,7 +31,8 @@ object Headless {
 
   /** The Today widget (MOB-WDG-001): `{"today": {"notes_only", "open", "more", "tasks": [{"task_id",
    * "title", "time", "overdue", "done"}]}, "texts": {"title", "empty", "notes_only", "more", "todo",
-   * "overdue", "done"}}`, the texts in PLA's language. `rows` is how many fit (1 to 5). */
+   * "overdue", "done"}}`, the texts in PLA's language (`more` with `{n}` to fill in). `rows` is how many fit (1 to
+   * 5). Each call is a sync round. */
   @JvmStatic external fun widgetToday(dataDir: String, rows: Int): String
 
   /** A tap on the widget (MOB-WDG-002): `done` is the state wanted, not a flip. */

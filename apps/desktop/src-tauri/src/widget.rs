@@ -40,6 +40,7 @@ pub struct WidgetToday {
 /// Once something was done today the last row is kept for the task done last, so a second tap
 /// reopens it, and rows left free show those done before it; a single row is an open task's as long
 /// as there is one. Today's routine tasks are made first: the app may not have been opened today.
+/// `WidgetPlan.fit` (Kotlin) cuts an answer to fewer rows by the same rule: change both together.
 pub fn today(conn: &mut Connection, now: DateTime<FixedOffset>, rows: usize) -> Result<WidgetToday, String> {
     let rows = rows.clamp(1, WIDGET_ROWS_MAX);
     let date = now.date_naive();

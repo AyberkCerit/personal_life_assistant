@@ -204,14 +204,15 @@ pub fn gate_reminder_action(task_id: &str, action: ReminderAction, now: DateTime
     Ok(())
 }
 
-/// The "Today" widget's texts, in PLA's language (FR-SET-012). `more` is ready to show; the last
-/// three say a task's state to a screen reader.
+/// The "Today" widget's texts, in PLA's language (FR-SET-012). In `more`, `{n}` is the number of
+/// tasks that did not fit: the widget fills it in, as its landscape and portrait views differ. The
+/// last three say a task's state to a screen reader.
 #[derive(Debug, Serialize)]
 pub struct WidgetTexts {
     pub title: &'static str,
     pub empty: &'static str,
     pub notes_only: &'static str,
-    pub more: String,
+    pub more: &'static str,
     pub todo: &'static str,
     pub overdue: &'static str,
     pub done: &'static str,
@@ -242,7 +243,7 @@ pub fn gate_widget_today(rows: usize, now: DateTime<FixedOffset>) -> Result<Widg
         title: s.widget_title,
         empty: s.widget_empty,
         notes_only: s.widget_notes_only,
-        more: s.widget_more.replace("{n}", &today.more.to_string()),
+        more: s.widget_more,
         todo: s.widget_todo,
         overdue: s.widget_overdue,
         done: s.done,

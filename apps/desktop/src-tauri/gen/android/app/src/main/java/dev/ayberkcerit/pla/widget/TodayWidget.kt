@@ -58,7 +58,7 @@ class TodayWidget : AppWidgetProvider() {
     AlarmScheduler.rearm(context)
   }
 
-  /** An answer of `Headless.widgetToday` with its texts, in PLA's language. */
+  /** An answer of `Headless.widgetToday` with its texts, in PLA's language (`{n}` in `more`). */
   private class Today(
     val answer: WidgetAnswer,
     val title: String,
@@ -83,13 +83,20 @@ class TodayWidget : AppWidgetProvider() {
     @Synchronized
     fun refresh(context: Context) {
       val manager = AppWidgetManager.getInstance(context) ?: return
-      for (id in manager.getAppWidgetIds(ComponentName(context, TodayWidget::class.java))) {
-        // the launcher gives the height in landscape (MIN) and in portrait (MAX)
+      val ids = manager.getAppWidgetIds(ComponentName(context, TodayWidget::class.java))
+      if (ids.isEmpty()) return
+      // the launcher gives the height in landscape (MIN) and in portrait (MAX)
+      val rows = ids.associateWith { id ->
         val options = manager.getAppWidgetOptions(id)
-        val landscape = WidgetPlan.rows(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT))
-        val portrait = WidgetPlan.rows(options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT))
-        val views = draw(context, ask(context, portrait))
-        manager.updateAppWidget(id, if (landscape == portrait) views else RemoteViews(draw(context, ask(context, landscape)), views))
+        fun fitting(height: String) = WidgetPlan.rows(options.getInt(height))
+        fitting(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT) to fitting(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+      }
+      // asked once, for the most rows: every question is a sync round
+      val today = ask(context, rows.values.maxOf { (landscape, portrait) -> maxOf(landscape, portrait) })
+      for ((id, fitting) in rows) {
+        val (landscape, portrait) = fitting
+        val views = draw(context, today, portrait)
+        manager.updateAppWidget(id, if (landscape == portrait) views else RemoteViews(draw(context, today, landscape), views))
       }
     }
 
@@ -127,7 +134,7 @@ class TodayWidget : AppWidgetProvider() {
         WidgetRow(t.getString("task_id"), t.getString("title"), time, t.getBoolean("overdue"), t.getBoolean("done"))
       }
       return Today(
-        WidgetAnswer(today.getBoolean("notes_only"), today.getInt("more"), rows),
+        WidgetAnswer(today.getBoolean("notes_only"), today.getInt("open"), today.getInt("more"), rows),
         texts.getString("title"),
         texts.getString("empty"),
         texts.getString("notes_only"),
@@ -137,9 +144,9 @@ class TodayWidget : AppWidgetProvider() {
     }
 
     /** Sets every part anew: the launcher may apply this over what it already shows. */
-    private fun draw(context: Context, today: Today?): RemoteViews {
+    private fun draw(context: Context, today: Today?, rows: Int): RemoteViews {
       val views = RemoteViews(context.packageName, R.layout.widget_today)
-      val view = WidgetPlan.view(today?.answer)
+      val view = WidgetPlan.view(today?.answer?.let { WidgetPlan.fit(it, rows) })
       val message = when (view) {
         is WidgetView.Rows -> null
         WidgetView.Empty -> today?.empty
@@ -147,7 +154,8 @@ class TodayWidget : AppWidgetProvider() {
         WidgetView.Failed -> context.getString(R.string.widget_failed)
       }
       views.setTextViewText(R.id.widget_title, today?.title ?: context.getString(R.string.app_name))
-      show(views, R.id.widget_more, today?.more.takeIf { view is WidgetView.Rows && view.more > 0 })
+      val more = if (view is WidgetView.Rows) view.more else 0
+      show(views, R.id.widget_more, today?.more?.replace("{n}", more.toString()).takeIf { more > 0 })
       show(views, R.id.widget_message, message)
       views.setViewVisibility(R.id.widget_rows, if (view is WidgetView.Rows) View.VISIBLE else View.GONE)
       views.removeAllViews(R.id.widget_rows)
