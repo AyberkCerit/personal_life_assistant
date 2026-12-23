@@ -200,7 +200,7 @@ Yazar cihaz günlerce kapalı kalabilir; telefon söyleneni o sürede unutmuş g
 
 ### Task 6.6: Anlamsal arama ölçümü (kapı)
 
-> **Durum (2026-12-22):** (a) bitti, [PR 84](https://github.com/AyberkCerit/personal_life_assistant/pull/84). Anlamsal arama elenmedi: ortak kök taşımayan 20 soruda hibrit + bağ 20/20, kelime + bağ 0/20; günlük 20 soruda 20/20 ve 16/20; eski 22 vakada gerileme yok. (b) telefon ölçümü 5.12 bitince yapılır, 6.7 kararı onu bekler. Ayrıntı ve soru kelimelerini 5 harfe kesme fikri `research/retrieval-eval/RESULTS.md`'de (43142b8); o fikir uygulanmadan önce yeni, daha önce kullanılmamış sorularla doğrulanmalı.
+> **Durum (2026-12-22):** (a) bitti, [PR 84](https://github.com/AyberkCerit/personal_life_assistant/pull/84). Anlamsal arama elenmedi: ortak kök taşımayan 20 soruda hibrit + bağ 20/20, kelime + bağ 0/20; günlük 20 soruda 20/20 ve 16/20; eski 22 vakada gerileme yok. (b) telefon ölçümü 5.12 bitince yapılır. **Karar (2026-12-23, anlamsal arama thread'inden aktarıldı):** anlamsal arama telefonda olacak. (b) artık aç/kapat kapısı değil, 6.7'nin değerlerini verir (`EMBED_PEAK_MB`, hız, ısı); sınırlardan biri tutmazsa kapatılmaz, çözüm Ayberk'e sorulur. Ayrıntı ve soru kelimelerini 5 harfe kesme fikri `research/retrieval-eval/RESULTS.md`'de (43142b8); o fikir uygulanmadan önce yeni, daha önce kullanılmamış sorularla doğrulanmalı.
 
 Kod yazmadan önce iki soru: telefonda ek değer var mı, telefon kaldırıyor mu. Ölçütler ölçümden önce sabitlenir.
 
@@ -226,7 +226,9 @@ Kod yazmadan önce iki soru: telefonda ek değer var mı, telefon kaldırıyor m
 
 ### Task 6.7: Anlamsal arama: aç ya da kaldır (MOB-MEM-003)
 
-**Kapı geçmediyse:** `SEMANTIC_ON_PHONE` `false` kalır; `memory_cmds::remove_unused_model()` telefonda açılışta daha önce inmiş EmbeddingGemma dosyasını ve `.part` kopyasını siler (yalnız PLA'nın model klasöründeki katalog adı). Test `only_the_catalogue_embedding_file_goes`. Spec: Hafıza satırı "telefonda kelime araması + bağ". Commit `chore(mobile): drop the unused search model`. Task biter.
+**Karar (2026-12-23):** aşağıdaki "Kapı geçtiyse" yolu yapılır, plandaki sırasında.
+
+**Kapı geçmediyse (artık yalnız Ayberk vazgeçerse):** `SEMANTIC_ON_PHONE` `false` kalır; `memory_cmds::remove_unused_model()` telefonda açılışta daha önce inmiş EmbeddingGemma dosyasını ve `.part` kopyasını siler (yalnız PLA'nın model klasöründeki katalog adı). Test `only_the_catalogue_embedding_file_goes`. Spec: Hafıza satırı "telefonda kelime araması + bağ". Commit `chore(mobile): drop the unused search model`. Task biter.
 
 **Kapı geçtiyse:**
 
@@ -299,7 +301,7 @@ Kod yazmadan önce iki soru: telefonda ek değer var mı, telefon kaldırıyor m
 | K1 | Kapsam ve sıra | Tam kapsam (widget, hafıza, anlamsal arama ölçümü, PDF, graf) ya da yalnız M6a + M6b; PDF ve graf sonraya kalabilir | Tam kapsam, bu sırayla. AI pack, uygulama kilidi, çöp listesi, tablet, Wear OS, iOS dışarıda |
 | K2 | Süren bir haftalık senkron denemesi (5.12) sırasında ne yapılsın | (a) 6.1 düzeltmesi şimdi yazılıp iki cihaza kurulur, 7 gün sayımı kurulumdan yeniden başlar. (b) Şimdi yazılır, deneme bitince kurulur; o zamana kadar hafıza dosyasında çakışma çıkarsa nedeni bu hata olabilir. (c) M6 kodu deneme bitene kadar hiç başlamaz (spec §18'in kuralı) | (a); öbür task'ların kodu da deneme sürerken ilerler, telefona kurulmaz |
 | K3 | Telefonda söylenen bilgiyi ortak hafıza dosyasına kim yazsın | Yazar cihaz (genelde masaüstü): çakışma olmaz, ama bilgi dosyaya masaüstü açılınca girer; telefon o arada bilgiyi yine kullanır. Her cihaz kendi dosyasını yazar: bekleme yok, ama aynı konu iki dosyada çelişebilir | Yazar cihaz |
-| K4 | Anlamsal arama telefona gelsin mi | Ölçüm kapısı geçerse gelir: 334 MB indirme ve ikinci model süreci. Geçmezse kelime araması + bağ kalır; telefona daha önce inmiş 334 MB dosya silinir | 6.6'daki sınırlarla ölçüp ona göre karar vermek |
+| K4 | Anlamsal arama telefona gelsin mi | Ölçüm kapısı geçerse gelir: 334 MB indirme ve ikinci model süreci. Geçmezse kelime araması + bağ kalır; telefona daha önce inmiş 334 MB dosya silinir | 6.6'daki sınırlarla ölçüp ona göre karar vermek **Karar (2026-12-23): gelecek** |
 | K5 | Widget ana ekranda neyi göstersin | Görev başlıkları açıkta (telefonu eline alan görür) ya da yalnız sayı ("3 görev") | Başlıklar, dokununca tamamla / geri aç, hızlı not düğmesi |
 | K6 | PDF kütüphanesi (PDFium) indirilsin mi | 3,3 MB, bir kez, 6.8 başlarken; APK da birkaç MB büyür. Hayırsa 6.8 yapılmaz | Evet |
 
