@@ -7,7 +7,8 @@ use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
 use super::context::{self, Context, ANSWER_TOKENS};
-use super::intent::{self, in_the_past, one_of, past_stem, Act, Claim, Did, Form, Kind, Message, IRREGULAR};
+use super::done::{in_the_past, own_words, past_stem, Did, IRREGULAR};
+use super::intent::{self, one_of, Act, Claim, Form, Kind, Message};
 use super::period;
 use super::tools::{self, Decision, ToolEnv};
 use super::{ChatModel, ToolRecord, Turn};
@@ -893,7 +894,7 @@ fn listed_as_done(sentence: &str, env: &ToolEnv<'_>, shown: &[ToolRecord]) -> bo
 /// speaks of it too ("rapor görevi bitti mi?") one word of the title is enough.
 fn still_open(sentence: &str, m: &Message, env: &ToolEnv<'_>) -> bool {
     let open = tools::open_tasks(env);
-    let asked = intent::own_words(m.text);
+    let asked = own_words(m.text);
     !open.is_empty() && intent::whole(&crate::index::loose_words(sentence))
         || open.iter().any(|t| tools::title_matches(sentence, &t.title) || m.says(Act::Complete) && asked.iter().any(|w| names(w, &t.title)))
 }

@@ -2,6 +2,7 @@
 //! of tools; every turn is kept in pla.db (FR-QA-014) and never indexed (FR-MEM-014).
 
 pub mod context;
+mod done;
 pub mod engine;
 pub mod examples;
 mod intent;
