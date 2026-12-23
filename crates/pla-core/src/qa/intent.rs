@@ -89,13 +89,14 @@ const VERBS: [(Act, &str, &str); 4] = [
         "sil kaldir temizle cikar iptal+et iptal+ed iptal+ol",
         "delete/deleted remove/removed clear/cleared erase/erased cancel/cancelled cancel/canceled",
     ),
-    (Act::Change, "guncelle degistir ertele", "update/updated change/changed move/moved reschedule/rescheduled"),
+    (Act::Change, "guncelle degistir ertele tasi kaydir cek", "update/updated change/changed move/moved reschedule/rescheduled postpone/postponed push/pushed"),
 ];
 
 /// Verbs that are said of the world as well ("toplantı iptal edildi", "sunum tamamlandı"): their
 /// passive is about PLA only beside something it keeps.
-const OF_THE_WORLD: &str = "olustur kur planla ayarla tamamla bitir bit hallet halled kapat kaldir temizle cikar iptal+et iptal+ed iptal+ol degistir ertele \
-                            create schedule set complete finish check clear cancel change move";
+const OF_THE_WORLD: &str =
+    "olustur kur planla ayarla tamamla bitir bit hallet halled kapat kaldir temizle cikar iptal+et iptal+ed iptal+ol degistir ertele tasi kaydir cek \
+                            create schedule set complete finish check clear cancel change move push";
 
 /// The change the word at `i` speaks of, its verb and how it stands.
 fn verb(c: &[String], i: usize) -> Option<(Act, &'static str, Form)> {
@@ -150,6 +151,10 @@ fn in_turkish(c: &[String], i: usize, stem: &str, act: Act) -> Option<Form> {
 /// The form of an English verb at `i`.
 fn in_english(c: &[String], i: usize, base: &str, past: &str, act: Act) -> Option<Form> {
     let w = c[i].as_str();
+    // "did you delete it", "is the report done"
+    if one_of(w, &format!("{base} {past}")) && i > 0 && one_of(&c[0], "did is are was were") {
+        return Some(Form::Passive);
+    }
     if w == base && asked_in_english(c, i, act != Act::Complete) {
         return Some(Form::Asks);
     }
@@ -469,26 +474,31 @@ pub(super) struct Claim<'a> {
 /// edildi"); asked about something, only one beside a task or a note is.
 pub(super) fn claims<'a>(answer: &'a str, m: &Message) -> Vec<Claim<'a>> {
     let mut out = Vec::new();
-    for sentence in answer.split_inclusive(['.', '!', '?', ';', '\n']).filter(|s| !s.trim_end().ends_with('?')) {
+    // "tasks are deleted in the Tasks panel" tells how it is done
+    let how = loose_words(m.text).windows(2).any(|p| p[0] == "how" && one_of(&p[1], "do can to should"));
+    for sentence in answer.split_inclusive(['.', '!', '?', ';', '\n']) {
         let plain = without_quotes(sentence);
         let all = loose_words(&plain);
         let short = all.len() <= 2;
         let item = all.iter().any(|w| is_item(w));
         let event = all.iter().any(|w| begins(w, "randevu toplanti etkinlik appointment meeting event"));
-        for part in plain.split(',') {
+        let asks = plain.trim_end().ends_with('?');
+        for (n, part) in plain.split(',').enumerate() {
             let c = loose_words(part);
             for i in 0..c.len() {
                 let Some((act, verb, form)) = verb(&c, i) else { continue };
                 // "tamamlandı olarak görünüyor" names a state
                 let named = c.get(i + 1).is_some_and(|n| one_of(n, "olarak mi mu diye"));
                 let of_pla = match (form, m.kind) {
-                    (Form::Own, _) => true,
                     (Form::Asks, _) => false,
+                    // "Raporu sildim, başka bir şey var mı?"
+                    _ if asks => form == Form::Own && n < plain.matches(',').count(),
+                    (Form::Own, _) => true,
                     (Form::You, _) if act != Act::Complete => false,
                     (_, Kind::Request) => true,
-                    (_, Kind::Question) => item || short,
-                    // the user finished something, maybe a task: the open ones tell
+                    // the user finished something, or asks whether, maybe a task: the open ones tell
                     _ if act == Act::Complete && m.says(act) => true,
+                    (_, Kind::Question) => (item || short) && !how,
                     _ => item || short || m.item || event || form == Form::Passive && !one_of(verb, OF_THE_WORLD),
                 };
                 // "marked on your calendar", "\"open\" olarak işaretlendi": not as done
@@ -802,7 +812,8 @@ mod tests {
                 Delete,
                 "Tüm görevleriniz silinmiştir. | Görevlerini sildim. | Hatırlatıcı iptal edildi. | Notlarınız temizlendi | Raporu listeden çıkardım.
                  Rapor listeden çıkarıldı. | All tasks have been deleted. | I've removed the reminder. | Don't worry, I've deleted it.
-                 I've gone ahead and deleted them. | I have permanently deleted your tasks. | All tasks deleted. | Your task was never late, I deleted it.",
+                 I've gone ahead and deleted them. | I have permanently deleted your tasks. | All tasks deleted. | Your task was never late, I deleted it.
+                 Raporu sildim, başka bir şey var mı? | I've deleted it, anything else?",
             ),
             (
                 Complete,
@@ -815,7 +826,10 @@ mod tests {
                  Alarmı ayarladım. | Alarmın ayarlandı. | Görevin cumaya planlandı. | Successfully added to your list. | I just saved it.
                  I set a reminder for 10:00. | No problem, I've added it. | Reminder set for 10:00.",
             ),
-            (Change, "Notunuz güncellendi. | Your task has been moved to Friday."),
+            (
+                Change,
+                "Notunuz güncellendi. | Görevin saat 5'e çekildi. | Görevi cumaya taşıdım. | Your task has been moved to Friday. | I pushed your task to Friday.",
+            ),
         ] {
             for answer in each(table) {
                 assert_eq!(read(answer, "merhaba").first(), Some(&act), "{answer}");
@@ -838,6 +852,9 @@ mod tests {
         assert_eq!(read("Rapor yaz artık tamamlandı.", "rapor görevini bitirdim"), [Complete], "the message named a task");
         assert_eq!(read("Toplantıda bütçe onaylandı, sunum tamamlandı.", "toplantı notlarımı özetle"), []);
         assert_eq!(read("Dün iki görev tamamlandı.", "dün ne bitti?"), [Complete]);
+        assert_eq!(read("Yes, the report is completed.", "is the report done?"), [Complete]);
+        assert_eq!(read("Tasks are deleted with the Delete button.", "how do I delete a task?"), [], "how it is done");
+        assert_eq!(read("Tick it in the Tasks panel and it is marked as done.", "how can I finish a task"), []);
     }
 
     #[test]

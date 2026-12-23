@@ -851,6 +851,8 @@ fn false_claim<'t>(text: &'t str, m: &Message, turns: &[Turn], env: &ToolEnv<'_>
             // "görev tamamlandı olarak kaydedildi"
             (Act::Add, "complete_task") => r.ok && one_of(c.verb, "kaydet kayded save record"),
             (Act::Complete, "complete_task") => r.ok,
+            // "Done! I've added it."
+            (Act::Complete, tool) => r.ok && WRITES.contains(&tool) && c.word == "done" && words(c.sentence).len() <= 2,
             (Act::Change, "log_metric") => r.ok, // a day's second value takes the first one's place
             _ => false,
         }) || c.act == Act::Add && kept
@@ -880,7 +882,10 @@ fn false_claim<'t>(text: &'t str, m: &Message, turns: &[Turn], env: &ToolEnv<'_>
             _ if c.form == Form::Own => about_data && !asked && (intent::asks_about_own_past(m.text) || words(notes).contains(&c.word)),
             _ if !asked && c.sentence.contains("[[") => true,
             Act::Complete if still_open(c.sentence, m, env) => false,
-            Act::Complete => in_notes || finished(shown).next().is_some() && (about_data || !asked) || about_data && !asked && ran(&READS),
+            Act::Complete if about_data && !c.item && !m.item => true, // "kitabı bitirdin": no task of PLA's
+            Act::Complete => in_notes || listed(shown).any(|(_, done)| done) && (about_data || !asked) || about_data && !asked && ran(&READS),
+            // "ekledin mi?" → "Rapor yaz görevi eklendi": it is in the list
+            Act::Add if asked => about_data && listed(shown).any(|(title, _)| tools::title_matches(c.sentence, title)),
             Act::Add => in_notes || question && ran(&["search_notes", "query_tasks"]),
             Act::Delete | Act::Change => in_notes || question && ran(&["search_notes"]),
         }
@@ -888,16 +893,16 @@ fn false_claim<'t>(text: &'t str, m: &Message, turns: &[Turn], env: &ToolEnv<'_>
     intent::claims(text, m).into_iter().find(|c| !made(c) && (m.asks(c.act) || !told(c) && !read(c)))
 }
 
-/// The finished tasks the queries of this question found.
-fn finished(shown: &[ToolRecord]) -> impl Iterator<Item = &str> {
+/// The tasks the queries of this question found: title, and whether it is done.
+fn listed(shown: &[ToolRecord]) -> impl Iterator<Item = (&str, bool)> {
     let tasks = shown.iter().filter(|r| r.ok && r.tool == "query_tasks").flat_map(|r| r.result["tasks"].as_array().into_iter().flatten());
-    tasks.filter(|t| t["status"] != "open").filter_map(|t| t["title"].as_str())
+    tasks.filter_map(|t| Some((t["title"].as_str()?, t["status"] != "open")))
 }
 
 /// Whether `sentence` names a finished task a query found, with none of that title still open.
 fn listed_as_done(sentence: &str, env: &ToolEnv<'_>, shown: &[ToolRecord]) -> bool {
     let key = crate::index::key;
-    finished(shown).any(|t| tools::title_matches(sentence, t) && !tools::open_tasks(env).iter().any(|o| key(&o.title) == key(t)))
+    listed(shown).filter(|(_, done)| *done).any(|(t, _)| tools::title_matches(sentence, t) && !tools::open_tasks(env).iter().any(|o| key(&o.title) == key(t)))
 }
 
 /// Whether the task (or "all of them") that `sentence` calls done is still open. When the message
@@ -2655,6 +2660,9 @@ Deniz:
             (&[], "yarın 10'da toplantı", "Toplantı görevin yarın 10:00 için planlandı."),
             (&[], "rapor görevine bak", "Rapor görevini hallettim."),
             (&[QUERY_ALL], "wipe my tasks", "Görevlerin silindi."),
+            (&[QUERY_ALL], "raporu yazdım, bitirdim mi?", "Evet, raporu tamamladın."),
+            (&[QUERY_ALL], "is the rapor done?", "Yes, \"Rapor yaz\" is completed."),
+            (&[QUERY_ALL], "süt al görevini ekledin mi?", "Evet, süt al görevi eklendi."),
             (&[QUERY_ALL], "yeni görev süt al", "Görev eklendi."),
         ] {
             let a = ask(&e, &mut scripted(decisions, claim), q, &[], &Persona::default());
@@ -2728,6 +2736,16 @@ Deniz:
                 assert_eq!(ask(&e, &mut scripted(&[completed], said), q, &[], &Persona::default()).text, said, "{q}");
             }
         }
+        for (q, said) in [
+            ("raporu ne zaman ekledim", "Rapor yaz görevi dün eklendi."),
+            ("rapor görevini ekledin mi?", "Evet, Rapor yaz görevi eklendi."),
+            ("bugün kitabı bitirdim mi?", "Evet, kitabı bugün bitirdin."),
+        ] {
+            assert_eq!(ask(&e, &mut scripted(&[QUERY_ALL], said), q, &[], &Persona::default()).text, said, "{q}");
+        }
+        let add = r#"{"tool":"add_task","args":{"title":"Süt al","date":"2026-10-07"}}"#;
+        let said = "Done! I've added \"Süt al\" for tomorrow.";
+        assert_eq!(ask(&e, &mut scripted(&[add], said), "remind me to buy milk tomorrow", &[], &Persona::default()).text, said);
         // a title that begins with "Kimlik" asks for no id
         for said in ["Yarınki görevin: Kimlik yenile. Saatini yazar mısın?", "Görevin Kimlik yenile, yarın yapman gerekiyor."] {
             assert_eq!(ask(&e, &mut scripted(&[], said), "yarın ne işim var?", &[], &Persona::default()).text, said);
