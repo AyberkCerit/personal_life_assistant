@@ -145,3 +145,15 @@ describe("the pause of background AI (user test O4)", () => {
     expect(hint("phone", "en")).toContain("by itself");
   });
 });
+
+describe("the weekly report on the phone", () => {
+  // `notify::report_ready` shows nothing on Android; the report is a note (Task 4 review)
+  it("promises no notification and says where the report is", () => {
+    const hint = (on: "windows" | "phone", language: Lang) => textsFor(on, language)["settings.report.hint"];
+    expect(hint("phone", "tr")).not.toContain("bildirim gelir");
+    expect(hint("phone", "tr")).toContain("Raporlar");
+    expect(hint("phone", "en")).not.toContain("a notification comes");
+    expect(hint("phone", "en")).toContain("Reports");
+    expect(hint("windows", "tr")).toContain("hazır olunca bildirim gelir");
+  });
+});
