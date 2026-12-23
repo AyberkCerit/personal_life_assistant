@@ -1,5 +1,6 @@
-//! How reminders reach the user: a Windows notification with Done / Snooze buttons (FR-TSK-012)
-//! and, while the window is open, an in-app banner via events (decision 3, FR-TSK-015).
+//! How reminders reach the user: a Windows or Linux desktop notification with Done / Snooze buttons
+//! (FR-TSK-012) and, while the window is open, an in-app banner via events (decision 3, FR-TSK-015).
+//! A phone's reminders are shown by its alarm receivers (`gen/android`, `alarms/`).
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::mpsc::Sender;
@@ -8,11 +9,14 @@ use std::sync::Mutex;
 use pla_core::reminders::DueReminder;
 use tauri::{AppHandle, Emitter};
 
+use crate::errors::{ue, UserError};
+#[cfg(target_os = "linux")]
+use crate::linux_notify::{desktop, Desktop, Toast};
 use crate::platform::Notifier;
 use crate::scheduler::SchedCommand;
 
-// Toasts, their buttons and the reminder texts exist on Windows only.
-#[cfg_attr(not(windows), allow(dead_code))]
+// Toasts, their buttons and the reminder texts exist on a Windows or Linux desktop only.
+#[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
 pub struct Strings {
     pub done: &'static str,
     pub snooze: &'static str,
@@ -211,27 +215,47 @@ pub(crate) fn app_id() -> &'static str {
     }
 }
 
+/// Shows a notification without waiting for it; a failure goes to the log.
 pub fn show_info(title: &str, body: &str) {
     #[cfg(windows)]
-    {
-        if let Err(e) = tauri_winrt_notification::Toast::new(app_id()).title(title).text1(body).show() {
-            crate::applog::error(&format!("notification failed: {e}"));
-        }
+    if let Err(e) = deliver_info(title, body) {
+        crate::applog::error(&format!("notification failed: {e}"));
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    desktop().show(info(title, body));
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         let _ = (title, body);
     }
+}
+
+/// As `show_info`, and says why when nothing was shown.
+pub fn deliver_info(title: &str, body: &str) -> Result<(), String> {
+    #[cfg(windows)]
+    let shown = tauri_winrt_notification::Toast::new(app_id()).title(title).text1(body).show();
+    #[cfg(target_os = "linux")]
+    let shown = desktop().deliver(info(title, body));
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let shown: Result<(), &str> = {
+        let _ = (title, body);
+        Err("no notifications on this system")
+    };
+    shown.map_err(|e| ue(UserError::new("not_delivered", "").because(e)))
+}
+
+#[cfg(target_os = "linux")]
+fn info(title: &str, body: &str) -> Toast {
+    Toast { title: title.to_owned(), body: body.to_owned(), ..Toast::default() }
 }
 
 /// FR-SCH-007: "Your weekly report is ready"; a click shows PLA with the report open.
 pub fn report_ready(app: &AppHandle, vault: &std::path::Path, week: pla_core::report::Week, rel: &str) {
     let s = strings();
     let body = format!("{} {} · {}", s.report_week, week.number, pla_core::report::span(week, ui_language()));
+    // the vault goes with it: another may be open by the time of the click (final review M6)
+    let (app, payload) = (app.clone(), serde_json::json!({ "path": rel, "vault": vault.to_string_lossy() }));
     #[cfg(windows)]
     {
-        // the vault goes with it: another may be open by the time of the click (final review M6)
-        let (app, payload) = (app.clone(), serde_json::json!({ "path": rel, "vault": vault.to_string_lossy() }));
         let shown = tauri_winrt_notification::Toast::new(app_id())
             .title(s.report_ready)
             .text1(&body)
@@ -244,22 +268,34 @@ pub fn report_ready(app: &AppHandle, vault: &std::path::Path, week: pla_core::re
             crate::applog::error(&format!("notification failed: {e}"));
         }
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    desktop().show(Toast {
+        actions: vec![("default", s.tray_open)],
+        on_action: Some(Box::new(move |_| crate::tray::to_ui(&app, "open-note", payload.clone()))),
+        ..info(s.report_ready, &body)
+    });
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
-        let _ = (app, vault, rel, body);
+        let _ = (app, payload, body);
     }
 }
 
 /// Needs no window: a background component may have opened the session (mobile spec §5.2).
 pub struct AppNotifier {
-    // read by the toast buttons, which exist on Windows only
-    #[cfg_attr(not(windows), allow(dead_code))]
+    // read by the notifications' buttons, which a phone's receivers handle themselves
+    #[cfg_attr(not(any(windows, target_os = "linux")), allow(dead_code))]
     commands: Mutex<Sender<SchedCommand>>,
+    #[cfg(target_os = "linux")]
+    desktop: &'static Desktop,
 }
 
 impl AppNotifier {
     pub fn new(commands: Sender<SchedCommand>) -> Self {
-        Self { commands: Mutex::new(commands) }
+        Self {
+            commands: Mutex::new(commands),
+            #[cfg(target_os = "linux")]
+            desktop: desktop(),
+        }
     }
 }
 
@@ -311,6 +347,26 @@ impl Notifier for AppNotifier {
             if let Err(e) = shown {
                 crate::applog::error(&format!("notification failed: {e}"));
             }
+        }
+        #[cfg(target_os = "linux")]
+        {
+            let s = strings();
+            let (tx, id) = (self.commands.lock().expect("commands lock").clone(), reminder.task_id.clone());
+            let time = reminder.notify_at.get(11..16).unwrap_or_default();
+            self.desktop.show(Toast {
+                actions: vec![("default", s.tray_open), ("done", s.done), ("snooze", s.snooze)],
+                stays: true,
+                on_action: Some(Box::new(move |action| match action {
+                    "done" => drop(tx.send(SchedCommand::Done(id.clone()))),
+                    "snooze" => drop(tx.send(SchedCommand::Snooze(id.clone()))),
+                    _ => {
+                        if let Some(app) = crate::session::ui() {
+                            crate::tray::show_main(app);
+                        }
+                    }
+                })),
+                ..info(&reminder.title, &format!("{} · {time}", s.reminder))
+            });
         }
     }
 
@@ -376,5 +432,32 @@ mod tests {
         for (saved, os) in [(1, false), (2, true), (0, true), (0, false)] {
             assert_eq!(pick(saved, os).done == TR.done, lang_code(saved, os) == "tr");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_linux_reminder_stays_until_it_is_answered_and_the_answer_reaches_the_scheduler() {
+        // user test finding B-01: nothing was shown while the window was closed
+        use crate::linux_notify::tests::{press, service, PrivateBus, SOON};
+        use std::time::Duration;
+        let Some(bus) = PrivateBus::start() else { return };
+        let (service, shown) = service(&bus, Duration::ZERO);
+        let (tx, commands) = std::sync::mpsc::channel();
+        let desktop = Box::leak(Box::new(Desktop::start(Some(bus.address.clone()), SOON)));
+        let notifier = AppNotifier { commands: Mutex::new(tx), desktop };
+        for id in ["t1", "t2"] {
+            notifier.reminder(&DueReminder { task_id: id.into(), title: format!("Fatura {id}"), notify_at: "2026-12-23T15:00".into() });
+        }
+        let (first, second) = (shown.recv_timeout(SOON).unwrap(), shown.recv_timeout(SOON).unwrap());
+        assert_eq!(first.title, "Fatura t1");
+        assert!(first.body.ends_with("15:00"), "{}", first.body);
+        let s = strings();
+        assert_eq!(first.actions, ["default", s.tray_open, "done", s.done, "snooze", s.snooze]);
+        assert_eq!((first.urgency, first.expires), (Some(2), 0), "critical, never gone by itself");
+        press(&service, second.id, "done");
+        assert_eq!(commands.recv_timeout(SOON).unwrap(), SchedCommand::Done("t2".into()));
+        press(&service, first.id, "default"); // a click only shows PLA
+        press(&service, first.id, "snooze");
+        assert_eq!(commands.recv_timeout(SOON).unwrap(), SchedCommand::Snooze("t1".into()));
     }
 }

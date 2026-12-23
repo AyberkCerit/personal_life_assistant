@@ -127,15 +127,20 @@ fn user_dword(subkey: &str, value: &str) -> Option<u32> {
     (status == 0).then_some(data)
 }
 
-/// FR-TSK-015: whether Windows will show PLA's notifications.
-pub fn windows_notifications_on() -> bool {
+/// FR-TSK-015: whether the system will show PLA's notifications. A Linux desktop is asked whether its
+/// notification service answers (user test finding B-01).
+pub fn system_notifications_on() -> bool {
     #[cfg(windows)]
     {
         let all = user_dword(r"Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled");
         let app_key = format!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{}", crate::notify::app_id());
         notifications_on(all, user_dword(&app_key, "Enabled"))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        crate::linux_notify::desktop().answers().is_ok()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         true
     }
@@ -176,9 +181,10 @@ pub fn export_data(state: State<AppState>, dir: String, lang: String) -> Result<
     Ok(written)
 }
 
-#[tauri::command]
+/// Async: a Linux desktop's notification service may be slow to answer.
+#[tauri::command(async)]
 pub fn notification_status() -> bool {
-    windows_notifications_on()
+    system_notifications_on()
 }
 
 /// Opens one of PLA's own places in Explorer (or Windows' notification settings).
@@ -245,6 +251,15 @@ mod tests {
         assert!(notifications_on(Some(1), Some(1)));
         assert!(!notifications_on(Some(0), None), "all apps off");
         assert!(!notifications_on(None, Some(0)), "PLA off");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notifications_are_off_on_a_linux_desktop_whose_service_does_not_answer() {
+        // user test finding B-01: a test has no desktop, and the settings said "on" all the same
+        assert!(!system_notifications_on());
+        let e = crate::commands::send_test_notification().unwrap_err();
+        assert!(e.starts_with("not_delivered||"), "{e}");
     }
 
     #[cfg(windows)]

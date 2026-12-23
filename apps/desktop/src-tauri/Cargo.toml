@@ -33,6 +33,11 @@ tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-autostart = "2"
 tauri-plugin-single-instance = "2"
 
+# Linux desktop only: notifications go over D-Bus (user test finding B-01); the version the
+# single-instance plugin already brings.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = "5.19"
+
 # Android only: the headless entry points the alarm receivers and workers call (mobile plan Task 2.12);
 # the same version Tauri's Android runtime already brings.
 [target.'cfg(target_os = "android")'.dependencies]

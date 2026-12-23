@@ -698,11 +698,12 @@ pub fn other_devices(state: State<AppState>) -> Result<Vec<pla_core::device::Hea
     Ok(pla_core::device::other_devices(&vault, &own.id))
 }
 
-/// The Notifications section's "send a test notification".
-#[tauri::command]
-pub fn send_test_notification() {
+/// The Notifications section's "send a test notification": an error when nothing was shown, so the
+/// section never says "sent" for nothing (user test finding B-01). Async: a desktop may be slow.
+#[tauri::command(async)]
+pub fn send_test_notification() -> Result<(), String> {
     let s = strings();
-    show_info(s.test_title, s.test_body);
+    crate::notify::deliver_info(s.test_title, s.test_body)
 }
 
 /// FR-SET-016, from the settings screen; the tray check follows.

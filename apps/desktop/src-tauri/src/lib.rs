@@ -9,6 +9,8 @@ pub mod fileops_cmds;
 pub mod headless;
 pub mod indexer;
 pub mod links_cmds;
+#[cfg(target_os = "linux")]
+mod linux_notify;
 pub mod media_cmds;
 pub mod memory_cmds;
 pub mod metrics_cmds;
