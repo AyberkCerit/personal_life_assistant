@@ -117,6 +117,15 @@ export function taskError(err: string): { key: Key; detail: string } {
 }
 
 /**
+ * What the add form has to say: a title is needed, or an undated task added on Today went to
+ * Upcoming, where FR-TSK-008 keeps undated tasks (user test O12).
+ */
+export function addNotice(tab: TaskList, title: string, date: string): Key | null {
+  if (!title.trim()) return "tasks.needTitle";
+  return tab === "today" && !date ? "tasks.addedUndated" : null;
+}
+
+/**
  * The Review box's reason in the interface language (FR-I18N). pla-core stores the reason as its own
  * English text, old rows included; these are its wordings (pinned by a test in validate.rs), and
  * anything else is an answer the model left unreadable.

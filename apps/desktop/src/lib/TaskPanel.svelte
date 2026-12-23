@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { failure, type Failure } from "./i18n";
+  import { failure, type Failure, type Key } from "./i18n";
   import ErrorBanner from "./ui/ErrorBanner.svelte";
   import { api, type ReviewItem, type Routine, type Task, type TaskInput } from "./api";
   import { onMount } from "svelte";
-  import { filterByOrigin, groupTasks, isMetricReview, msUntilNextDay, reviewReason, taskError, todayIso, type OriginFilter, type TaskList } from "./tasks";
+  import { addNotice, filterByOrigin, groupTasks, isMetricReview, msUntilNextDay, reviewReason, taskError, todayIso, type OriginFilter, type TaskList } from "./tasks";
   import RoutineList from "./RoutineList.svelte";
   import { routineError } from "./routines";
   import TaskRow from "./TaskRow.svelte";
@@ -61,6 +61,7 @@
   let newDate = $state("");
   let newTime = $state("");
   let newRemind = $state(false);
+  let notice = $state<Key | null>(null); // what the add form has to say (user test O12)
   let reviewForms = $state<Record<string, TaskInput>>({});
   let today = $state(todayIso()); // refreshed on every load and at local midnight
   const labels = $derived({ today: t("tasks.today"), tomorrow: t("tasks.tomorrow"), noDate: t("tasks.noDate"), overdue: t("tasks.overdue") });
@@ -112,6 +113,11 @@
   }
 
   $effect(() => {
+    void tab;
+    notice = null; // said on one list, not true of the next
+  });
+
+  $effect(() => {
     void version; // reload when the worker reports changes
     void tab;
     void load();
@@ -137,10 +143,14 @@
 
   function add(e: SubmitEvent) {
     e.preventDefault();
+    if (tab !== "today" && tab !== "upcoming") return;
     const title = newTitle.trim();
+    const said = addNotice(tab, title, newDate);
+    notice = title ? null : said;
     if (!title) return;
     void run(() => api.addTask({ title, date: newDate || null, time: newTime || null, remind: newRemind })).then(() => {
       if (!error) {
+        notice = said;
         newTitle = newDate = newTime = "";
         newRemind = false;
       }
@@ -181,7 +191,7 @@
     </div>
     {#if tab !== "completed"}
       <form class="add" onsubmit={add}>
-        <input bind:value={newTitle} placeholder={t("tasks.add")} aria-label={t("tasks.add")} maxlength="200" />
+        <input bind:value={newTitle} oninput={() => (notice = null)} placeholder={t("tasks.add")} aria-label={t("tasks.add")} maxlength="200" />
         <div class="when">
           <input type="date" bind:value={newDate} aria-label={t("tasks.date")} />
           <input type="time" bind:value={newTime} aria-label={t("tasks.time")} />
@@ -191,6 +201,7 @@
         </span>
         {#if phone}<Button type="submit" variant="primary">{t("tasks.add")}</Button>{/if}
       </form>
+      <p class="hint" role="status">{notice ? t(notice) : ""}</p>
     {/if}
     {#each groups as group (group.key)}
       {#if group.label}<h3 class:overdue={group.key === "overdue"}>{group.label}</h3>{/if}
