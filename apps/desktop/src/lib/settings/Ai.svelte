@@ -7,7 +7,7 @@
   import { api, type ModelStatus, type Persona, type PersonaKey } from "../api";
   import { lang, t, tf } from "../i18n";
   import { formatBytes } from "../modelText";
-  import { attempt, describeError } from "../settings";
+  import { attempt, describeError, memoryCardShown } from "../settings";
   import ModelCard from "../ModelCard.svelte";
   import ModelSetup from "../mobile/ModelSetup.svelte";
   import MemoryCard from "../MemoryCard.svelte";
@@ -112,8 +112,7 @@
     <ModelCard {status} onDone={() => void refresh()} />
   {/if}
 {/if}
-<!-- a phone without its language model has no use for the search model yet (Task 3.2) -->
-{#if memoryStatus && !(phone && !status?.installed)}
+{#if memoryStatus && memoryCardShown(memoryStatus, phone, !!status?.installed)}
   <h3 class="sub">{t("memory.title")}</h3>
   <MemoryCard status={memoryStatus} />
 {/if}

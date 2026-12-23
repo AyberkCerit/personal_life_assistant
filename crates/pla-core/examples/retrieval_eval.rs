@@ -1,11 +1,14 @@
 //! What the assistant gets to read for a question (FR-MEM-005/009), with and without the notes
 //! the best hits link to: does every fact a case needs reach the context?
-//!   cargo run --release -p pla-core --example retrieval_eval -- <label> [--no-memory]
+//!   cargo run --release -p pla-core --example retrieval_eval -- <label> [--no-memory] [--fixture=<vault.json>]
 //! The fixture's `memory` is written to a temp vault as the assistant's memory files and loaded, so
 //! the memory block's tokens come out of the found share; `--no-memory` passes an empty memory.
-//! Vault and cases: `tests/retrieval/vault.json`. With PLA_LLAMA_SERVER and PLA_EMBED_MODEL set
-//! (EmbeddingGemma) it measures the hybrid search too; without them, keywords alone.
-//! Results: `research/retrieval-eval/results/<label>.jsonl`.
+//! Vault and cases: `tests/retrieval/vault.json`, or an older copy of it with `--fixture`.
+//! With PLA_LLAMA_SERVER and PLA_EMBED_MODEL set (EmbeddingGemma) it measures the hybrid search too;
+//! without them, keywords alone.
+//! Results: `research/retrieval-eval/results/<label>.jsonl`, and a summary per category. A `none`
+//! case has no fact to find, so it never fails; those cases have a table of their own, with how much
+//! the model is given to read (found tokens, source notes).
 
 #[path = "memory_fixture/mod.rs"]
 mod memory_fixture;
@@ -33,11 +36,37 @@ fn embedder() -> Option<ModelHost> {
     Some(ModelHost::new(ServerConfig::embedding(bin, model), Duration::from_secs(600)))
 }
 
+/// The categories with facts to find, as the tables show them.
+const CATS: [(&str, &str); 4] = [("linked", "Bağlı"), ("direct", "Doğrudan"), ("paraphrase", "Başka sözle"), ("plain", "Günlük")];
+
+/// One case in one mode.
+struct Row<'a> {
+    mode: &'a str,
+    id: &'a str,
+    cat: &'a str,
+    lang: &'a str,
+    pass: bool,
+    found: usize,
+    sources: usize,
+    took: Duration,
+}
+
+/// "passed/all" of the rows.
+fn score<'a>(rows: impl Iterator<Item = &'a Row<'a>>) -> String {
+    let (pass, all) = rows.fold((0, 0), |(p, n), r| (p + usize::from(r.pass), n + 1));
+    format!("{pass}/{all}")
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if let Some(flag) = std::env::args().skip(1).find(|a| a.starts_with('-') && a != "--no-memory" && !a.starts_with("--fixture=")) {
+        return Err(format!("unknown flag {flag}; usage: retrieval_eval <label> [--no-memory] [--fixture=<vault.json>]").into());
+    }
     let with_memory = !std::env::args().any(|a| a == "--no-memory");
-    let label = std::env::args().skip(1).find(|a| a != "--no-memory").unwrap_or_else(|| "run".into());
+    let label = std::env::args().skip(1).find(|a| !a.starts_with("--")).unwrap_or_else(|| "run".into());
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(root.join("tests/retrieval/vault.json"))?)?;
+    let fixture_path =
+        std::env::args().find_map(|a| a.strip_prefix("--fixture=").map(PathBuf::from)).unwrap_or_else(|| root.join("tests/retrieval/vault.json"));
+    let fixture: Value = serde_json::from_str(&std::fs::read_to_string(fixture_path)?)?;
     let pad: Vec<&str> = fixture["pad"].as_array().unwrap().iter().map(|p| p.as_str().unwrap()).collect();
 
     let tmp = tempfile::tempdir()?;
@@ -111,18 +140,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let out_dir = root.join("../../research/retrieval-eval/results");
     std::fs::create_dir_all(&out_dir)?;
     let mut out = std::fs::File::create(out_dir.join(format!("{label}.jsonl")))?;
-    // per mode: (passed linked, all linked, passed direct, all direct, found tokens, time)
-    let mut totals = vec![(0, 0, 0, 0, 0usize, Duration::ZERO); modes.len()];
-    // per mode, the `none` cases: (count, found tokens, distinct source notes)
-    let mut none = vec![(0usize, 0usize, 0usize); modes.len()];
+    let mut rows: Vec<Row> = Vec::new();
     for case in fixture["cases"].as_array().unwrap() {
         let q = case["q"].as_str().unwrap();
-        let linked_case = case["cat"] == "linked";
+        let (id, cat) = (case["id"].as_str().unwrap(), case["cat"].as_str().unwrap());
+        assert!(cat == "none" || CATS.iter().any(|(c, _)| *c == cat), "{id}: unknown category {cat}");
         let vector = match host.as_mut() {
             Some(h) => Some(h.embed(&[memory::query_text(q)], &stop)?.remove(0)),
             None => None,
         };
-        for (m, (name, hybrid, linked)) in modes.iter().enumerate() {
+        for (name, hybrid, linked) in &modes {
             let memory = if *hybrid { vector.as_deref().map(|v| (v, model_id.as_str())) } else { None };
             let t = Instant::now();
             let ctx = build_with(&dbs.cache, q, &[], now(), memory, "reports", *linked, &recall, &memory_folder)?;
@@ -130,51 +157,53 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let read = key(&format!("{}\n{}", ctx.recent, ctx.found));
             let missing: Vec<&str> = case["facts"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).filter(|f| !read.contains(&key(f))).collect();
             let pass = missing.is_empty();
-            let tot = &mut totals[m];
-            if case["cat"] == "none" {
-                let n = &mut none[m];
-                n.0 += 1;
-                n.1 += tokens(&ctx.found);
-                n.2 += ctx.sources.len();
-                writeln!(
-                    out,
-                    "{}",
-                    json!({"id": case["id"], "mode": name, "pass": true, "missing": Vec::<&str>::new(), "sources": ctx.sources, "found_tokens": tokens(&ctx.found), "memory_tokens": tokens(&ctx.memory)})
-                )?;
-                continue;
+            let found = tokens(&ctx.found);
+            let mut line = json!({"id": id, "cat": cat, "mode": name, "pass": pass, "missing": missing, "sources": ctx.sources, "found_tokens": found});
+            if cat == "none" {
+                line["memory_tokens"] = json!(tokens(&ctx.memory));
             }
-            if linked_case {
-                tot.1 += 1;
-                tot.0 += usize::from(pass);
-            } else {
-                tot.3 += 1;
-                tot.2 += usize::from(pass);
-            }
-            tot.4 += tokens(&ctx.found);
-            tot.5 += took;
-            writeln!(
-                out,
-                "{}",
-                json!({"id": case["id"], "mode": name, "pass": pass, "missing": missing, "sources": ctx.sources, "found_tokens": tokens(&ctx.found)})
-            )?;
+            writeln!(out, "{line}")?;
+            rows.push(Row { mode: name, id, cat, lang: case["lang"].as_str().unwrap_or(""), pass, found, sources: ctx.sources.len(), took });
             if !pass {
-                println!("  {name:11} FAIL {:22} missing {missing:?} | sources {:?}", case["id"].as_str().unwrap(), ctx.sources);
+                println!("  {name:11} FAIL {:22} missing {missing:?} | sources {:?}", id, ctx.sources);
             }
         }
     }
-    let cases = fixture["cases"].as_array().unwrap().len();
-    let scored = cases - none[0].0;
-    println!("\n| Mod | Bağlı | Doğrudan | Toplam | Ort. bulunan token | Ort. süre |\n| --- | --- | --- | --- | --- | --- |");
-    for ((name, ..), (pl, l, pd, d, tok, took)) in modes.iter().zip(&totals) {
-        println!("| {name} | {pl}/{l} | {pd}/{d} | {}/{} | {} | {:.1} ms |", pl + pd, l + d, tok / scored, took.as_secs_f64() * 1000.0 / scored as f64);
+
+    println!("\n| Mod | {} | Toplam | Ort. bulunan token | Ort. süre |", CATS.map(|(_, title)| title).join(" | "));
+    println!("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    for (mode, ..) in &modes {
+        let of: Vec<&Row> = rows.iter().filter(|r| r.mode == *mode && r.cat != "none").collect();
+        let cats = CATS.map(|(cat, _)| score(of.iter().copied().filter(|r| r.cat == cat)));
+        let found: usize = of.iter().map(|r| r.found).sum();
+        let took: Duration = of.iter().map(|r| r.took).sum();
+        let n = of.len().max(1);
+        println!("| {mode} | {} | {} | {} | {:.1} ms |", cats.join(" | "), score(of.iter().copied()), found / n, took.as_secs_f64() * 1000.0 / n as f64);
     }
-    println!(
-        "
-| Mod | `none` vakaları | Ort. bulunan token | Ort. kaynak not |
-| --- | --- | --- | --- |"
-    );
-    for ((name, ..), (n, tok, src)) in modes.iter().zip(&none) {
-        println!("| {name} | {n} | {} | {:.1} |", tok / (*n).max(1), *src as f64 / (*n).max(1) as f64);
+
+    println!("\n| Mod | Başka sözle, TR | Başka sözle, EN |\n| --- | --- | --- |");
+    for (mode, ..) in &modes {
+        let lang = |l: &str| score(rows.iter().filter(|r| r.mode == *mode && r.cat == "paraphrase" && r.lang == l));
+        println!("| {mode} | {} | {} |", lang("tr"), lang("en"));
+    }
+
+    println!("\n| Mod | `none` vakaları | Ort. bulunan token | Ort. kaynak not |\n| --- | --- | --- | --- |");
+    for (mode, ..) in &modes {
+        let of: Vec<&Row> = rows.iter().filter(|r| r.mode == *mode && r.cat == "none").collect();
+        let n = of.len().max(1);
+        let (found, sources) = of.iter().fold((0, 0), |(f, s), r| (f + r.found, s + r.sources));
+        println!("| {mode} | {} | {} | {:.1} |", of.len(), found / n, sources as f64 / n as f64);
+    }
+
+    if host.is_some() {
+        println!("\nhibrit+bag against kelime+bag, the same cases:");
+        for (cat, _) in CATS {
+            let ids = |better: &str, worse: &str| -> Vec<&str> {
+                let passed = |mode: &str, id: &str| rows.iter().any(|r| r.mode == mode && r.id == id && r.pass);
+                rows.iter().filter(|r| r.mode == better && r.cat == cat && r.pass && !passed(worse, r.id)).map(|r| r.id).collect()
+            };
+            println!("  {cat}: gained {:?}, lost {:?}", ids("hibrit+bag", "kelime+bag"), ids("kelime+bag", "hibrit+bag"));
+        }
     }
     println!(
         "

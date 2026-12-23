@@ -138,7 +138,7 @@ export interface TagCount { tag: string; count: number }
 export interface FrontMatter { state: "none" | "ok" | "invalid"; tags: string[]; aliases: string[]; lines: number }
 export interface SavedImage { path: string; embed: string }
 /** FR-MEM-003/004: the embedding model and how far the notes are embedded. */
-export interface MemoryStatus { installed: boolean; entry: CatalogEntry; download: DownloadState | null; pending: number; total: number }
+export interface MemoryStatus { available: boolean; installed: boolean; entry: CatalogEntry; download: DownloadState | null; pending: number; total: number }
 export interface MemoryProgress { pending: number; total: number }
 /** FR-MEM-006: a day's summary (cache only). */
 export interface DaySummary { date: string; text: string; sources: string[]; generated_at: string; stale: boolean }
