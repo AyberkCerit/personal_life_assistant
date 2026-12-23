@@ -18,6 +18,7 @@ import androidx.core.app.ServiceCompat
 import dev.ayberkcerit.pla.Headless
 import dev.ayberkcerit.pla.MainActivity
 import dev.ayberkcerit.pla.R
+import dev.ayberkcerit.pla.runtime.plugin.Power
 import org.json.JSONObject
 
 /**
@@ -67,7 +68,7 @@ class PlaRuntimeService : Service() {
       power.getThermalHeadroom(10),
       power.currentThermalStatus,
       battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY),
-      battery.isCharging,
+      Power.plugged(this),
     )
     val answer = JSONObject(Headless.runtimeState(Headless.dataDir(this), state)).optJSONObject("ok")
     if (answer == null || answer.getJSONObject("progress").getBoolean("finished")) {

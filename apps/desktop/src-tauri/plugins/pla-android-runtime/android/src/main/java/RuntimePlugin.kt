@@ -59,7 +59,7 @@ class RuntimePlugin(private val activity: Activity) : Plugin(activity) {
   fun powerStatus(invoke: Invoke) {
     val battery = activity.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
     val result = JSObject()
-    result.put("charging", battery.isCharging)
+    result.put("charging", Power.plugged(activity))
     result.put("battery_pct", battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100))
     invoke.resolve(result)
   }
