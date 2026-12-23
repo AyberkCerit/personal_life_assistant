@@ -13,7 +13,7 @@
 
 {#if phone}
   <h4>{t("settings.section.privacy")}</h4>
-  <p class="privacy">{t("settings.about.privacy.phone")}</p>
+  <p class="privacy">{t("settings.privacy.statement")}</p>
 {/if}
 {#if about}
   <div class="head">
