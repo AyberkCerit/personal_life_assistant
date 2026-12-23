@@ -8,7 +8,7 @@ pub mod matching;
 use chrono::{DateTime, FixedOffset, Local, NaiveDate};
 use rusqlite::{params, Connection, OptionalExtension};
 
-use crate::extraction::{extract_block, section_of, Source, ValidationSettings};
+use crate::extraction::{extract_block, section_of, Source, ValidationSettings, MAY_HOLD_MORE};
 use crate::llm::LlmError;
 use crate::notes::{daily_note_date, is_checked_item, is_excluded, is_generated, list_user_notes, split_blocks};
 use crate::vault::Vault;
@@ -339,7 +339,7 @@ pub fn process_queue_with(
                     match extract_block(&source, &mut |piece| extractor.extract_raw(block.reference_date, piece)) {
                         Ok(found) => Ok(found),
                         // The server refused or gave up on this block: its problem, not the run's (FR-EXT-022 covers outages).
-                        Err(e @ (LlmError::Status(400..=499) | LlmError::Timeout | LlmError::BadResponse)) => Err(e.to_string()),
+                        Err(e) if e.is_about_the_text() => Err(e.to_string()),
                         Err(e) => {
                             conn.execute(
                                 "UPDATE extraction_queue SET attempts = attempts + 1, last_error = ?1 WHERE note_path = ?2",
@@ -368,8 +368,11 @@ pub fn process_queue_with(
                             block.first_sight.then(|| now.date_naive()),
                             now,
                         )?;
-                        for bad in &found.unreadable {
+                        if let Some(bad) = &found.unreadable {
                             outcomes.push(items::record_unreadable_answer(&tx, &block.block_id, &bad.answer, &bad.reason, now)?);
+                        }
+                        if found.more {
+                            outcomes.push(items::record_block_problem(&tx, &block.block_id, MAY_HOLD_MORE, now)?);
                         }
                         outcomes
                     }
@@ -740,10 +743,36 @@ mod tests {
         assert!(tasks(&conn).is_empty());
         assert!(report.model_error.is_some());
         assert_eq!(queued_notes(&conn).unwrap(), ["inbox/a.md"], "the note waits for the next run");
-        let mut x = Answering { fails_at: Some((2, || LlmError::Timeout)), ..Answering::new(task_per_line) };
+    }
+
+    #[test]
+    fn a_piece_the_server_gives_up_on_leaves_the_blocks_items_and_an_entry() {
+        // review of Task 2, ruling R5: they used to be stored, then everything went to Review
+        let mut x = Answering { fails_at: Some((1, || LlmError::Timeout)), ..Answering::new(task_per_line) };
         let (_tmp, conn, report) = extract_note(TEN, &mut x);
-        assert!(tasks(&conn).is_empty());
-        assert!(matches!(&report.outcomes[..], [(_, Outcome::Review { .. })]), "{:?}", report.outcomes);
+        assert_eq!(tasks(&conn).len(), 5);
+        assert!(queued_notes(&conn).unwrap().is_empty());
+        assert!(matches!(report.outcomes.last(), Some((_, Outcome::Review { reason, .. })) if reason == MAY_HOLD_MORE), "{:?}", report.outcomes);
+        let entries = crate::tasks::list_review(&conn).unwrap();
+        assert_eq!((entries.len(), entries[0].is_action, entries[0].block_text.as_deref()), (1, false, Some(TEN)));
+    }
+
+    #[test]
+    fn a_dismissed_word_that_there_may_be_more_does_not_come_back() {
+        // ruling R4: one sentence with more plans than an answer holds
+        let five = |_: &str| task_per_line("a işi\nb işi\nc işi\nd işi\ne işi");
+        let mut x = Answering::new(five);
+        let sentence = "Yarın a, b, c, d, e ve f işini yap.";
+        let (tmp, mut conn, _) = extract_note(sentence, &mut x);
+        let vault = open_vault(tmp.path()).unwrap();
+        let entries = crate::tasks::list_review(&conn).unwrap();
+        assert_eq!((tasks(&conn).len(), entries.len()), (5, 1));
+        crate::tasks::reject_review(&conn, &entries[0].review_id).unwrap();
+        write(&vault, "inbox/a.md", format!("{sentence} Tamam mı").as_bytes());
+        enqueue_all(&vault, &conn, at(T2)).unwrap();
+        process_queue(&vault, &mut conn, &mut x, &PipelineSettings::default(), at(T2)).unwrap();
+        assert!(x.calls.len() > 1);
+        assert!(crate::tasks::list_review(&conn).unwrap().is_empty());
     }
 
     #[test]

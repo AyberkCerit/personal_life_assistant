@@ -146,6 +146,14 @@ pub enum LlmError {
     InvalidJson(#[from] serde_json::Error),
 }
 
+impl LlmError {
+    /// The server refused this text or gave up on it: the text's own problem. Everything else is an
+    /// outage or a stop (FR-EXT-022), and the text is asked about again later.
+    pub fn is_about_the_text(&self) -> bool {
+        matches!(self, Self::Status(400..=499) | Self::Timeout | Self::BadResponse)
+    }
+}
+
 /// 256-bit key from the OS CSPRNG, hex encoded. Lives only in memory and the child's environment.
 pub fn new_api_key() -> Result<String, LlmError> {
     let mut bytes = [0u8; 32];

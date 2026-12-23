@@ -282,7 +282,7 @@ fn extraction_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, 
             raw.push(answer.clone());
             Ok(answer)
         })?;
-        if let Some(bad) = found.unreadable.first() {
+        if let Some(bad) = &found.unreadable {
             return Err(format!("unreadable answer: {}", bad.reason).into());
         }
         items.extend(found.extraction.items.iter().filter_map(|i| validate(i, reference, &settings).ok()));

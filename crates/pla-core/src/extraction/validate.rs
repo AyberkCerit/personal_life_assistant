@@ -187,6 +187,7 @@ mod tests {
             assert!(e.to_string().starts_with("llama-server "), "{e}");
         }
         assert_eq!(crate::llm::LlmError::BadResponse.to_string(), "unexpected response from llama-server");
+        assert_eq!(crate::extraction::MAY_HOLD_MORE, "this paragraph may hold more tasks than were found");
     }
 
     fn d(s: &str) -> NaiveDate {

@@ -212,6 +212,23 @@ fn is_number(word: &str) -> bool {
 
 const PARTS_OF_DAY: [&str; 4] = ["aksam", "sabah", "gece", "oglen"];
 
+/// Whether this word is a day: "pazartesi", "yarına", "dün", "yesterday".
+fn is_a_day(word: &str) -> bool {
+    starts_with_any(word, &WEEKDAYS)
+        || starts_with_any(word, &["yarin", "bugun"])
+        || ["dun", "dunku", "today", "tomorrow", "yesterday", "tonight"].contains(&word)
+}
+
+/// Whether `line` says which day it is about: "Dün antrenman yaptım", "25 Aralık planı".
+pub(super) fn names_a_day(line: &str) -> bool {
+    words(line).iter().any(|w| is_a_day(w) || is_month(w))
+}
+
+/// Whether `line` is a day and nothing else: "Pazartesi", "Salı günü", "25 Aralık Cuma".
+pub(super) fn is_only_a_day(line: &str) -> bool {
+    names_a_day(line) && words(line).iter().all(|w| is_a_day(w) || is_month(w) || is_number(w) || w == "gunu")
+}
+
 /// Whether a clock time may follow this word: "saat 9", "akşam yedide", "at one".
 fn leads_to_an_hour(word: &str) -> bool {
     word == "saat" || word == "at" || starts_with_any(word, &PARTS_OF_DAY)
@@ -257,9 +274,9 @@ fn hours_in_digits(sentence: &str) -> Vec<(u32, Option<u32>)> {
     out
 }
 
-/// The hours spelled out: "akşam yedide", "sekiz buçukta", "on dörtte", "at seven", "half past six".
-/// "Bir" is also "a" and "on" is English too, so those two need a clock word beside them.
-fn hours_in_words(w: &[String]) -> Vec<u32> {
+/// A number up to twelve, or twenty, spelled out in either language, with a Turkish case ending:
+/// "yedi", "yedide", "seven". "On" is ten.
+fn spelled(word: &str) -> Option<u32> {
     const TR: [(&str, u32); 14] = [
         ("bir", 1),
         ("iki", 2),
@@ -277,16 +294,39 @@ fn hours_in_words(w: &[String]) -> Vec<u32> {
         ("yirmi", 20),
     ];
     const ENDINGS: [&str; 17] = ["", "de", "da", "te", "ta", "e", "a", "ye", "ya", "den", "dan", "ten", "tan", "i", "u", "yi", "yu"];
+    TR.iter().find(|(n, _)| word.strip_prefix(n).is_some_and(|end| ENDINGS.contains(&end))).map(|(_, n)| *n)
+}
+
+fn spelled_in_english(word: &str) -> Option<u32> {
     const EN: [&str; 12] = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
-    let turkish = |x: &str| TR.iter().find(|(n, _)| x.strip_prefix(n).is_some_and(|end| ENDINGS.contains(&end))).map(|(_, h)| *h);
+    EN.iter().position(|n| word == *n).map(|n| n as u32 + 1)
+}
+
+/// The numbers `text` holds, in digits ("8.000" is 8 and 8000) or spelled out.
+pub(super) fn amounts(text: &str) -> Vec<f64> {
+    let mut out = numbers(text);
+    out.extend(numbers(&text.replace(['.', ','], "")));
+    out.extend(words(text).iter().filter_map(|w| spelled(w).or_else(|| spelled_in_english(w))).map(f64::from));
+    out
+}
+
+/// Whether two lines have a word in common, numbers apart.
+pub(super) fn share_a_word(a: &str, b: &str) -> bool {
+    let b = words(b);
+    words(a).iter().any(|w| !is_number(w) && spelled(w).is_none() && b.contains(w))
+}
+
+/// The hours spelled out: "akşam yedide", "sekiz buçukta", "on dörtte", "at seven", "half past six".
+/// "Bir" is also "a" and "on" is English too, so those two need a clock word beside them.
+fn hours_in_words(w: &[String]) -> Vec<u32> {
     let mut out = Vec::new();
     for (i, x) in w.iter().enumerate() {
         let next = w.get(i + 1).map(String::as_str).unwrap_or_default();
         let clock = i > 0 && leads_to_an_hour(&w[i - 1]);
-        match turkish(x) {
+        match spelled(x) {
             Some(1) if !clock && !next.starts_with("bucuk") => {}
-            Some(tens @ (10 | 20)) if turkish(next).is_some_and(|n| n < 10) && (x == "on" || x == "yirmi") => {
-                out.extend(turkish(next).map(|n| tens + n)); // "on beşte", "yirmi birde"
+            Some(tens @ (10 | 20)) if spelled(next).is_some_and(|n| n < 10) && (x == "on" || x == "yirmi") => {
+                out.extend(spelled(next).map(|n| tens + n)); // "on beşte", "yirmi birde"
             }
             Some(10) => {
                 // "onu" and "ona" are him and to him
@@ -296,7 +336,7 @@ fn hours_in_words(w: &[String]) -> Vec<u32> {
             }
             found => out.extend(found),
         }
-        out.extend(EN.iter().position(|n| x == n).filter(|n| *n > 0 || clock).map(|n| n as u32 + 1));
+        out.extend(spelled_in_english(x).filter(|n| *n > 1 || clock));
     }
     out
 }

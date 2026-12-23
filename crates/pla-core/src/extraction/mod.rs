@@ -7,7 +7,7 @@ mod types;
 mod validate;
 
 pub use dates::{resolve_date, DateError};
-pub use pieces::{extract_block, Found, Unreadable};
+pub use pieces::{extract_block, Found, Unreadable, MAY_HOLD_MORE};
 pub use prompt::{max_items, messages, request_body, schema, user_message};
 pub use types::*;
 pub mod guard;
