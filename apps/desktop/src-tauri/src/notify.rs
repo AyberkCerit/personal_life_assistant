@@ -407,6 +407,12 @@ impl Notifier for AppNotifier {
         #[cfg(target_os = "android")]
         crate::alarm_cmds::rearm();
     }
+
+    /// Android: a reminder answered in PLA leaves the screen (user test finding O13).
+    #[cfg(target_os = "android")]
+    fn withdraw(&self, names: &[String]) -> bool {
+        crate::alarm_cmds::withdraw(names)
+    }
 }
 
 /// Tells the user the model is ready when they cannot see the window (model-manager spec § 5).

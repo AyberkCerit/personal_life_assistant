@@ -10,7 +10,7 @@ use tauri::{AppHandle, Emitter, State};
 
 use crate::commands::{in_write_tx, AppState};
 use crate::errors::{own_code, ue};
-use crate::scheduler::PendingLists;
+use crate::scheduler::{PendingLists, SchedCommand};
 
 /// A task error as a code the UI turns into a sentence in its language (architecture review A2).
 pub fn task_code(e: tasks::TaskError) -> String {
@@ -29,6 +29,16 @@ fn with_db<T>(state: &State<AppState>, f: impl FnOnce(&mut Connection) -> Result
     crate::commands::with_db(state, task_code, f)
 }
 
+/// `with_db` for a change to the tasks: on the phone a reminder answered this way leaves the screen
+/// at once (`Scheduler::withdraw_answered`).
+fn change<T>(state: &State<AppState>, f: impl FnOnce(&mut Connection) -> Result<T, tasks::TaskError>) -> Result<T, String> {
+    let done = with_db(state, f)?;
+    if let Some(session) = state.session.lock().expect("session lock").as_ref() {
+        session.scheduler.send(SchedCommand::TasksEdited);
+    }
+    Ok(done)
+}
+
 pub(crate) fn now() -> chrono::DateTime<chrono::FixedOffset> {
     Local::now().fixed_offset()
 }
@@ -45,17 +55,17 @@ pub fn add_task(state: State<AppState>, input: TaskInput) -> Result<String, Stri
 
 #[tauri::command]
 pub fn edit_task(state: State<AppState>, id: String, input: TaskInput) -> Result<(), String> {
-    with_db(&state, |db| tasks::edit_task(db, &id, &input, now()))
+    change(&state, |db| tasks::edit_task(db, &id, &input, now()))
 }
 
 #[tauri::command]
 pub fn set_task_done(state: State<AppState>, id: String, done: bool) -> Result<(), String> {
-    with_db(&state, |db| tasks::set_done(db, &id, done, now()))
+    change(&state, |db| tasks::set_done(db, &id, done, now()))
 }
 
 #[tauri::command]
 pub fn delete_task(state: State<AppState>, id: String) -> Result<(), String> {
-    with_db(&state, |db| in_write_tx(db, |tx| tasks::delete_task(tx, &id, now())))
+    change(&state, |db| in_write_tx(db, |tx| tasks::delete_task(tx, &id, now())))
 }
 
 /// Undo of an automatic addition (FR-EXT-015): removed and remembered as rejected (FR-EXT-018).
@@ -69,7 +79,7 @@ pub fn undo_item(state: State<AppState>, kind: String, id: String) -> Result<(),
         let writer = crate::worker::writes_memory(&db, &session.vault.root, now());
         return undo_memory(&session.vault, &db, &id, &state.self_writes, writer);
     }
-    with_db(&state, |db| undo(db, &kind, &id))
+    change(&state, |db| undo(db, &kind, &id))
 }
 
 /// `not_writer` when another device writes the memory files (MOB-SYN-011): nothing is changed here.
@@ -111,14 +121,14 @@ pub fn reject_review(state: State<AppState>, id: String) -> Result<(), String> {
 
 #[tauri::command]
 pub fn reminder_done(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
-    with_db(&state, |db| reminders::complete(db, &id, now()))?;
+    change(&state, |db| reminders::complete(db, &id, now()))?;
     let _ = app.emit("tasks-changed", ());
     Ok(())
 }
 
 #[tauri::command]
 pub fn reminder_snooze(app: AppHandle, state: State<AppState>, id: String) -> Result<(), String> {
-    with_db(&state, |db| reminders::snooze(db, &id, now()))?;
+    change(&state, |db| reminders::snooze(db, &id, now()))?;
     let _ = app.emit("tasks-changed", ());
     Ok(())
 }
@@ -137,6 +147,7 @@ pub fn dismiss_missed(state: State<AppState>) -> Result<(), String> {
     if let Some(session) = state.session.lock().expect("session lock").as_ref() {
         let db = session.db.lock().expect("db lock");
         session.pending.dismiss_missed(&db, now());
+        session.scheduler.send(SchedCommand::TasksEdited);
     }
     Ok(())
 }
