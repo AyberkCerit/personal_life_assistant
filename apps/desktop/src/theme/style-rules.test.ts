@@ -28,4 +28,18 @@ describe("style rules", () => {
     }
     expect(problems).toEqual([]);
   });
+
+  // User test Y1: the phone's rule moved the windows to the corner but kept the desktop's
+  // `translateX(-50%)`, so half of each one was off the screen.
+  it("undoes on the phone how the desktop places its windows", () => {
+    const body = (css: string, selector: string) => css.split(selector)[1]?.split("}")[0] ?? "";
+    const phone = body(sources["../mobile.css"], '[data-shell="mobile"] .dialog {');
+    const windows = Object.entries(sources).filter(([file, text]) => file.endsWith(".svelte") && text.includes("\n  .dialog {"));
+    expect(windows.length).toBeGreaterThan(3);
+    for (const [file, text] of windows) {
+      for (const property of ["transform", "width"]) {
+        if (new RegExp(`[\\s;]${property}:`).test(body(text, "\n  .dialog {"))) expect(phone, `${file} sets ${property}`).toMatch(new RegExp(`[\\s;]${property}:`));
+      }
+    }
+  });
 });
