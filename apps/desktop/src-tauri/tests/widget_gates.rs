@@ -15,6 +15,8 @@ fn the_widget_gets_its_tasks_and_texts_and_none_in_notes_only() {
     let dir = tempfile::tempdir().unwrap();
     std::env::set_var("APPDATA", dir.path().join("app-data"));
     std::env::set_var("LOCALAPPDATA", dir.path().join("app-data"));
+    // no test shows a notification on the desktop of whoever runs it
+    std::env::set_var("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus");
     let vault = dir.path().join("vault");
     std::fs::create_dir_all(&vault).unwrap();
     let app_root = pla_core::vault::default_app_root().unwrap();

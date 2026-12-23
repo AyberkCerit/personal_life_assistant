@@ -21,10 +21,12 @@ export function vaultPathFor(mode: StorageMode, status: StorageStatus, name: str
   return `${base.replace(/\/+$/, "")}/${name.trim() || DEFAULT_VAULT_NAME}`;
 }
 
-/** Same rule as `vault_name` in Rust: no separators, not hidden. */
+/** Same rule as `vault_name` in Rust: no separators, not hidden, and a name Windows can have too. */
 export function validName(name: string): boolean {
   const n = name.trim();
-  return n === "" || (!n.startsWith(".") && !/[/\\\0]/.test(n));
+  if (n === "") return true;
+  const device = n.split(".")[0].trim();
+  return !n.startsWith(".") && !n.endsWith(".") && !/[[\]#^|\\/:*"?<>\0]/.test(n) && !/^(con|prn|aux|nul|(com|lpt)[0-9])$/i.test(device);
 }
 
 /** Which mode an open vault is in; null when it is in neither folder (opened some other way). */
@@ -65,6 +67,16 @@ export function mobileStep(step: MobileStep, by: 1 | -1): MobileStep {
   return MOBILE_STEPS[i];
 }
 
+/** The step before `step` when the wizard offers one: not from the end, the vault is made by then.
+ *  Opened from the settings (`fromSettings`) it starts at the storage step, and Back from there is
+ *  `cancel`: the vault that is open stays. */
+export function wizardBack(step: MobileStep, fromSettings: true): MobileStep | "cancel" | null;
+export function wizardBack(step: MobileStep, fromSettings?: false): MobileStep | null;
+export function wizardBack(step: MobileStep, fromSettings = false): MobileStep | "cancel" | null {
+  if (fromSettings && step === "storage") return "cancel";
+  return step === "language" || step === "done" ? null : mobileStep(step, -1);
+}
+
 /** The storage step goes on once a mode is chosen and, for Documents, access is granted. */
 export function storageReady(mode: StorageMode | null, status: StorageStatus | null): boolean {
   if (!mode || !status) return false;
@@ -81,6 +93,21 @@ export function storageLostSuspect(raw: string | undefined, vaultPath: string | 
   const { code, detail } = splitError(raw);
   if (code !== "permission" && code !== "storage_lost") return null;
   return vaultPath ?? (detail || null);
+}
+
+/**
+ * MOB-VLT-007 at start: without the all-files access Android still lists the vault's folder, but
+ * only part of its files and without an error. The core then opens no vault and says why in
+ * `startError`; a vault that is open is asked about before the page trusts its tree.
+ * Returns the vault that lost its storage; a question that fails stops nothing.
+ */
+export async function lostAtStart(vaultPath: string | null, ask: (path: string) => Promise<string | null>, startError: string | null = null): Promise<string | null> {
+  if (!vaultPath) {
+    const { code, detail } = splitError(startError ?? "");
+    return code === "storage_lost" ? detail || null : null;
+  }
+  const lost = await ask(vaultPath).catch(() => null);
+  return lost === null ? null : vaultPath;
 }
 
 /**

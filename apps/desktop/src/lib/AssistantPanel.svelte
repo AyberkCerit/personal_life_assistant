@@ -11,7 +11,7 @@
   import { noteName } from "./links";
   import { failure, lang, say, t, tf, type Key } from "./i18n";
   import { APP_VERSION, canReport, reportMail } from "./report";
-  import { answerParts, apply, qaError, shown, started, toolLine, warmDue, type QaEvent, type ShownTurn } from "./qa";
+  import { answerParts, apply, qaError, shown, started, toolLine, warmDue, workingKey, type QaEvent, type ShownTurn } from "./qa";
   import Button from "./ui/Button.svelte";
   import IconButton from "./ui/IconButton.svelte";
 
@@ -20,15 +20,21 @@
   // an answer goes on, and is seen, while the user looks at the tasks.
   let {
     modelMissing,
+    notesOnly = false,
     paused = false,
+    modelStarting = false,
     assistantName = "",
     onOpenNote,
     onOpenLink,
     onShowModel,
   }: {
     modelMissing: boolean;
+    /** The user chose "notes only" here (MOB-VLT-006): that is why there is no model. */
+    notesOnly?: boolean;
     /** Background AI paused: no read-ahead (and none counted, so it comes once resumed). */
     paused?: boolean;
+    /** llama-server is reading the model file: a question waits for that first. */
+    modelStarting?: boolean;
     /** The name the user gave the assistant ("" = the default title). */
     assistantName?: string;
     onOpenNote: (path: string) => void;
@@ -303,7 +309,7 @@
             {/if}
           {/if}
           {#if turn.status === "running" && turn.working !== undefined}
-            <p class="working">{turn.working ? t(`qa.using.${turn.working}` as Key) : t("qa.thinking")}</p>
+            <p class="working">{t(workingKey(turn.working, modelStarting))}</p>
           {/if}
           {#if turn.status === "stopped"}<p class="muted">{t("qa.stopped")}</p>{/if}
           {#if turn.status === "failed"}<p class="error"><CircleAlert size={14} strokeWidth={2} aria-hidden="true" />{turnFailure(turn)}</p>{/if}
@@ -324,8 +330,8 @@
     <footer>
       {#if modelMissing}
         <div class="nomodel">
-          <span>{t("qa.error.no_model")}</span>
-          <Button variant="primary" onclick={onShowModel}>{t("qa.download")}</Button>
+          <span>{t(notesOnly ? "qa.notesOnly" : "qa.error.no_model")}</span>
+          {#if !notesOnly}<Button variant="primary" onclick={onShowModel}>{t("qa.download")}</Button>{/if}
         </div>
       {/if}
       {#if notice}<p class="error" role="alert"><CircleAlert size={14} strokeWidth={2} aria-hidden="true" />{notice}</p>{/if}

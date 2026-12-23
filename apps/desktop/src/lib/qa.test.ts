@@ -29,6 +29,22 @@ describe("assistant panel helpers", () => {
     expect([f.status, f.error?.code]).toEqual(["failed", "no_model"]);
   });
 
+  it("shows the final text in place of what was streamed", () => {
+    // user test 2026-12-23, B-03: an answer that claimed a change nobody made is corrected at its end
+    let t = apply(started("a", "raporu tamamla", false), { kind: "token", turn_id: "a", text: "Görevi tamamladım." });
+    const turn = { turn_id: "a", question: "raporu tamamla", answer: "Bir değişiklik yapmadım.", tools: [], created_at: "x", status: "done" as const, new_topic: false };
+    t = apply(t, { kind: "done", turn_id: "a", turn, sources: [] });
+    expect(t.answer).toBe("Bir değişiklik yapmadım.");
+  });
+
+  it("keeps no unchecked words of a failed answer", () => {
+    // review 1, I5: "Görevi tamamladım." stayed on screen when the model failed after it; the stored turn has no text
+    let t = apply(started("a", "raporu tamamla", false), { kind: "tool", turn_id: "a", record: added });
+    t = apply(t, { kind: "token", turn_id: "a", text: "Görevi tamamladım." });
+    t = apply(t, { kind: "failed", turn_id: "a", code: "model", detail: "" });
+    expect([t.answer, t.tools.length, t.status]).toEqual(["", 1, "failed"]);
+  });
+
   it("finds the links in an answer", () => {
     // FR-QA-010
     expect(answerParts("Bkz. [[PLA]] ve [[PLA Kararları#Hedef|kararlar]].")).toEqual([
@@ -51,6 +67,11 @@ describe("assistant panel helpers", () => {
     const offer = { tool: "suggest_note", args: {}, ok: true, result: { suggested: true, title: "Ders notu", body: "x" }, error: null, undo: null };
     expect(toolLine(offer)).toEqual({ key: "qa.tool.suggest", values: { title: "Ders notu" } });
     expect(toolLine({ ...offer, result: { ...offer.result, saved: "notes/Ders notu.md" } }).key).toBe("qa.tool.suggestSaved");
+    // B-08: a week or month the user named is not "7 days"
+    const metrics = { tool: "query_metrics", args: { kind: "sleep", days: 7 }, ok: true, result: { kind: "sleep" }, error: null, undo: null };
+    expect(toolLine(metrics)).toEqual({ key: "qa.tool.metrics", values: { kind: t("metrics.kind.sleep"), days: "7" } });
+    const lastWeek = toolLine({ ...metrics, result: { kind: "sleep", period: "last week" } });
+    expect(lastWeek).toEqual({ key: "qa.tool.metricsPeriod", values: { kind: t("metrics.kind.sleep"), period: t("qa.period.last_week") } });
     expect(qaError("no_model")).toBe("qa.error.no_model");
     expect(qaError("weird")).toBe("qa.error.model");
   });

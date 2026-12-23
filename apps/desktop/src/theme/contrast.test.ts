@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import css from "./tokens.css?raw";
 import appCss from "../app.css?raw";
+import todayTasks from "../lib/mobile/TodayTasks.svelte?raw";
 import { contrast, parseThemes } from "./contrast";
 
 const themes = parseThemes(css);
@@ -39,6 +40,16 @@ describe("theme tokens", () => {
       expect(failures).toEqual([]);
     });
   }
+
+  // User test: the count beside today's tasks was accent on accent-subtle, 4.39:1 in the light theme.
+  it("keeps the phone's count badge readable in both themes", () => {
+    const rule = todayTasks.split(".count {")[1].split("}")[0];
+    const text = /(?:^|[\s;])color:\s*var\((--color-[a-z-]+)\)/.exec(rule)![1];
+    const behind = /background:\s*var\((--color-[a-z-]+)\)/.exec(rule)![1];
+    for (const name of ["dark", "light"] as const) {
+      expect(contrast(themes[name][text], themes[name][behind]), `${name}: ${text} on ${behind}`).toBeGreaterThanOrEqual(4.5);
+    }
+  });
 
   // WCAG 1.4.11: what identifies a control (outline, focus ring) needs 3:1 (final review I4).
   const NON_TEXT: [string, string][] = [

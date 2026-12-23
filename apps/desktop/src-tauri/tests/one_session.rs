@@ -25,6 +25,8 @@ fn phone(dir: &Path) {
     let app_data = dir.join("app-data");
     std::env::set_var("APPDATA", &app_data);
     std::env::set_var("LOCALAPPDATA", &app_data);
+    // no test shows a notification on the desktop of whoever runs it
+    std::env::set_var("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus");
     let vault = dir.join("vault");
     std::fs::create_dir_all(&vault).unwrap();
     let app_root = pla_core::vault::default_app_root().unwrap();

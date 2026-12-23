@@ -93,6 +93,38 @@ pub fn move_folder(vault: &Vault, conn: &Connection, from: &str, to: &str) -> Re
     Ok(())
 }
 
+/// FR-VLT-015 where the system has no trash (Android, user test finding Y2): moves the note or
+/// folder `rel` to `.pla/trash/<day>-<time>/<rel>`, hidden like all of `.pla`, and returns where it
+/// is. Only ever a rename: nothing is copied, replaced or deleted, and PLA never empties it.
+pub fn move_to_vault_trash(vault: &Vault, rel: &str, now: DateTime<FixedOffset>) -> Result<std::path::PathBuf, FileError> {
+    let from = resolve(vault, rel)?;
+    if !from.exists() {
+        return Err(FileError::Missing);
+    }
+    let trash = vault.root.join(".pla").join("trash");
+    std::fs::create_dir_all(&trash)?;
+    let stamp = now.format("%Y%m%d-%H%M%S").to_string();
+    let mut n = 1;
+    let own = loop {
+        let dir = trash.join(if n == 1 { stamp.clone() } else { format!("{stamp}-{n}") });
+        match std::fs::create_dir(&dir) {
+            Ok(()) => break dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => n += 1,
+            Err(e) => return Err(e.into()),
+        }
+    };
+    let to = own.join(from.strip_prefix(&vault.root).map_err(|_| FileError::BadPath(rel.to_owned()))?);
+    let moved = to.parent().map_or(Ok(()), std::fs::create_dir_all).and_then(|()| std::fs::rename(&from, &to));
+    if let Err(e) = moved {
+        // the folders made for it go again; `remove_dir` only takes empty ones
+        for dir in to.ancestors().skip(1).take_while(|d| d.starts_with(&own)) {
+            let _ = std::fs::remove_dir(dir);
+        }
+        return Err(e.into());
+    }
+    Ok(to)
+}
+
 /// FR-EDT-013: `text` with every wikilink to `old_rel` pointed at `new_rel` (alias and heading
 /// kept), or `None` when nothing changed. Links by path get the new path; links by name get the new
 /// name only when `by_name` (the name led to this note, not to another one with the same name).
@@ -300,6 +332,33 @@ mod tests {
         let folders = Folders { daily: "günlük/daily".into(), ..Folders::default() };
         assert!(is_system_folder(&folders, "günlük") && is_system_folder(&folders, "Günlük/Daily"), "a folder holding a system folder stays too");
         assert!(!is_system_folder(&folders, "günlük/daily/2026") && !is_system_folder(&folders, "gün"));
+    }
+
+    #[test]
+    fn a_deleted_note_moves_to_the_vaults_own_trash() {
+        // user test finding Y2: on Android a note could not be deleted at all
+        let (_tmp, vault, _conn) = setup();
+        let now = DateTime::parse_from_rfc3339("2026-12-23T09:05:07+03:00").unwrap();
+        let trash = vault.root.join(".pla/trash");
+        for (text, dir) in [("bir", "20261223-090507"), ("iki", "20261223-090507-2"), ("üç", "20261223-090507-3")] {
+            std::fs::create_dir_all(vault.root.join("notes/iş")).unwrap();
+            std::fs::write(vault.root.join("notes/iş/a.md"), text).unwrap();
+            let at = move_to_vault_trash(&vault, "notes/iş/a.md", now).unwrap();
+            assert_eq!(at, trash.join(dir).join("notes/iş/a.md"));
+            assert_eq!(std::fs::read_to_string(at).unwrap(), text, "each in a folder of its own, none replaced");
+            assert!(!vault.root.join("notes/iş/a.md").exists());
+        }
+        // a folder goes with all that is in it
+        std::fs::write(vault.root.join("notes/iş/resim.png"), "p").unwrap();
+        let at = move_to_vault_trash(&vault, "notes/iş/", now).unwrap();
+        assert_eq!(std::fs::read_to_string(at.join("resim.png")).unwrap(), "p");
+        assert!(!vault.root.join("notes/iş").exists());
+        // the lists, the index and the extraction walk the vault: they see none of it
+        assert!(crate::vault::walk_vault(&vault.root).all(|e| !e.rel.ends_with("a.md") && !e.rel.ends_with("resim.png")));
+
+        assert!(matches!(move_to_vault_trash(&vault, "notes/yok.md", now), Err(FileError::Missing)));
+        assert!(matches!(move_to_vault_trash(&vault, ".pla/config", now), Err(FileError::BadPath(_))));
+        assert_eq!(std::fs::read_dir(&trash).unwrap().count(), 4, "a refused one leaves no empty folder");
     }
 
     #[test]

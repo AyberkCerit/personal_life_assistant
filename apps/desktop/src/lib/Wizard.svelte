@@ -1,8 +1,9 @@
 <script lang="ts">
+  import RecoveredBanner from "./RecoveredBanner.svelte";
   import { failure, type Failure } from "./i18n";
   import ErrorBanner from "./ui/ErrorBanner.svelte";
   import { onMount, tick, untrack } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { pick } from "./dialog";
   import ArrowLeft from "@lucide/svelte/icons/arrow-left";
   import Check from "@lucide/svelte/icons/check";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
@@ -19,7 +20,14 @@
   import Logo from "./ui/Logo.svelte";
 
   // Progress lives in App so a language switch (which re-mounts this component) keeps it.
-  let { progress = $bindable(), onLang, onFinish }: { progress: Progress; onLang: (l: Lang) => void; onFinish: (v: VaultInfo) => void } = $props();
+  let { progress = $bindable(), onLang, onFinish, recovered = false, onDismiss = () => {} }: {
+    progress: Progress;
+    onLang: (l: Lang) => void;
+    onFinish: (v: VaultInfo) => void;
+    /** The settings file was broken and set aside (FR-SET-018). */
+    recovered?: boolean;
+    onDismiss?: () => void;
+  } = $props();
 
   let heading: HTMLHeadingElement | undefined = $state();
   // The advice and the path it was worked out for; while typing it is stale and hidden, and the
@@ -67,8 +75,12 @@
   }
 
   async function browse() {
-    const picked = inTauri ? await open({ directory: true, defaultPath: progress.path || undefined }) : "C:/Notlar";
-    if (typeof picked === "string") progress.path = picked;
+    try {
+      const picked = inTauri ? await pick({ directory: true, defaultPath: progress.path || undefined }) : "C:/Notlar";
+      if (typeof picked === "string") progress.path = picked;
+    } catch (e) {
+      error = failure(e); // the dialog itself did not open; the path can still be typed
+    }
   }
 
   async function useFolder() {
@@ -138,6 +150,8 @@
     </ol>
     <p class="step">{tf("wizard.step", { n: STEPS.indexOf(progress.step) + 1 })}</p>
   </header>
+
+  {#if recovered}<RecoveredBanner onClose={onDismiss} />{/if}
 
   {#if progress.step === "language"}
     <h1 bind:this={heading} tabindex="-1">{t("wizard.language.title")}</h1>

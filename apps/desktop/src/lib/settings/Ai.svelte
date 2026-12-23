@@ -7,6 +7,7 @@
   import { api, type ModelStatus, type Persona, type PersonaKey } from "../api";
   import { lang, t, tf } from "../i18n";
   import { formatBytes } from "../modelText";
+  import { buttons } from "../platform";
   import { attempt, describeError, memoryCardShown } from "../settings";
   import ModelCard from "../ModelCard.svelte";
   import ModelSetup from "../mobile/ModelSetup.svelte";
@@ -51,6 +52,12 @@
   async function act(action: () => Promise<void>) {
     error = null;
     error = await attempt(action);
+  }
+
+  /** A choice that could not be saved changed nothing (FR-SCH-014): the box goes back and the error says why. */
+  async function setPaused(on: boolean) {
+    await act(() => api.setPaused(on));
+    if (error) paused = !on;
   }
 
   /** Saved as soon as the field is left; the field shows the text as it was kept (one line, 40 characters). */
@@ -99,7 +106,9 @@
     </div>
   {:else}
     <div class="actions">
-      <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("model_folder"))}>{t("settings.vault.show")}</Button>
+      {#if buttons.folders}
+        <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("model_folder"))}>{t("settings.vault.show")}</Button>
+      {/if}
       <Button icon={Trash2} onclick={() => (confirming = true)}>{t("settings.ai.remove")}</Button>
     </div>
   {/if}
@@ -117,7 +126,7 @@
   <MemoryCard status={memoryStatus} />
 {/if}
 <Row label={t("settings.ai.pause")} hint={t("settings.ai.pause.hint")}>
-  <Checkbox checked={paused} label={t("settings.ai.pause")} hideLabel onchange={(on) => void act(() => api.setPaused(on))} />
+  <Checkbox bind:checked={paused} label={t("settings.ai.pause")} hideLabel onchange={(on) => void setPaused(on)} />
 </Row>
 {#if persona}
   <h3 class="sub">{t("settings.ai.persona")}</h3>

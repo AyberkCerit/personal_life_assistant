@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { aiMark, reviewReason, taskError, dayLabel, filterByOrigin, groupTasks, isOverdue, isReminder, msUntilNextDay, reminderWhen, revealRange, todayIso, type Labels, type Task } from "./tasks";
+import { aiMark, isMetricReview, reviewReason, taskError, dayLabel, filterByOrigin, groupTasks, isOverdue, isReminder, msUntilNextDay, reminderWhen, revealRange, todayIso, type Labels, type Task, addNotice } from "./tasks";
 
 const L: Labels = { today: "Bugün", tomorrow: "Yarın", noDate: "Tarihsiz", overdue: "Gecikmiş" };
 const TODAY = "2026-10-06";
@@ -91,6 +91,15 @@ describe("review reasons", () => {
     expect(reviewReason("task or reminder without a title")).toBe("review.reason.no_title");
     expect(reviewReason("metric without a value")).toBe("review.reason.incomplete");
     expect(reviewReason("EOF while parsing a value at line 1 column 20")).toBe("review.reason.unreadable");
+    expect(reviewReason("this paragraph may hold more tasks than were found")).toBe("review.reason.may_hold_more");
+  });
+  it("say that measurements can only be dismissed for a measurement alone", () => {
+    // review of user test finding Y10: "Metrics can only be dismissed" stood under a paragraph's problem
+    expect(isMetricReview({ payload_json: '{"type":"metric","metric":{"kind":"sleep","value":30}}' })).toBe(true);
+    expect(isMetricReview({ payload_json: '{"type":"task","title":"Spor"}' })).toBe(false);
+    expect(isMetricReview({ payload_json: '{"problem":"this paragraph may hold more tasks than were found"}' })).toBe(false);
+    expect(isMetricReview({ payload_json: '{"raw_answer":"{"}' })).toBe(false);
+    expect(isMetricReview({ payload_json: "{" })).toBe(false);
   });
 });
 
@@ -102,5 +111,21 @@ describe("task errors", () => {
     expect(taskError("no_vault||")).toEqual({ key: "tasks.error.no_vault", detail: "" });
     expect(taskError("io||disk full")).toEqual({ key: "tasks.error.other", detail: "disk full" });
     expect(taskError("something new")).toEqual({ key: "tasks.error.other", detail: "something new" });
+  });
+});
+
+describe("what the add form says (user test O12)", () => {
+  it("says that a title is needed instead of ignoring the press", () => {
+    expect(addNotice("today", "   ", "")).toBe("tasks.needTitle");
+    expect(addNotice("upcoming", "", "2026-12-24")).toBe("tasks.needTitle");
+  });
+
+  it("says where an undated task added on Today went (FR-TSK-008)", () => {
+    expect(addNotice("today", "Süt al", "")).toBe("tasks.addedUndated");
+  });
+
+  it("says nothing when the task is where one looks", () => {
+    expect(addNotice("today", "Süt al", "2026-12-23")).toBeNull();
+    expect(addNotice("upcoming", "Süt al", "")).toBeNull();
   });
 });

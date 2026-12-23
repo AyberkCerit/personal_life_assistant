@@ -1,13 +1,14 @@
 <script lang="ts">
   import type { Failure } from "../i18n";
   import ErrorBanner from "../ui/ErrorBanner.svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { pick } from "../dialog";
   import Download from "@lucide/svelte/icons/download";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import { api, inTauri } from "../api";
   import { onMount } from "svelte";
   import ArchiveRestore from "@lucide/svelte/icons/archive-restore";
   import { lang, t, tf } from "../i18n";
+  import { buttons } from "../platform";
   import { attempt, backupDay, describeError, longDay } from "../settings";
   import Button from "../ui/Button.svelte";
   import Row from "./Row.svelte";
@@ -21,10 +22,10 @@
   // NFR-SEC-008: tasks and measurements as CSV files the user keeps.
   async function exportData() {
     error = null;
-    const dir = inTauri ? await open({ directory: true }) : "C:/Belgeler";
-    if (typeof dir !== "string") return;
     busy = true;
     try {
+      const dir = inTauri ? await pick({ directory: true }) : "C:/Belgeler";
+      if (typeof dir !== "string") return;
       saved = await api.exportData(dir, lang);
     } catch (e) {
       error = describeError(e);
@@ -67,8 +68,8 @@
 </script>
 
 <p class="statement">{t("settings.privacy.statement")}</p>
-<Row label={t("settings.privacy.export")} hint={t("settings.privacy.export.hint")}>
-  <Button icon={Download} disabled={busy} onclick={() => void exportData()}>{t("settings.privacy.exportButton")}</Button>
+<Row label={t("settings.privacy.export")} hint={t(buttons.pickFolder ? "settings.privacy.export.hint" : "settings.privacy.exportOnComputer")}>
+  {#if buttons.pickFolder}<Button icon={Download} disabled={busy} onclick={() => void exportData()}>{t("settings.privacy.exportButton")}</Button>{/if}
 </Row>
 {#if saved.length > 0}
   <div role="status" class="saved">
@@ -94,10 +95,12 @@
     <Button variant="primary" disabled={restoring} onclick={() => void restore()}>{restoring ? t("restore.busy") : t("restore.restore")}</Button>
   </div>
 {/if}
-<div class="actions">
-  <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("app_data"))}>{t("settings.privacy.appData")}</Button>
-  <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("local_data"))}>{t("settings.privacy.localData")}</Button>
-</div>
+{#if buttons.folders}
+  <div class="actions">
+    <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("app_data"))}>{t("settings.privacy.appData")}</Button>
+    <Button icon={FolderOpen} onclick={() => void act(() => api.openPlace("local_data"))}>{t("settings.privacy.localData")}</Button>
+  </div>
+{/if}
 {#if error}<ErrorBanner {error} />{/if}
 
 <style>

@@ -34,9 +34,10 @@
   <div role="tablist">
     {#each tabs as tab (tab)}
       {@const look = LOOK[tab]}
-      <button role="tab" aria-selected={tab === active} class:on={tab === active} class:ai={tab === "assistant"} onclick={() => onSelect(tab)}>
+      {@const name = tab === "assistant" && assistantName ? assistantName : t(look.label)}
+      <button role="tab" aria-label={name} aria-selected={tab === active} class:on={tab === active} class:ai={tab === "assistant"} onclick={() => onSelect(tab)}>
         <look.icon size={22} strokeWidth={tab === active ? 2.25 : 1.75} aria-hidden="true" />
-        <span>{tab === "assistant" && assistantName ? assistantName : t(look.label)}</span>
+        <span>{name}</span>
       </button>
     {/each}
   </div>
@@ -47,7 +48,7 @@
     flex: none; padding-bottom: var(--safe-bottom);
     background: var(--color-surface-panel); border-top: 1px solid var(--color-border);
   }
-  [role="tablist"] { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; height: var(--size-tabbar); }
+  [role="tablist"] { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); min-height: var(--size-tabbar); }
   button {
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
     min-width: var(--size-touch); min-height: var(--size-touch); padding: 0;
@@ -57,6 +58,11 @@
   button.on { color: var(--color-accent); font-weight: 600; }
   /* AI is marked only by sparkles in the AI colour (DESIGN.md) */
   button.ai :global(svg) { color: var(--color-ai); }
-  button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 0 2px; }
+  /* large text (user test O3): the label grows only as far as its fifth of the screen holds it, then
+     takes a second line, and is cut only after that (aria-label keeps the whole name) */
+  button span {
+    max-width: 100%; box-sizing: border-box; padding: 0 2px; font-size: min(1em, var(--text-tab-max)); line-height: 1.2; text-align: center;
+    display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+  }
   button:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -4px; }
 </style>

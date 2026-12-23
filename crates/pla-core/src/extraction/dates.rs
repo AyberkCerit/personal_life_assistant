@@ -30,13 +30,28 @@ pub fn resolve_date(item: &RawItem, reference: NaiveDate) -> Result<Option<Naive
     if let Some(weekday) = when.weekday {
         let target = i64::from(weekday.num_days_from_monday());
         let today = i64::from(reference.weekday().num_days_from_monday());
-        let ahead = (target - today).rem_euclid(7) + if when.which == Some(Which::Next) { 7 } else { 0 };
+        let ahead = if when.which == Some(Which::Next) {
+            7 - today + target // that weekday in the next calendar week: "haftaya salı" on a Wednesday is 6 days away
+        } else {
+            (target - today).rem_euclid(7)
+        };
         return add_days(reference, ahead).map(Some).ok_or(DateError::OffsetOutOfRange(ahead));
     }
     if item.kind == ItemType::Metric || when.time.is_some() {
         return Ok(Some(reference));
     }
     Ok(None)
+}
+
+/// A day written without its year that lies further back than this is the coming one: the model
+/// writes every date in the reference year ("15 Şubat" on 23 December). One a few days or weeks
+/// back is a past date in an old note.
+const LONG_PAST_DAYS: i64 = 120;
+
+/// `date` a year later, when it lies more than `LONG_PAST_DAYS` before `reference`; `None` = it stays.
+pub(super) fn coming_date(date: NaiveDate, reference: NaiveDate) -> Option<NaiveDate> {
+    let coming = date.with_year(date.year() + 1)?;
+    ((reference - date).num_days() > LONG_PAST_DAYS && coming >= reference).then_some(coming)
 }
 
 fn add_days(date: NaiveDate, days: i64) -> Option<NaiveDate> {
@@ -76,14 +91,38 @@ mod tests {
     fn weekday_this_next_and_default() {
         let thu = r#"{"type":"task","title":"x","when":{"weekday":"thu","which":"this"}}"#;
         assert_eq!(resolve_date(&item(thu), d(TUE)), Ok(Some(d("2026-10-08"))));
-        let next_mon = r#"{"type":"task","title":"x","when":{"weekday":"mon","which":"next"}}"#;
-        assert_eq!(resolve_date(&item(next_mon), d(TUE)), Ok(Some(d("2026-10-19"))));
         // FR-EXT-028: no `which` -> this
         let fri = r#"{"type":"task","title":"x","when":{"weekday":"fri"}}"#;
         assert_eq!(resolve_date(&item(fri), d(TUE)), Ok(Some(d("2026-10-09"))));
         // same weekday, this -> the reference day itself
         let tue = r#"{"type":"task","title":"x","when":{"weekday":"tue","which":"this"}}"#;
         assert_eq!(resolve_date(&item(tue), d(TUE)), Ok(Some(d(TUE))));
+    }
+
+    #[test]
+    fn next_means_that_weekday_of_the_next_calendar_week() {
+        // user test finding B-13: on a Wednesday "haftaya salı" became the Tuesday after next
+        let next = |day: &str, reference: &str| {
+            resolve_date(&item(&format!(r#"{{"type":"task","title":"x","when":{{"weekday":"{day}","which":"next"}}}}"#)), d(reference)).unwrap().unwrap()
+        };
+        assert_eq!(next("tue", "2026-12-23"), d("2026-12-29"));
+        assert_eq!(next("fri", "2026-12-23"), d("2027-01-01"), "\"next Friday\" on a Wednesday is not this week's");
+        assert_eq!(next("wed", "2026-12-23"), d("2026-12-30"), "the same weekday");
+        assert_eq!(next("mon", TUE), d("2026-10-12"));
+        assert_eq!(next("thu", TUE), d("2026-10-15"));
+        assert_eq!(next("mon", "2026-10-11"), d("2026-10-12"), "a Sunday ends its week");
+        assert_eq!(next("sun", "2026-10-12"), d("2026-10-25"), "a Monday starts it");
+    }
+
+    #[test]
+    fn a_date_more_than_120_days_back_is_the_coming_one() {
+        let coming = |date: &str, reference: &str| coming_date(d(date), d(reference));
+        assert_eq!(coming("2026-08-24", "2026-12-23"), Some(d("2027-08-24")), "121 days");
+        assert_eq!(coming("2026-08-25", "2026-12-23"), None, "120 days");
+        assert_eq!(coming("2025-02-20", "2025-03-01"), None, "an old note's own days");
+        assert_eq!(coming("2027-02-15", "2026-12-23"), None, "still to come");
+        assert_eq!(coming("2024-02-15", "2026-12-23"), None, "a year later is past too: another year was meant");
+        assert_eq!(coming("2028-02-29", "2028-12-23"), None, "no such day in 2029");
     }
 
     #[test]

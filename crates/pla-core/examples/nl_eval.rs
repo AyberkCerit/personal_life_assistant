@@ -15,7 +15,7 @@ use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, FixedOffset, NaiveDate};
-use pla_core::extraction::{parse_extraction, validate, ValidItem, ValidationSettings};
+use pla_core::extraction::{extract_block, section_of, validate, Source, ValidItem, ValidationSettings};
 use pla_core::llm::{ModelHost, ServerConfig};
 use pla_core::pipeline::Extractor;
 use pla_core::qa::engine;
@@ -276,11 +276,16 @@ fn extraction_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, 
     let mut raw = Vec::new();
     let mut items: Vec<ValidItem> = Vec::new();
     for block in pla_core::notes::split_blocks(text) {
-        let answer = model.extract_raw(reference, &block.text)?;
-        let section = pla_core::extraction::section_of(text, &block.text);
-        let extraction = pla_core::extraction::guard(&block.text, section, parse_extraction(&answer)?);
-        items.extend(extraction.items.iter().filter_map(|i| validate(i, reference, &settings).ok()));
-        raw.push(answer);
+        let source = Source { block: &block.text, section: section_of(text, &block.text), reference };
+        let found = extract_block(&source, &mut |piece| {
+            let answer = model.extract_raw(reference, piece)?;
+            raw.push(answer.clone());
+            Ok(answer)
+        })?;
+        if let Some(bad) = &found.unreadable {
+            return Err(format!("unreadable answer: {}", bad.reason).into());
+        }
+        items.extend(found.extraction.items.iter().filter_map(|i| validate(i, reference, &settings).ok()));
     }
     let shown: Vec<Value> = items
         .iter()
@@ -302,6 +307,9 @@ fn extraction_case(model: &mut ModelHost, case: &Value) -> Result<(Vec<String>, 
         if shown.iter().any(|i| i["kind"] == kind) {
             fails.push(format!("has a {kind} item"));
         }
+    }
+    if let Some(count) = want["count"].as_u64().filter(|n| *n != shown.len() as u64) {
+        fails.push(format!("{} items, wanted {count}", shown.len()));
     }
     for w in want["items"].as_array().cloned().unwrap_or_default() {
         let found = shown.iter().any(|got| {

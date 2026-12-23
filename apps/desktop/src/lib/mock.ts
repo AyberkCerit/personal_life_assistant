@@ -478,6 +478,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       const base = String(args.name ?? "PDF").replace(/\.pdf$/i, "");
       return { pdf: `attachments/${base}.pdf`, note: `sources/${base}.md`, pages: 3, chars: 4200 } as T;
     }
+    case "save_clipboard_image":
     case "save_image":
       return { path: `attachments/${args.name ?? "Pasted image"}`, embed: String(args.name ?? "Pasted image.png") } as T;
     case "link_count":
@@ -535,7 +536,7 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
     case "send_test_notification":
       return undefined as T;
     case "notification_status":
-      return false as T;
+      return mockAlarms.notifications as T;
     case "model_remove":
       installed = null;
       emit("model-removed", null);

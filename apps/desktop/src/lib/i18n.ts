@@ -1,3 +1,5 @@
+import { system, type System } from "./platform";
+
 const dict = {
   tr: {
     "welcome.title": "PLA'ya hoş geldin",
@@ -26,7 +28,9 @@ const dict = {
     "missing.message": "Bu not PLA dışında silindi ya da taşındı; değişikliklerin kaydedilmedi.",
     "status.model.not_installed": "Model kurulu değil",
     "status.model.off": "Model beklemede",
+    "status.model.starting": "Model başlıyor",
     "status.model.running": "Model çalışıyor",
+    "status.model.failed": "Model başlatılamadı",
     "status.queued": "kuyrukta",
     "status.busy": "çıkarım yapılıyor…",
     "status.added": "öğe eklendi",
@@ -50,6 +54,7 @@ const dict = {
     "error.no_vault": "Açık bir kasa yok.",
     "error.no_app_data": "Uygulama veri klasörü bulunamadı; PLA verilerini kaydedemiyor.",
     "error.recycle_bin": "Geri Dönüşüm Kutusu'na taşınamadı ({detail}).",
+    "error.not_delivered": "Bildirim gösterilemedi. Hatırlatıcılar yalnız uygulama içinde görünür.",
     "error.model_server_missing": "Yapay zekâ sunucusu bulunamadı; PLA'yı yeniden kur ({detail}).",
     "error.model_file_missing": "Model dosyası bulunamadı; modeli Ayarlar > Yapay zekâ'dan yeniden indir ({detail}).",
     "error.model_start": "Yapay zekâ modeli başlatılamadı.",
@@ -68,6 +73,8 @@ const dict = {
     "restore.missing": "Bu kasanın görevleri ve ölçümleri bu bilgisayarda yok. Kasanın {day} tarihli yedeğinden geri yüklensin mi?",
     "restore.damaged": "PLA geçen sefer düzgün kapanmadı ve görev ve ölçüm veritabanı bozuldu; bozuk dosya silinmedi, ayrı tutuldu. {day} tarihli yedekten geri yüklensin mi?",
     "restore.damagedNone": "PLA geçen sefer düzgün kapanmadı ve görev ve ölçüm veritabanı bozuldu; bozuk dosya silinmedi, ayrı tutuldu. Kasada yedek olmadığı için boş bir veritabanıyla devam ediliyor. Notların etkilenmedi.",
+    "restore.otherDevice": "Bu yedek “{name}” adlı cihazdan. O cihaz bu kasayla en son {day} günü kullanıldı. PLA'yı orada bu kasayla hâlâ kullanıyorsan bu yedeği geri yüklememelisin: iki cihazdaki görevler ve ölçümler birbirinden ayrı ilerler. Bunun yerine boş başla ve iki cihazda da Ayarlar'dan eşitlemeyi aç.",
+    "restore.otherDevice.unknown": "Bu yedek, adı bilinmeyen başka bir cihazdan. O cihaz bu kasayla en son {day} günü kullanıldı. PLA'yı orada bu kasayla hâlâ kullanıyorsan bu yedeği geri yüklememelisin: iki cihazdaki görevler ve ölçümler birbirinden ayrı ilerler. Bunun yerine boş başla ve iki cihazda da Ayarlar'dan eşitlemeyi aç.",
     "restore.notesSafe": "Notların dosyalarda duruyor ve etkilenmez.",
     "restore.restore": "Geri yükle",
     "restore.empty": "Boş başla",
@@ -80,6 +87,8 @@ const dict = {
     "error.backup_damaged": "Bu yedek bozuk, geri yüklenmedi ({detail}). Başka bir yedek seç.",
     "error.copyDetails": "Ayrıntıları kopyala",
     "error.copied": "Kopyalandı",
+    "banner.close": "Kapat",
+    "settings.recovered": "Ayar dosyası okunamadı, varsayılan ayarlar kullanılıyor. Eski dosya settings.broken.json adıyla saklandı; notlarına dokunulmadı. Aynı kasa klasörünü yeniden seç.",
     "background.error.backup": "Günlük yedek bugün iki kez alınamadı; yarın yeniden denenecek.",
     "background.error.report": "Haftalık rapor bugün iki kez yazılamadı; yarın yeniden denenecek.",
     "tasks.today": "Bugün",
@@ -117,6 +126,8 @@ const dict = {
     "tasks.empty": "Burada görev yok.",
     "tasks.emptyHint": "Notlarına yazdıkların burada görünür.",
     "tasks.add": "Görev ekle",
+    "tasks.needTitle": "Görev için bir başlık yaz",
+    "tasks.addedUndated": "Tarihsiz görev Yaklaşan'a eklendi",
     "tasks.title": "Başlık",
     "tasks.error.bad_title": "Görevin 1 ile 200 karakter arasında bir başlığı olmalı.",
     "tasks.error.bad_date": "Tarih geçersiz: {detail} (YYYY-AA-GG bekleniyor).",
@@ -150,6 +161,7 @@ const dict = {
     "review.metricHint": "Metrikler şimdilik yalnız yoksayılabilir.",
     "review.reason.no_date": "Tarihi olmayan bir hatırlatıcı",
     "review.reason.too_long": "Paragraf model için çok uzun",
+    "review.reason.may_hold_more": "Bu paragrafta daha fazla görev olabilir; eksik kalanları elle ekle ya da satırlara böl.",
     "review.reason.model": "Model bu paragrafı işleyemedi",
     "review.reason.out_of_range": "Olağandışı bir ölçüm değeri",
     "review.reason.bad_date": "Tarih ya da saat okunamadı",
@@ -162,6 +174,7 @@ const dict = {
     "toast.error.not_writer": "Geri alınamadı: bu kasanın hafızasını başka bir cihaz yazıyor. Satırı hafıza dosyasından elle silebilirsin.",
     "tasks.remind": "Hatırlat",
     "tasks.remindNeedsDate": "Hatırlatıcı için önce bir gün seç",
+    "model.failed": "Dil modeli başlatılamadı, bu yüzden notların işlenmiyor; sırada bekliyorlar. Model dosyası bozuk olabilir: modeli yeniden indir ya da başka bir model dosyası seç.",
     "model.banner": "AI özellikleri kapalı: dil modeli kurulu değil. Notların yine kaydedilir, görevleri elle ekleyebilirsin.",
     "model.waiting": "Modeli bekleyen not",
     "model.download": "Modeli indir",
@@ -237,7 +250,9 @@ const dict = {
     "tree.cancel": "Vazgeç",
     "tree.create": "Oluştur",
     "tree.today": "Bugün",
-    "tree.todayHint": "Bugünün notu (Ctrl+Shift+D)",
+    "tree.todayHint": "Bugünün notu (Ctrl+D)",
+    "tree.newHint": "Yeni not (Ctrl+N)",
+    "tasks.open": "Görevler (Ctrl+T)",
     "tree.error.bad_name": "Ad “{detail}” karakterini içeremez.",
     "tree.error.exists": "“{detail}” zaten var; başka bir ad seç.",
     "tree.error.missing": "Bu not ya da klasör artık yok.",
@@ -264,6 +279,7 @@ const dict = {
     "image.missing": "Resim bulunamadı: {name}",
     "image.error.not_image": "Yalnız PNG, JPG, GIF ve WebP resimler eklenebilir.",
     "image.error.too_big": "Resim 20 MB'tan büyük; eklenmedi.",
+    "image.error.clipboard": "Panoda metin ya da okunabilen bir resim yok. Resmi dosya olarak notun üzerine sürükleyebilirsin.",
     "image.error.io": "Resim kaydedilemedi: {reason}",
     "image.dismiss": "Tamam",
     "memory.title": "Anlamsal arama",
@@ -341,6 +357,13 @@ const dict = {
     "qa.tool.searched": "Notlarda arandı: “{query}” ({n} sonuç)",
     "qa.tool.tasks": "Görevlere bakıldı ({n})",
     "qa.tool.metrics": "Ölçümlere bakıldı: {kind}, {days} gün",
+    "qa.tool.metricsPeriod": "Ölçümlere bakıldı: {kind}, {period}",
+    "qa.period.yesterday": "dün",
+    "qa.period.today": "bugün",
+    "qa.period.this_week": "bu hafta",
+    "qa.period.last_week": "geçen hafta",
+    "qa.period.this_month": "bu ay",
+    "qa.period.last_month": "geçen ay",
     "qa.tool.failed": "{tool} yapılamadı.",
     "qa.toolName.add_task": "Görev ekleme",
     "qa.toolName.complete_task": "Görevi tamamlama",
@@ -351,6 +374,7 @@ const dict = {
     "qa.toolName.query_tasks": "Görev sorgulama",
     "qa.toolName.query_metrics": "Ölçüm sorgulama",
     "qa.error.no_model": "Asistan için dil modeli gerekiyor; kurulu değil.",
+    "qa.notesOnly": "Bu cihazda yalnız notlar açık; yapay zekâ ve hatırlatıcılar kapalı. Ayarlar > Genel'den değiştirebilirsin.",
     "qa.error.busy": "Önceki soru hâlâ cevaplanıyor.",
     "qa.error.no_vault": "Önce bir kasa aç.",
     "qa.error.model": "Model cevap veremedi: {detail}",
@@ -370,6 +394,8 @@ const dict = {
     "search.allTags": "Tüm etiketler",
     "search.none": "Sonuç yok",
     "search.count": "{n} sonuç",
+    "search.first": "İlk {n} sonuç",
+    "search.similar": "Tam eşleşme yok; benzer sonuçlar gösteriliyor",
     "search.tags": "Etiketler",
     "search.noTags": "Notlarında henüz #etiket yok.",
     "graph.title": "Graf",
@@ -481,7 +507,7 @@ const dict = {
     "settings.ai.confirmUnlink": "PLA bu dosyayı kullanmayı bırakacak; dosya bilgisayarında kalır. Yapay zekâ özellikleri kapanacak.",
     "settings.ai.removed": "Model kaldırıldı.",
     "settings.ai.pause": "Arka plan YZ'yi duraklat",
-    "settings.ai.pause.hint": "Notlar kuyrukta bekler; devam edince işlenir.",
+    "settings.ai.pause.hint": "Sen devam ettirene kadar notlar kuyrukta bekler; PLA kapanıp yeniden açılsa da duraklatma sürer.",
     "settings.ai.persona": "Asistan",
     "settings.ai.name": "Asistanın adı",
     "settings.ai.name.hint": "Boş bırakırsan adı PLA olur. Uygulamanın adı değişmez.",
@@ -521,11 +547,14 @@ const dict = {
     "settings.notify.off": "Windows bildirimleri PLA için kapalı. Hatırlatıcılar yalnız uygulama içinde, bant olarak görünür.",
     "settings.notify.openWindows": "Windows bildirim ayarlarını aç",
     "settings.notify.test": "Deneme bildirimi gönder",
+    "settings.notify.noTest": "Telefonda deneme bildirimi gönderilemiyor. Denemek için birkaç dakika sonrasına hatırlatıcılı bir görev ekleyebilirsin.",
+    "settings.notify.refused": "İzin verilmedi. Telefon yeniden sormuyorsa telefonun Ayarlar > Uygulamalar > PLA > Bildirimler ekranından açabilirsin.",
     "settings.notify.sent": "Gönderildi. Görmediysen Windows bildirim ayarlarına bak.",
-    "settings.privacy.statement": "Notların, görevlerin ve ölçümlerin yalnız bu bilgisayarda durur. PLA'nın internete çıktığı tek an, senin başlattığın model indirmesidir.",
+    "settings.privacy.statement": "PLA notlarını, görevlerini ve ölçümlerini hiçbir yere göndermez. Eşitlemeyi açtıysan kasanın dosyalarını kendi cihazların arasında senin seçtiğin dosya eşitleme aracı taşır. PLA'nın internete çıktığı tek an, senin başlattığın model indirmesidir.",
     "settings.privacy.export": "Görevleri ve ölçümleri dışa aktar",
     "settings.privacy.exportButton": "Dışa aktar",
     "settings.privacy.export.hint": "Excel'de açılan iki CSV dosyası seçtiğin klasöre kaydedilir.",
+    "settings.privacy.exportOnComputer": "Dışa aktarma yalnız bilgisayardaki PLA'da var.",
     "settings.privacy.exported": "Kaydedildi:",
     "settings.privacy.appData": "Ayar klasörünü aç",
     "settings.privacy.localData": "Model ve önbellek klasörünü aç",
@@ -618,7 +647,7 @@ const dict = {
     "mobile.vault.where": "Konum",
     "mobile.storage.error.needs_permission": "Belgeler klasörü için tüm dosyalara erişim izni gerekiyor.",
     "mobile.storage.error.no_app_storage": "Telefonun paylaşılan depolaması şu an kullanılamıyor. Belgeler klasörünü seç ya da biraz sonra yeniden dene.",
-    "mobile.storage.error.bad_name": "Klasör adı / ya da \\ içeremez ve nokta ile başlayamaz.",
+    "mobile.storage.error.bad_name": "Klasör adında / \\ : * ? \" < > | [ ] # ^ olamaz. Ad nokta ile başlayıp bitemez; CON ve NUL gibi ayrılmış adlar da kullanılamaz.",
     "mobile.appStorage.banner": "Notların yalnız PLA'nın içinde: PLA kaldırılırsa onlar da silinir.",
     "mobile.capture.newTitle": "Yeni not",
     "settings.captureTarget": "Paylaşılanlar nereye",
@@ -628,7 +657,7 @@ const dict = {
     "settings.onlyCharging": "Yapay zekâ yalnız şarjdayken",
     "settings.onlyCharging.hint": "Açıkken notlardan görev çıkarma yalnız telefon şarja takılıyken çalışır; bekleyen notlar sırada kalır.",
     "settings.notesOnly": "Yalnız notlar",
-    "settings.notesOnly.hint": "Vault başka bir PLA cihazında da açılıyorsa bu telefonda görev çıkarımı ve hatırlatıcılar kapalı kalır; böylece aynı görev ya da hatırlatıcı iki kez oluşmaz. PLA'yı yeniden açınca geçerli olur.",
+    "settings.notesOnly.hint": "Vault başka bir PLA cihazında da açılıyorsa bu cihazda yapay zekâ ve hatırlatıcılar kapalı kalır; böylece aynı görev ya da hatırlatıcı iki kez oluşmaz. Eşitleme açılınca gerek kalmaz.",
     "mobile.otherDevice.body": "Bu vault başka bir PLA cihazında da açılıyor ({devices}); eşitleme kapalıyken görevler ve hatırlatıcılar iki kez oluşabilir.",
     "mobile.otherDevice.unknown": "bilinmeyen cihaz",
     "mobile.otherDevice.notesOnly": "Yalnız notlar",
@@ -687,7 +716,9 @@ const dict = {
     "missing.message": "This note was deleted or moved outside PLA; your changes were not saved.",
     "status.model.not_installed": "Model not installed",
     "status.model.off": "Model idle",
+    "status.model.starting": "The model is starting",
     "status.model.running": "Model running",
+    "status.model.failed": "The model could not start",
     "status.queued": "queued",
     "status.busy": "extracting…",
     "status.added": "items added",
@@ -711,6 +742,7 @@ const dict = {
     "error.no_vault": "No vault is open.",
     "error.no_app_data": "The app data folder was not found; PLA cannot store its data.",
     "error.recycle_bin": "Could not move it to the Recycle Bin ({detail}).",
+    "error.not_delivered": "The notification could not be shown. Reminders only show inside the app.",
     "error.model_server_missing": "The AI server was not found; reinstall PLA ({detail}).",
     "error.model_file_missing": "The model file was not found; download it again in Settings > AI ({detail}).",
     "error.model_start": "The AI model could not start.",
@@ -729,6 +761,8 @@ const dict = {
     "restore.missing": "This vault's tasks and measurements are not on this computer. Restore them from the vault's backup of {day}?",
     "restore.damaged": "PLA did not close properly last time and its task and measurement database was damaged; the damaged file was kept, not deleted. Restore from the backup of {day}?",
     "restore.damagedNone": "PLA did not close properly last time and its task and measurement database was damaged; the damaged file was kept, not deleted. The vault has no backup, so PLA goes on with an empty database. Your notes were not affected.",
+    "restore.otherDevice": "This backup is from the device “{name}”, last used with this vault on {day}. If you still use PLA there with this vault, do not restore it: the tasks and measurements on the two devices would go on apart. Start empty instead, and turn on sync in the settings of both devices.",
+    "restore.otherDevice.unknown": "This backup is from another device whose name is not known, last used with this vault on {day}. If you still use PLA there with this vault, do not restore it: the tasks and measurements on the two devices would go on apart. Start empty instead, and turn on sync in the settings of both devices.",
     "restore.notesSafe": "Your notes are files and are not affected.",
     "restore.restore": "Restore",
     "restore.empty": "Start empty",
@@ -741,6 +775,8 @@ const dict = {
     "error.backup_damaged": "This backup is damaged and was not restored ({detail}). Choose another one.",
     "error.copyDetails": "Copy details",
     "error.copied": "Copied",
+    "banner.close": "Close",
+    "settings.recovered": "The settings file could not be read, so the defaults are in use. The old file is kept as settings.broken.json and your notes are untouched. Choose the same vault folder again.",
     "background.error.backup": "The daily backup failed twice today; it will be tried again tomorrow.",
     "background.error.report": "The weekly report could not be written twice today; it will be tried again tomorrow.",
     "tasks.today": "Today",
@@ -778,6 +814,8 @@ const dict = {
     "tasks.empty": "No tasks here.",
     "tasks.emptyHint": "What you write in your notes shows up here.",
     "tasks.add": "Add task",
+    "tasks.needTitle": "A task needs a title",
+    "tasks.addedUndated": "Undated task added to Upcoming",
     "tasks.title": "Title",
     "tasks.error.bad_title": "A task needs a title of 1 to 200 characters.",
     "tasks.error.bad_date": "Invalid date: {detail} (expected YYYY-MM-DD).",
@@ -811,6 +849,7 @@ const dict = {
     "review.metricHint": "Metrics can only be dismissed for now.",
     "review.reason.no_date": "A reminder without a date",
     "review.reason.too_long": "The paragraph is too long for the model",
+    "review.reason.may_hold_more": "This paragraph may hold more tasks; add what is missing by hand or split it into lines.",
     "review.reason.model": "The model could not handle this paragraph",
     "review.reason.out_of_range": "An unusual measurement",
     "review.reason.bad_date": "The date or time could not be read",
@@ -823,6 +862,7 @@ const dict = {
     "toast.error.not_writer": "Not undone: another device writes this vault's memory. You can delete the line from the memory file yourself.",
     "tasks.remind": "Remind",
     "tasks.remindNeedsDate": "Pick a day first to set a reminder",
+    "model.failed": "The language model could not start, so your notes are not being processed; they are waiting. The model file may be damaged: download the model again or choose another model file.",
     "model.banner": "AI features are off: no language model is installed. Your notes are still saved and you can add tasks by hand.",
     "model.waiting": "Notes waiting for the model",
     "model.download": "Download model",
@@ -898,7 +938,9 @@ const dict = {
     "tree.cancel": "Cancel",
     "tree.create": "Create",
     "tree.today": "Today",
-    "tree.todayHint": "Today's note (Ctrl+Shift+D)",
+    "tree.todayHint": "Today's note (Ctrl+D)",
+    "tree.newHint": "New note (Ctrl+N)",
+    "tasks.open": "Tasks (Ctrl+T)",
     "tree.error.bad_name": "A name cannot contain “{detail}”.",
     "tree.error.exists": "“{detail}” already exists; choose another name.",
     "tree.error.missing": "This note or folder is gone.",
@@ -925,6 +967,7 @@ const dict = {
     "image.missing": "Image not found: {name}",
     "image.error.not_image": "Only PNG, JPG, GIF and WebP images can be added.",
     "image.error.too_big": "The image is larger than 20 MB; it was not added.",
+    "image.error.clipboard": "The clipboard has no text and no image PLA can read. You can drag the image file onto the note.",
     "image.error.io": "The image could not be saved: {reason}",
     "image.dismiss": "OK",
     "memory.title": "Semantic search",
@@ -1002,6 +1045,13 @@ const dict = {
     "qa.tool.searched": "Searched the notes: “{query}” ({n} results)",
     "qa.tool.tasks": "Looked at the tasks ({n})",
     "qa.tool.metrics": "Looked at the measurements: {kind}, {days} days",
+    "qa.tool.metricsPeriod": "Looked at the measurements: {kind}, {period}",
+    "qa.period.yesterday": "yesterday",
+    "qa.period.today": "today",
+    "qa.period.this_week": "this week",
+    "qa.period.last_week": "last week",
+    "qa.period.this_month": "this month",
+    "qa.period.last_month": "last month",
     "qa.tool.failed": "{tool} did not work.",
     "qa.toolName.add_task": "Adding a task",
     "qa.toolName.complete_task": "Completing a task",
@@ -1012,6 +1062,7 @@ const dict = {
     "qa.toolName.query_tasks": "Looking up tasks",
     "qa.toolName.query_metrics": "Looking up measurements",
     "qa.error.no_model": "The assistant needs a language model; none is installed.",
+    "qa.notesOnly": "Only notes are on for this device; AI and reminders are off. You can change this in Settings > General.",
     "qa.error.busy": "The previous question is still being answered.",
     "qa.error.no_vault": "Open a vault first.",
     "qa.error.model": "The model could not answer: {detail}",
@@ -1031,6 +1082,8 @@ const dict = {
     "search.allTags": "All tags",
     "search.none": "No results",
     "search.count": "{n} results",
+    "search.first": "First {n} results",
+    "search.similar": "No exact match; showing similar results",
     "search.tags": "Tags",
     "search.noTags": "Your notes have no #tags yet.",
     "graph.title": "Graph",
@@ -1142,7 +1195,7 @@ const dict = {
     "settings.ai.confirmUnlink": "PLA will stop using this file; the file stays on your PC. AI features will turn off.",
     "settings.ai.removed": "Model removed.",
     "settings.ai.pause": "Pause background AI",
-    "settings.ai.pause.hint": "Notes wait in the queue and are processed when you resume.",
+    "settings.ai.pause.hint": "Notes wait in the queue until you resume; the pause stays on when PLA closes and starts again.",
     "settings.ai.persona": "Assistant",
     "settings.ai.name": "Assistant's name",
     "settings.ai.name.hint": "Left empty, it is called PLA. The app's own name stays the same.",
@@ -1182,11 +1235,14 @@ const dict = {
     "settings.notify.off": "Windows notifications are off for PLA. Reminders only show inside the app, as a banner.",
     "settings.notify.openWindows": "Open Windows notification settings",
     "settings.notify.test": "Send a test notification",
+    "settings.notify.noTest": "A test notification cannot be sent on the phone. To try it, add a task with a reminder a few minutes from now.",
+    "settings.notify.refused": "Not allowed. If the phone does not ask again, turn them on in the phone's Settings > Apps > PLA > Notifications.",
     "settings.notify.sent": "Sent. If you did not see it, check the Windows notification settings.",
-    "settings.privacy.statement": "Your notes, tasks and measurements stay on this PC. The only time PLA goes online is the model download you start.",
+    "settings.privacy.statement": "PLA sends your notes, tasks and measurements nowhere. If you turned sync on, the file sync tool you chose moves the vault's files between your own devices. The only time PLA goes online is the model download you start.",
     "settings.privacy.export": "Export tasks and measurements",
     "settings.privacy.exportButton": "Export",
     "settings.privacy.export.hint": "Two CSV files that open in Excel are saved to the folder you choose.",
+    "settings.privacy.exportOnComputer": "Exporting is only available in PLA on a computer.",
     "settings.privacy.exported": "Saved:",
     "settings.privacy.appData": "Open settings folder",
     "settings.privacy.localData": "Open model and cache folder",
@@ -1278,7 +1334,7 @@ const dict = {
     "mobile.vault.where": "Location",
     "mobile.storage.error.needs_permission": "The Documents folder needs access to all files.",
     "mobile.storage.error.no_app_storage": "The phone's shared storage is not available right now. Choose the Documents folder or try again in a moment.",
-    "mobile.storage.error.bad_name": "A folder name cannot contain / or \\ or start with a dot.",
+    "mobile.storage.error.bad_name": "A folder name cannot contain / \\ : * ? \" < > | [ ] # ^ or start or end with a dot. Reserved names such as CON and NUL cannot be used either.",
     "mobile.appStorage.banner": "Your notes are only inside PLA: uninstalling PLA deletes them too.",
     "mobile.capture.newTitle": "New note",
     "settings.captureTarget": "Where shared text goes",
@@ -1288,7 +1344,7 @@ const dict = {
     "settings.onlyCharging": "AI only while charging",
     "settings.onlyCharging.hint": "When on, task extraction from notes runs only while the phone is charging; waiting notes stay in the queue.",
     "settings.notesOnly": "Notes only",
-    "settings.notesOnly.hint": "When the vault is also opened on another PLA device, task extraction and reminders stay off on this phone, so the same task or reminder is not made twice. Takes effect when PLA opens again.",
+    "settings.notesOnly.hint": "When the vault is also opened on another PLA device, AI and reminders stay off on this device, so the same task or reminder is not made twice. Not needed once sync is on.",
     "mobile.otherDevice.body": "This vault is also opened on another PLA device ({devices}); while sync is off, tasks and reminders may be doubled.",
     "mobile.otherDevice.unknown": "unknown device",
     "mobile.otherDevice.notesOnly": "Notes only",
@@ -1324,6 +1380,81 @@ const dict = {
 
 export type Key = keyof typeof dict.tr;
 export type Lang = "tr" | "en";
+
+/** The texts that name the system: `dict` has Windows' words, these replace them elsewhere. */
+const variants: Record<Exclude<System, "windows">, Record<Lang, Partial<Record<Key, string>>>> = {
+  linux: {
+    tr: {
+      "error.permission": "Dosyaya erişim izni yok ({detail}). Dosyaya ve klasörüne yazma iznin olduğundan emin ol.",
+      "error.recycle_bin": "Çöp kutusuna taşınamadı ({detail}).",
+      "tree.delete.note": "“{name}” çöp kutusuna taşınsın mı? Görevleri ve ölçümleri kalır; kaynakları silinmiş olarak görünür.",
+      "tree.delete.folder": "“{name}” klasörü ve içindekiler çöp kutusuna taşınsın mı?",
+      "tree.delete.confirm": "Çöp kutusuna taşı",
+      "settings.autostart": "Oturum açılınca başlat",
+      "settings.notify.on": "Bildirimler açık; hatırlatıcılar saatinde bildirim olarak gelir.",
+      "settings.notify.off": "Masaüstünün bildirim hizmetine ulaşılamıyor. Hatırlatıcılar yalnız uygulama içinde, bant olarak görünür.",
+      "settings.notify.openWindows": "Bildirim ayarlarını aç",
+      "settings.notify.sent": "Gönderildi. Görmediysen masaüstünün bildirim ayarlarına bak.",
+    },
+    en: {
+      "error.permission": "Access denied ({detail}). Make sure you can write to the file and its folder.",
+      "error.recycle_bin": "Could not move it to the trash ({detail}).",
+      "tree.delete.note": "Move “{name}” to the trash? Its tasks and measurements stay; their source shows as deleted.",
+      "tree.delete.folder": "Move the folder “{name}” and everything in it to the trash?",
+      "tree.delete.confirm": "Move to trash",
+      "settings.autostart": "Start when I sign in",
+      "settings.notify.on": "Notifications are on; reminders arrive as notifications on time.",
+      "settings.notify.off": "The desktop's notification service cannot be reached. Reminders only show inside the app, as a banner.",
+      "settings.notify.openWindows": "Open notification settings",
+      "settings.notify.sent": "Sent. If you did not see it, check your desktop's notification settings.",
+    },
+  },
+  phone: {
+    tr: {
+      "error.permission": "Telefon erişime izin vermedi ({detail}). PLA'nın dosyalara erişim izninin açık olduğundan emin ol.",
+      "error.recycle_bin": "PLA'nın çöp klasörüne (.pla/trash) taşınamadı ({detail}).",
+      "restore.missing": "Bu kasanın görevleri ve ölçümleri bu telefonda yok. Kasanın {day} tarihli yedeğinden geri yüklensin mi?",
+      "tree.delete.note": "“{name}” PLA'nın çöp klasörüne (.pla/trash) taşınsın mı? Görevleri ve ölçümleri kalır; kaynakları silinmiş olarak görünür.",
+      "tree.delete.folder": "“{name}” klasörü ve içindekiler PLA'nın çöp klasörüne (.pla/trash) taşınsın mı?",
+      "tree.delete.confirm": "Çöp klasörüne taşı",
+      "model.failed": "Dil modeli başlatılamadı, bu yüzden notların işlenmiyor; sırada bekliyorlar. Model dosyası bozuk olabilir: modeli yeniden indir.",
+      "settings.report.hint": "Haftanın özeti, görevler ve ölçümler bir not olarak yazılır; telefonda bunun için bildirim gelmez, raporu Notlar'da Raporlar > weekly içinde bulursun. Telefon raporu şarjdayken, PLA açık ve bir dakikadır dokunulmamışken ya da arka planda çalışırken yazar. Pazar seçiliyse rapor o haftanın, başka bir gün seçiliyse geçen haftanındır. Rapor varsa üzerine yazılmaz; silersen yeniden yazılır.",
+      "image.error.clipboard": "Panoda metin ya da okunabilen bir resim yok.",
+      "settings.autostart": "Telefon açılınca başlat",
+      "settings.ai.confirmUnlink": "PLA bu dosyayı kullanmayı bırakacak; dosya telefonunda kalır. Yapay zekâ özellikleri kapanacak.",
+      "settings.backup.hint": "PLA her gün bir kez, telefon boştayken ve şarjdayken veritabanını kasadaki .pla/backup klasörüne yedekler; son 7 yedek tutulur.",
+      "settings.notify.on": "Bildirimler açık; hatırlatıcılar saatinde bildirim olarak gelir.",
+      "settings.notify.off": "PLA'nın bildirim izni kapalı. Hatırlatıcılar yalnız uygulama içinde, bant olarak görünür.",
+      "settings.notify.openWindows": "Bildirim ayarlarını aç",
+      "settings.notify.sent": "Gönderildi. Görmediysen telefonun bildirim ayarlarına bak.",
+    },
+    en: {
+      "error.permission": "The phone denied access ({detail}). Make sure PLA is allowed to access files.",
+      "error.recycle_bin": "Could not move it to PLA's trash folder (.pla/trash) ({detail}).",
+      "restore.missing": "This vault's tasks and measurements are not on this phone. Restore them from the vault's backup of {day}?",
+      "tree.delete.note": "Move “{name}” to PLA's trash folder (.pla/trash)? Its tasks and measurements stay; their source shows as deleted.",
+      "tree.delete.folder": "Move the folder “{name}” and everything in it to PLA's trash folder (.pla/trash)?",
+      "tree.delete.confirm": "Move to trash folder",
+      "model.failed": "The language model could not start, so your notes are not being processed; they are waiting. The model file may be damaged: download the model again.",
+      "settings.report.hint": "The week in brief, tasks and measurements are written as a note; the phone shows no notification for it, you find the report in Notes under Reports > weekly. The phone writes it while charging, with PLA open and untouched for a minute or at work in the background. On Sunday the report is that week's; on any other day it is the week before's. An existing report is never overwritten; delete it to have it written again.",
+      "image.error.clipboard": "The clipboard has no text and no image PLA can read.",
+      "settings.autostart": "Start with the phone",
+      "settings.ai.confirmUnlink": "PLA will stop using this file; it stays on your phone. AI features will turn off.",
+      "settings.backup.hint": "Once a day, while the phone is idle and charging, PLA backs up its database to the vault's .pla/backup folder; the last 7 backups are kept.",
+      "settings.notify.on": "Notifications are on; reminders arrive as notifications on time.",
+      "settings.notify.off": "PLA is not allowed to show notifications. Reminders only show inside the app, as a banner.",
+      "settings.notify.openWindows": "Open notification settings",
+      "settings.notify.sent": "Sent. If you did not see it, check the phone's notification settings.",
+    },
+  },
+};
+
+/** Every text as `on` says it. */
+export function textsFor(on: System, language: Lang): Record<Key, string> {
+  return on === "windows" ? dict[language] : { ...dict[language], ...variants[on][language] };
+}
+
+const texts: Record<Lang, Record<Key, string>> = { tr: textsFor(system, "tr"), en: textsFor(system, "en") };
 /** The OS language (FR-SET-003 pre-selection). */
 export const osLang: Lang = langOf(navigator.language.toLowerCase());
 /** The UI language; a live binding, so the app re-renders (keyed on it) after `setLang`. */
@@ -1335,7 +1466,7 @@ export function setLang(next: Lang) {
 }
 
 export function t(key: Key): string {
-  return dict[lang][key];
+  return texts[lang][key];
 }
 
 /** The UI language a locale tag stands for (`tr-TR` is Turkish, anything else English). */
@@ -1345,15 +1476,15 @@ export function langOf(locale: string): Lang {
 
 /** `t` in a given language (for text that is rendered for a language other than the live one). */
 export function tIn(language: Lang, key: Key): string {
-  return dict[language][key];
+  return texts[language][key];
 }
 
 /** A key built at run time (an error code): the chosen language, else English (FR-I18N-007, the
  *  miss is logged), else `null`. */
 export function lookup(key: string): string | null {
-  const here = (dict[lang] as Record<string, string>)[key];
+  const here = (texts[lang] as Record<string, string>)[key];
   if (here !== undefined) return here;
-  const english = (dict.en as Record<string, string>)[key];
+  const english = (texts.en as Record<string, string>)[key];
   console.warn(english === undefined ? `PLA: no text for ${key}` : `PLA: no ${lang} text for ${key}, English shown`);
   return english ?? null;
 }
@@ -1393,7 +1524,7 @@ export function splitError(raw: string): { code: string; detail: string; reason:
  *  reason, or the whole text when it is not a code, is only for "Copy details". */
 export function errorText(raw: string, area?: string): Failure {
   const { code, detail, reason } = splitError(raw);
-  const has = (key: string) => (dict[lang] as Record<string, string>)[key] !== undefined || (dict.en as Record<string, string>)[key] !== undefined;
+  const has = (key: string) => (texts[lang] as Record<string, string>)[key] !== undefined || (texts.en as Record<string, string>)[key] !== undefined;
   const key = [area && `${area}.error.${code}`, `error.${code}`].find((k): k is string => !!k && /^[a-z_.]+$/.test(k) && has(k));
   // a plain sentence (or an unknown code) is not ours to say: shown as unexpected, copied whole
   if (!key) return { text: t("error.unexpected"), details: raw, raw, area };

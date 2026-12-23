@@ -76,6 +76,34 @@ impl UiQueue {
     }
 }
 
+/// The title bar, in logical pixels (about 32 on Windows and on Linux desktops): the sizes a window is
+/// made with are those of its inside, and the bar comes on top of them.
+#[cfg(desktop)]
+const TITLE_BAR: f64 = 32.0;
+/// No screen is this low; below it the numbers are wrong, and the window must still be one.
+#[cfg(desktop)]
+const LEAST_HEIGHT: f64 = 200.0;
+
+/// The config's window sizes are a wish: at 200% scaling the 1024×600 minimum is 2048×1200 pixels
+/// and does not fit a 1920×1080 screen (IR-UI-009). With its title bar the window may not exceed the
+/// work area `(w, h)`, in logical pixels.
+#[cfg(desktop)]
+fn fit_window(window: &mut tauri::utils::config::WindowConfig, (w, h): (f64, f64)) {
+    let h = (h - TITLE_BAR).max(LEAST_HEIGHT);
+    window.width = window.width.min(w);
+    window.height = window.height.min(h);
+    window.min_width = window.min_width.map(|min| min.min(w));
+    window.min_height = window.min_height.map(|min| min.min(h));
+}
+
+/// The work area of the screen the window opens on (the screen less the taskbar), logical.
+#[cfg(desktop)]
+fn work_area(app: &AppHandle) -> Option<(f64, f64)> {
+    let monitor = app.primary_monitor().ok().flatten().or_else(|| app.available_monitors().ok()?.into_iter().next())?;
+    let size = monitor.work_area().size.to_logical::<f64>(monitor.scale_factor());
+    (size.width > 0.0 && size.height > 0.0).then_some((size.width, size.height))
+}
+
 /// The main window, made again when it is gone: in the tray PLA keeps no WebView at all (NFR-PERF-006,
 /// M6 performance decision a). Returns whether it was there already.
 pub fn show_main(app: &AppHandle) -> bool {
@@ -87,7 +115,15 @@ pub fn show_main(app: &AppHandle) -> bool {
     }
     let window = match app.get_webview_window("main") {
         Some(w) => Some(w),
-        None => app.config().app.windows.first().and_then(|cfg| tauri::WebviewWindowBuilder::from_config(app, cfg).ok()).and_then(|b| b.build().ok()),
+        None => app.config().app.windows.first().and_then(|cfg| {
+            #[cfg_attr(mobile, allow(unused_mut))]
+            let mut cfg = cfg.clone();
+            #[cfg(desktop)]
+            if let Some(area) = work_area(app) {
+                fit_window(&mut cfg, area);
+            }
+            tauri::WebviewWindowBuilder::from_config(app, &cfg).ok()?.build().ok()
+        }),
     };
     if let Some(window) = window {
         let _ = window.show();
@@ -218,7 +254,13 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
             "new_note" => to_ui(app, "new-note", serde_json::Value::Null),
             "quick_metric" => to_ui(app, "open-quick-metric", serde_json::Value::Null),
             "settings" => to_ui(app, "open-settings", serde_json::Value::Null),
-            "pause" => crate::commands::apply_pause(app, checked(app, |i| &i.0)),
+            "pause" => {
+                let on = checked(app, |i| &i.0);
+                if let Err(e) = crate::commands::user_pause(app, on) {
+                    set_pause_checked(app, !on); // the check shows what goes on, now and after a restart
+                    crate::notify::pause_failed(app, &e);
+                }
+            }
             "autostart" => {
                 let on = checked(app, |i| &i.1);
                 if apply_autostart(app, on).is_err() {
@@ -239,6 +281,26 @@ pub fn build(app: &AppHandle) -> tauri::Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_window_is_never_larger_than_the_work_area() {
+        // User test finding B-17 (IR-UI-009): at 200% the 1024×600 minimum is 2048×1200 pixels
+        let wish =
+            || tauri::utils::config::WindowConfig { width: 1280.0, height: 720.0, min_width: Some(1024.0), min_height: Some(600.0), ..Default::default() };
+        let sizes = |area| {
+            let mut c = wish();
+            super::fit_window(&mut c, area);
+            (c.width, c.height, c.min_width.unwrap(), c.min_height.unwrap())
+        };
+        // 1920×1080 with a 48 px taskbar at 200%: 960×516 logical, 32 of it for the title bar
+        assert_eq!(sizes((960.0, 516.0)), (960.0, 484.0, 960.0, 484.0));
+        // at 150%: only the start size and nothing of the minimum's width gives way
+        assert_eq!(sizes((1280.0, 688.0)), (1280.0, 656.0, 1024.0, 600.0));
+        // a large screen keeps the config's numbers
+        assert_eq!(sizes((2560.0, 1392.0)), (1280.0, 720.0, 1024.0, 600.0));
+        // a height no screen reports still leaves a window
+        assert_eq!(sizes((960.0, 10.0)).1, super::LEAST_HEIGHT);
+    }
+
     use super::UiQueue;
     use serde_json::json;
 

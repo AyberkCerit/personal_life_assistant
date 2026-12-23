@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AUTOSAVE_MS, EXTRACT_IDLE_MS, NoteSession, type Clock } from "./triggers";
+import { AUTOSAVE_MAX_MS, AUTOSAVE_MS, EXTRACT_IDLE_MS, NoteSession, type Clock } from "./triggers";
 
 class FakeClock implements Clock {
   now = 0;
@@ -44,6 +44,40 @@ describe("NoteSession", () => {
     expect(saves).toEqual([]);
     clock.advance(1);
     expect(saves).toEqual(["notes/a.md"]);
+  });
+
+  it("saves every 5 s while the user types on without a pause (user test Y8)", () => {
+    const { clock, saves, queued, session } = setup();
+    const typeFor = (ms: number) => {
+      for (let t = 0; t < ms; t += 500) {
+        session.edited();
+        clock.advance(500);
+      }
+    };
+    typeFor(AUTOSAVE_MAX_MS - 500);
+    expect(saves).toEqual([]);
+    typeFor(500);
+    expect(saves).toEqual(["notes/a.md"]);
+    typeFor(13_000 - AUTOSAVE_MAX_MS);
+    expect(saves.length).toBe(2); // at 5 and 10 s: a forced stop loses 5 s at most
+    clock.advance(AUTOSAVE_MS);
+    expect(saves.length).toBe(3); // and the pause save as before
+    expect(queued).toEqual([]); // saving while typing never starts extraction (FR-EXT-003)
+  });
+
+  it("counts the longest wait from the first unsaved change, not from an earlier save", async () => {
+    const { clock, saves, session } = setup();
+    session.edited();
+    await session.blurred();
+    expect(saves.length).toBe(1);
+    clock.advance(AUTOSAVE_MAX_MS - 1000);
+    session.edited(); // the first unsaved change since: nothing is due 1 s later
+    clock.advance(1000);
+    expect(saves.length).toBe(1);
+    clock.advance(1000);
+    expect(saves.length).toBe(2);
+    clock.advance(AUTOSAVE_MAX_MS);
+    expect(saves.length).toBe(2); // nothing new typed, nothing saved
   });
 
   it("never queues extraction because of autosave alone (FR-EXT-003)", () => {

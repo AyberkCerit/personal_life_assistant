@@ -2987,6 +2987,8 @@ name = "pla-desktop"
 version = "0.2.0"
 dependencies = [
  "chrono",
+ "gio",
+ "gtk",
  "jni",
  "notify-debouncer-full",
  "pla-android-alarms",
@@ -3004,6 +3006,7 @@ dependencies = [
  "tauri-winrt-notification",
  "tempfile",
  "windows-sys 0.61.2",
+ "zbus",
 ]
 
 [[package]]

@@ -14,7 +14,7 @@ use crate::errors::{ue, UserError};
 use chrono::NaiveDate;
 use chrono::{DateTime, FixedOffset, Local};
 use pla_core::device::Device;
-use pla_core::llm::LlmError;
+use pla_core::llm::{LlmError, ServerStart};
 use pla_core::pipeline::items::ItemRef;
 use pla_core::pipeline::{
     enqueue_all, enqueue_on, has_interactive, process_queue_with, queued_notes, release_claims, Channel, Extractor, Outcome, PipelineSettings, DESKTOP_OWNER,
@@ -170,6 +170,8 @@ pub enum QaEvent {
 /// waits for the thread, and so drops the model host, which ends llama-server (FR-MDL-017).
 pub struct WorkerHandle {
     tx: Sender<Command>,
+    /// The notes sent with `Command::Enqueue`, for the run that goes on (`Worker::edits`).
+    edits: Arc<Mutex<Vec<String>>>,
     stops: Stops,
     /// Stops a running summary request: a question, a model removal or closing comes first.
     interrupt: Arc<AtomicBool>,
@@ -180,6 +182,9 @@ pub struct WorkerHandle {
 
 impl WorkerHandle {
     pub fn send(&self, command: Command) {
+        if let Command::Enqueue(note) = &command {
+            self.edits.lock().expect("edits lock").push(note.clone());
+        }
         let _ = self.tx.send(command);
     }
 
@@ -217,7 +222,9 @@ impl WorkerHandle {
 
     /// The phone took the model away (its service stopped or the policy paused it): the block in
     /// flight stops at its next token instead of running to its end. The note stays queued.
-    pub fn interrupt_run(&self) {
+    /// `why` is for the log and the queue; the first one of a run counts.
+    pub fn interrupt_run(&self, why: &'static str) {
+        self.stops.taken.lock().expect("taken lock").get_or_insert(why);
         self.interrupt.store(true, Ordering::SeqCst);
     }
 
@@ -259,9 +266,18 @@ struct Stops {
     warming: Arc<AtomicUsize>,
     /// The phone's model permit (mobile M3 plan, Task 3.3); `None` on the desktop: always open.
     permit: Option<Arc<crate::permit::ModelPermit>>,
+    /// Why the phone interrupted this run (`interrupt_run`): what it held against it may be gone
+    /// again by the time the request in flight has ended.
+    taken: Arc<Mutex<Option<&'static str>>>,
 }
 
 impl Stops {
+    /// `reason` for a request that was stopped while it ran.
+    fn stopped(&self) -> LlmError {
+        let taken = *self.taken.lock().expect("taken lock");
+        taken.or_else(|| self.reason()).map_or(LlmError::Cancelled, LlmError::Stopped)
+    }
+
     fn permit_closed(&self) -> bool {
         self.permit.as_ref().is_some_and(|p| !p.allows())
     }
@@ -273,7 +289,8 @@ impl Stops {
         } else if self.pause.load(Ordering::SeqCst) {
             Some("background AI is paused")
         } else if self.permit_closed() {
-            Some("the phone holds model work back")
+            let block = self.permit.as_ref().and_then(|p| p.block());
+            Some(block.map_or("PLA is in the background", |why| why.for_the_log()))
         } else if self.dropping.load(Ordering::SeqCst) {
             Some("the model is being removed")
         } else if self.asking.load(Ordering::SeqCst) > 0 {
@@ -294,9 +311,10 @@ impl Stops {
     }
 }
 
-/// The status bar's message for a model that failed (FR-I18N-002): `model`, its text to copy.
-fn model_failure(reason: String) -> String {
-    UserError::new("model", "").because(reason).into()
+/// The status bar's message for a model that failed (FR-I18N-002): why it could not start, or
+/// `model` with its text to copy.
+fn model_failure(told: &Told, reason: String) -> String {
+    told.start_error().unwrap_or_else(|| UserError::new("model", "").because(reason).into())
 }
 
 /// How one day's summary went.
@@ -337,12 +355,15 @@ struct Cancellable<'a> {
 impl Extractor for Cancellable<'_> {
     fn extract_raw(&mut self, reference: NaiveDate, text: &str) -> Result<String, LlmError> {
         if let Some(why) = self.stops.reason() {
-            return Err(LlmError::Http(why.into()));
+            return Err(LlmError::Stopped(why));
         }
         if self.stops.warming.load(Ordering::SeqCst) > 0 {
-            return Err(LlmError::Http("reading ahead for the assistant first".into()));
+            return Err(LlmError::Stopped("reading ahead for the assistant first"));
         }
-        self.inner.extract_raw(reference, text)
+        match self.inner.extract_raw(reference, text) {
+            Err(LlmError::Cancelled) => Err(self.stops.stopped()),
+            answer => answer,
+        }
     }
 }
 
@@ -351,7 +372,11 @@ impl Extractor for Cancellable<'_> {
 pub enum ModelState {
     NotInstalled,
     Off,
+    /// llama-server is reading the model file (user test finding B-20).
+    Starting,
     Running,
+    /// It could not start, the second try included (FR-MDL-014): the page offers another file.
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -383,6 +408,9 @@ pub enum ReportOutcome {
     Written(String),
     /// It was there already (FR-SCH-010).
     Exists,
+    /// The vault had nothing by the end of that week (`report::had_begun`), or the index has not
+    /// read it yet: the scheduler asks again later; no failure.
+    NothingYet,
     /// Paused, asked a question or closing: the scheduler asks again later; no failure.
     Busy,
     /// Writing failed; `attempts` today (a second one is shown to the user, FR-SCH-015).
@@ -392,6 +420,62 @@ pub enum ReportOutcome {
 type ReportListener = Box<dyn Fn(pla_core::report::Week, &ReportOutcome) + Send>;
 
 type Notify = Box<dyn Fn(&WorkerStatus) + Send>;
+
+/// What the page was told last. The model host shares it: from inside a request that holds the
+/// worker it says that its server starts, and how that went (user test finding B-20). So the model's
+/// state is kept here, and what the worker sends takes it from here.
+#[derive(Clone)]
+struct Told(Arc<Mutex<LastWord>>);
+
+struct LastWord {
+    notify: Notify,
+    status: WorkerStatus,
+    /// Why the model's server could not start, as the page reads it; until one starts or another
+    /// model comes (FR-MDL-014).
+    start_error: Option<String>,
+}
+
+impl Told {
+    fn new(notify: Notify, status: WorkerStatus) -> Self {
+        Self(Arc::new(Mutex::new(LastWord { notify, status, start_error: None })))
+    }
+
+    fn send(&self, status: &WorkerStatus) {
+        let last = &mut *self.0.lock().expect("told lock");
+        last.status = WorkerStatus { model: last.status.model, ..status.clone() };
+        (last.notify)(&last.status);
+    }
+
+    /// The model's state between requests, told with the next `send`: `Off` is `Failed` while the
+    /// last start failed.
+    fn settle(&self, model: ModelState) -> ModelState {
+        let last = &mut *self.0.lock().expect("told lock");
+        last.status.model = if model == ModelState::Off && last.start_error.is_some() { ModelState::Failed } else { model };
+        last.status.model
+    }
+
+    fn start_error(&self) -> Option<String> {
+        self.0.lock().expect("told lock").start_error.clone()
+    }
+
+    /// Another model, or none: how the last one started says nothing about it.
+    fn forget_start(&self) {
+        self.0.lock().expect("told lock").start_error = None;
+    }
+
+    fn start_listener(&self) -> pla_core::llm::OnStart {
+        let told = self.clone();
+        Box::new(move |step| {
+            let last = &mut *told.0.lock().expect("told lock");
+            (last.status.model, last.start_error) = match step {
+                ServerStart::Starting => (ModelState::Starting, None),
+                ServerStart::Running => (ModelState::Running, None),
+                ServerStart::Failed(e) => (ModelState::Failed, Some(ue(e))),
+            };
+            (last.notify)(&last.status);
+        })
+    }
+}
 type Clock = Box<dyn Fn() -> DateTime<FixedOffset> + Send>;
 type MemoryWriter = Box<dyn Fn(&Connection) -> bool + Send>;
 type ExtractorFactory = Box<dyn Fn(pla_core::llm::ServerConfig) -> Box<dyn Extractor + Send> + Send>;
@@ -412,10 +496,15 @@ pub struct Worker {
     conn: Connection,
     extractor: Option<Box<dyn Extractor + Send>>,
     make_extractor: ExtractorFactory,
-    notify: Notify,
+    told: Told,
     clock: Clock,
     external_delay: Duration,
     later: HashMap<String, Instant>,
+    /// Notes edited on this device whose command has not been handled yet. A run may take hours and
+    /// reads no command meanwhile, so it takes them from here before each note (user test finding Y9).
+    edits: Arc<Mutex<Vec<String>>>,
+    /// What a run took from `edits`: the command that follows has nothing left to queue.
+    taken: Vec<String>,
     /// Queued notes wait for another device's claim or for the first sync round (M5 Task 5.6, 5.8):
     /// the tick runs the queue again once they may go on.
     deferred: bool,
@@ -464,8 +553,11 @@ impl Worker {
         let model = if extractor.is_some() { ModelState::Off } else { ModelState::NotInstalled };
         let reader = conn.path().and_then(|p| Connection::open(p).ok());
         let interrupt = Arc::new(AtomicBool::new(false));
+        let status = WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false };
+        let told = Told::new(notify, status.clone());
         if let Some(x) = extractor.as_mut() {
             x.set_interrupt(Arc::clone(&interrupt));
+            x.set_start_listener(told.start_listener());
         }
         let round_before = pla_core::sync::cycle::status(&conn).ok().and_then(|s| s.last_sync_ms);
         Self {
@@ -473,10 +565,12 @@ impl Worker {
             conn,
             extractor,
             make_extractor: Box::new(|cfg| Box::new(pla_core::llm::ModelHost::new(cfg, MODEL_IDLE_AFTER)) as Box<dyn Extractor + Send>),
-            notify,
+            told,
             clock: Box::new(|| Local::now().fixed_offset()),
             external_delay: EXTERNAL_DELAY,
             later: HashMap::new(),
+            edits: Arc::default(),
+            taken: Vec::new(),
             deferred: false,
             stops: Stops::default(),
             interrupt,
@@ -497,7 +591,7 @@ impl Worker {
             device: None,
             model_file: None,
             on_runtime_wanted: None,
-            status: WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false },
+            status,
         }
     }
 
@@ -583,11 +677,18 @@ impl Worker {
         self
     }
 
+    /// Background AI is paused from the start (FR-SCH-014): what the worker does first starts no model.
+    pub fn with_paused(mut self, paused: bool) -> Self {
+        self.status.paused = paused;
+        self.stops.pause.store(paused, Ordering::SeqCst);
+        self
+    }
+
     pub fn spawn(self) -> WorkerHandle {
         let (tx, rx) = mpsc::channel();
-        let (stops, interrupt) = (self.stops.clone(), Arc::clone(&self.interrupt));
+        let (stops, interrupt, edits) = (self.stops.clone(), Arc::clone(&self.interrupt), Arc::clone(&self.edits));
         let join = std::thread::Builder::new().name("pla-worker".into()).spawn(move || self.run(rx)).expect("spawn worker");
-        WorkerHandle { tx, stops, interrupt, ask_cancel: Arc::new(Mutex::new(None)), join: Some(join) }
+        WorkerHandle { tx, edits, stops, interrupt, ask_cancel: Arc::new(Mutex::new(None)), join: Some(join) }
     }
 
     fn run(mut self, rx: Receiver<Command>) {
@@ -605,7 +706,16 @@ impl Worker {
             match rx.recv_timeout(TICK) {
                 Ok(Command::Enqueue(note)) => {
                     self.later.remove(&note);
-                    self.enqueue_now(&note, Channel::Interactive);
+                    if let Some(i) = self.taken.iter().position(|n| *n == note) {
+                        self.taken.swap_remove(i);
+                    } else {
+                        let mut edits = self.edits.lock().expect("edits lock");
+                        if let Some(i) = edits.iter().position(|n| *n == note) {
+                            edits.remove(i);
+                        }
+                        drop(edits);
+                        self.enqueue_now(&note, Channel::Interactive);
+                    }
                     self.process();
                 }
                 Ok(Command::EnqueueExternal(note)) => {
@@ -636,6 +746,8 @@ impl Worker {
                     }
                     let mut extractor = (self.make_extractor)(cfg);
                     extractor.set_interrupt(Arc::clone(&self.interrupt));
+                    extractor.set_start_listener(self.told.start_listener());
+                    self.told.forget_start();
                     self.extractor = Some(extractor);
                     self.status.model = self.model_state();
                     self.status.last_error = None;
@@ -643,6 +755,7 @@ impl Worker {
                 }
                 Ok(Command::DropModel(done)) => {
                     self.extractor = None; // dropping the host ends llama-server
+                    self.told.forget_start();
                     self.stops.dropping.store(false, Ordering::SeqCst);
                     self.status.model = self.model_state();
                     self.status.last_error = None; // the interrupted run's "being removed" is no error
@@ -761,14 +874,15 @@ impl Worker {
 
     /// The phone side of a run (mobile M3 plan, Task 3.3): a model file that is gone closes the
     /// permit (no service starts for it, the queue stays), and an edit made here while PLA is in
-    /// front asks for the foreground service, which carries it on in the background.
+    /// front asks for the foreground service, which carries it on in the background. While background
+    /// AI is paused nothing would go on there: it is asked for when the user resumes.
     fn check_phone_permit(&mut self) {
         let Some(permit) = self.phone_permit().cloned() else { return };
         if self.extractor.is_some() && self.model_file.as_ref().is_some_and(|m| !m.is_file()) {
             permit.set_block(Some(crate::runtime_policy::PauseReason::NoModel));
             self.extractor = None; // the model must be set up again (FR-SET-010)
         }
-        if self.extractor.is_some() && permit.wants_service(has_interactive(&self.conn).unwrap_or(false)) {
+        if self.extractor.is_some() && !self.status.paused && permit.wants_service(has_interactive(&self.conn).unwrap_or(false)) {
             if let Some(listener) = &self.on_runtime_wanted {
                 listener();
             }
@@ -805,12 +919,13 @@ impl Worker {
             // A new run: an earlier stop is spent. Whoever stops this one sets a lasting flag too
             // (pause, dropping, asking, cancel), which `Cancellable` reads before every call.
             self.interrupt.store(false, Ordering::SeqCst);
+            *self.stops.taken.lock().expect("taken lock") = None;
             self.status.busy = true;
             self.status.queued = pla_core::pipeline::due_count(&self.conn, (self.clock)()).unwrap_or(0);
-            (self.notify)(&self.status); // field borrows: the extractor stays borrowed
+            self.told.send(&self.status); // field borrows: the extractor stays borrowed
             let now = (self.clock)();
             let mut guarded = Cancellable { inner: extractor.as_mut(), stops: &self.stops };
-            let (reader, listener, notify) = (&self.reader, &self.on_added, &self.notify);
+            let (reader, listener, told) = (&self.reader, &self.on_added, &self.told);
             // what is left is published after every note: the phone's runtime notification counts down
             let mut live = self.status.clone();
             // Each note's additions are reported as soon as it is done (FR-EXT-015), not at the end of a long run.
@@ -824,23 +939,33 @@ impl Worker {
                     .collect();
                 live.added += outcomes.iter().filter(|o| matches!(o, Outcome::Added(_))).count();
                 live.queued = live.queued.saturating_sub(1);
-                notify(&live);
+                told.send(&live);
                 if let (Some(listener), false) = (listener, items.is_empty()) {
                     listener(&items);
                 }
             };
-            let result = process_queue_with(&self.vault, &mut self.conn, &mut guarded, &PipelineSettings::default(), now, &mut on_note);
+            let (edits, taken) = (&self.edits, &mut self.taken);
+            let mut edited = || {
+                let notes = std::mem::take(&mut *edits.lock().expect("edits lock"));
+                taken.extend(notes.iter().cloned());
+                notes
+            };
+            let result = process_queue_with(&self.vault, &mut self.conn, &mut guarded, &PipelineSettings::default(), now, &mut edited, &mut on_note);
             self.status.added = live.added;
             match result {
                 // pla-core hands the model's failure over as text: the code says what, the text is copied
-                Ok(report) => self.status.last_error = report.model_error.map(model_failure),
-                Err(e) => self.status.last_error = Some(ue(e)),
+                Ok(report) => self.status.last_error = report.model_error.map(|reason| model_failure(&self.told, reason)),
+                Err(e) => {
+                    self.status.last_error = Some(ue(e));
+                    self.taken.clear(); // perhaps not queued: their commands do it
+                }
             }
             if self.stops.pause.load(Ordering::SeqCst) {
                 self.status.paused = true; // stopped by a pause, not by a failure
                 self.status.last_error = None;
             }
-            if self.stops.asking.load(Ordering::SeqCst) > 0 || self.stops.warming.load(Ordering::SeqCst) > 0 || self.stops.permit_closed() {
+            let taken = self.stops.taken.lock().expect("taken lock").is_some() || self.stops.permit_closed();
+            if taken || self.stops.asking.load(Ordering::SeqCst) > 0 || self.stops.warming.load(Ordering::SeqCst) > 0 {
                 self.status.last_error = None; // stopped for a question or by the phone; it goes on afterwards
             }
             self.status.busy = false;
@@ -872,9 +997,14 @@ impl Worker {
             Ok(c) => c,
             Err(e) => return fail(&self.conn, ue(e)),
         };
+        match report::had_begun(&self.conn, &cache, &self.vault.config.folders, week) {
+            Ok(true) => {}
+            Ok(false) => return ReportOutcome::NothingYet,
+            Err(e) => return fail(&self.conn, ue(e)),
+        }
         self.interrupt.store(false, Ordering::SeqCst);
         self.status.busy = true;
-        (self.notify)(&self.status);
+        self.told.send(&self.status);
         let folders = self.vault.config.folders.clone();
         // a question, a pause, a model removal or closing: later (final review I3)
         let stops = self.stops.clone(); // read while the model borrows the extractor
@@ -948,8 +1078,9 @@ impl Worker {
         } else if let (true, Some(reason)) = (first_failure, model_error.clone()) {
             // a model that fails once is asked again later; the second time the numbers come alone
             // (final review I2), so a passing hiccup never leaves a report without its points
-            self.status.last_error = Some(model_failure(reason.clone()));
-            fail(&self.conn, model_failure(reason))
+            let reason = model_failure(&self.told, reason);
+            self.status.last_error = Some(reason.clone());
+            fail(&self.conn, reason)
         } else {
             match report::week_stats(&self.conn, week) {
                 Err(e) => fail(&self.conn, ue(e)),
@@ -1010,7 +1141,7 @@ impl Worker {
                 continue;
             }
             self.status.busy = true;
-            (self.notify)(&self.status);
+            self.told.send(&self.status);
             match summarize_day(model, &cache, &sources, &self.interrupt, &self.clock) {
                 Ok(DaySummary::Saved) => {
                     if let Some(listener) = &self.on_summary {
@@ -1068,7 +1199,7 @@ impl Worker {
                 break;
             }
             self.status.busy = true;
-            (self.notify)(&self.status);
+            self.told.send(&self.status);
             match infer::infer_note(&self.vault, &self.conn, model, note, now, lang, &self.interrupt) {
                 Ok(n) => written += n,
                 Err(infer::InferError::Model(LlmError::Cancelled)) => break,
@@ -1133,7 +1264,7 @@ impl Worker {
         // the question's own vector joins the keyword search.
         // Busy from here on: the panel shows it and the indexer leaves the CPU to the question.
         self.status.busy = true;
-        (self.notify)(&self.status);
+        self.told.send(&self.status);
         let mut vector: Option<(Vec<f32>, String)> = None;
         if let Some(embedder) = memory.lock().expect("embeds lock").as_mut() {
             let pending = pla_core::memory::embed_pending(&cache, embedder.as_mut(), 8, Instant::now() + Duration::from_secs(10), &cancel);
@@ -1361,15 +1492,15 @@ impl Worker {
     }
 
     fn model_state(&self) -> ModelState {
-        match &self.extractor {
+        self.told.settle(match &self.extractor {
             None => ModelState::NotInstalled,
             Some(x) if x.is_running() => ModelState::Running,
             Some(_) => ModelState::Off,
-        }
+        })
     }
 
     fn publish(&self) {
-        (self.notify)(&self.status);
+        self.told.send(&self.status);
     }
 }
 
@@ -1569,6 +1700,56 @@ mod tests {
         wait_for(&p.statuses, |s| s.queued == 0 && !s.busy);
         let seen = p.statuses.lock().unwrap().clone();
         assert!(seen.iter().any(|s| s.busy && s.queued == 1 && s.added == 1), "after the first note: {seen:?}");
+    }
+
+    /// Tells what it reads and waits to be let go on, block by block.
+    struct StepByStep(mpsc::Sender<String>, mpsc::Receiver<()>);
+    impl Extractor for StepByStep {
+        fn extract_raw(&mut self, _: NaiveDate, text: &str) -> Result<String, LlmError> {
+            self.0.send(text.to_owned()).unwrap();
+            let _ = self.1.recv_timeout(Duration::from_secs(10));
+            Ok(r#"{"items": []}"#.to_owned())
+        }
+    }
+
+    #[test]
+    fn a_note_saved_during_a_run_is_read_next() {
+        // User test finding Y9: its command waited in the channel until the whole run was over.
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let write = |name: &str, text: &str| std::fs::write(tmp.path().join(format!("notes/{name}.md")), text).unwrap();
+        for name in ["a", "b", "c"] {
+            write(name, name);
+        }
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        let ((said, heard), (go, wait)) = (mpsc::channel(), mpsc::channel());
+        let statuses = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&statuses);
+        let handle = Worker::new(vault, conn, Some(Box::new(StepByStep(said, wait))), Box::new(move |s| sink.lock().unwrap().push(s.clone()))).spawn();
+        let next = || heard.recv_timeout(Duration::from_secs(10)).unwrap();
+        let first = next();
+        write("yeni", "YENI");
+        handle.send(Command::Enqueue("notes/yeni.md".into()));
+        go.send(()).unwrap();
+        assert_eq!(next(), "YENI", "before the two notes the run still has");
+        // the user goes on writing it
+        write("yeni", "YENI\n\nDAHA");
+        handle.send(Command::Enqueue("notes/yeni.md".into()));
+        go.send(()).unwrap();
+        assert_eq!(next(), "DAHA");
+        go.send(()).unwrap();
+        let mut rest = vec![first, next()];
+        go.send(()).unwrap();
+        rest.push(next());
+        go.send(()).unwrap();
+        rest.sort();
+        assert_eq!(rest, ["a", "b", "c"]);
+        let (tx, rx) = mpsc::channel();
+        handle.send(Command::DropModel(tx));
+        rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        assert_eq!(queued_rows(&data), 0, "its commands queue nothing again");
+        assert!(heard.try_recv().is_err());
     }
 
     #[test]
@@ -1911,6 +2092,8 @@ mod tests {
         let vault = open_vault(tmp.path()).unwrap();
         let data = tmp.path().join(".data");
         let dbs = open_databases(&data).unwrap();
+        let tuesday = chrono::DateTime::parse_from_rfc3339("2026-10-06T09:00:00+03:00").unwrap().timestamp_millis();
+        pla_core::index::index_note(&dbs.cache, "notes/a.md", "# A", tuesday, 10).unwrap();
         let (tx, rx) = std::sync::mpsc::channel();
         let tx = Mutex::new(tx);
         let handle = Worker::new(vault, dbs.pla, None, Box::new(|_| {}))
@@ -1919,6 +2102,11 @@ mod tests {
                 let _ = tx.lock().unwrap().send((week.label(), outcome.clone()));
             }))
             .spawn();
+        // the week before the vault's first note has no report (user test)
+        let before = pla_core::report::Week::parse("2026-W40").unwrap();
+        handle.send(Command::WeeklyReport { week: before, cache_path: data.join("cache.db"), lang: "tr".into() });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(10)).unwrap(), ("2026-W40".to_owned(), ReportOutcome::NothingYet));
+        assert!(!tmp.path().join("reports/weekly/2026-W40.md").exists());
         let week = pla_core::report::Week::parse("2026-W41").unwrap();
         let ask = || Command::WeeklyReport { week, cache_path: data.join("cache.db"), lang: "tr".into() };
         handle.send(ask());
@@ -1949,6 +2137,60 @@ mod tests {
         let s = wait_for(&statuses, |s| s.last_error.is_some());
         let error = s.last_error.unwrap();
         assert!(error.starts_with("model|"), "{error}");
+    }
+
+    /// A model host whose server starts at the first request, as `ModelHost` does; `false`: it fails.
+    struct Starts {
+        works: bool,
+        up: bool,
+        listener: Option<pla_core::llm::OnStart>,
+    }
+    impl Extractor for Starts {
+        fn extract_raw(&mut self, _: NaiveDate, _: &str) -> Result<String, LlmError> {
+            let say = self.listener.as_ref().expect("the worker listens");
+            if !self.up {
+                say(ServerStart::Starting);
+                if !self.works {
+                    let e = LlmError::Exited("exit code 1".into());
+                    say(ServerStart::Failed(&e));
+                    return Err(e);
+                }
+                self.up = true;
+                say(ServerStart::Running);
+            }
+            Ok(TASK.into())
+        }
+        fn is_running(&self) -> bool {
+            self.up
+        }
+        fn set_start_listener(&mut self, listener: pla_core::llm::OnStart) {
+            self.listener = Some(listener);
+        }
+    }
+
+    #[test]
+    fn a_model_that_cannot_start_is_a_state_with_its_reason() {
+        // FR-MDL-014, user test finding O6: a broken file left the note waiting and only the log knew
+        let (_tmp, handle, statuses, _data) = setup(Some(Box::new(Starts { works: false, up: false, listener: None })));
+        let s = wait_for(&statuses, |s| s.model == ModelState::Failed && !s.busy);
+        assert!(s.last_error.as_deref().is_some_and(|e| e.starts_with("model_start|")), "{s:?}");
+        assert_eq!(s.queued, 1, "the note waits for a model that works");
+        // looking again changes nothing: only a start that works or another model does
+        handle.send(Command::Pause(true));
+        assert_eq!(wait_for(&statuses, |s| s.paused).model, ModelState::Failed);
+        handle.send(Command::DropModel(mpsc::channel().0));
+        wait_for(&statuses, |s| s.model == ModelState::NotInstalled && s.last_error.is_none());
+        handle.shutdown();
+    }
+
+    #[test]
+    fn the_status_says_that_the_model_is_starting_and_then_that_it_runs() {
+        // user test finding B-20: it said "idle" while llama-server read the file, and to the run's end
+        let (_tmp, _handle, statuses, _data) = setup(Some(Box::new(Starts { works: true, up: false, listener: None })));
+        wait_for(&statuses, |s| s.model == ModelState::Running && !s.busy);
+        let mut seen: Vec<(ModelState, bool)> = statuses.lock().unwrap().iter().map(|s| (s.model, s.busy)).collect();
+        seen.dedup();
+        assert_eq!(seen, [(ModelState::Off, true), (ModelState::Starting, true), (ModelState::Running, true), (ModelState::Running, false)]);
     }
 
     /// A model that is there but does not answer (llama-server would not start).
@@ -2323,6 +2565,41 @@ mod tests {
     }
 
     #[test]
+    fn a_worker_started_paused_reads_nothing_until_it_is_resumed() {
+        // user test O4: the pause lasts over a restart, so the notes changed meanwhile wait too
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        std::fs::write(vault.root.join("notes/plan.md"), "Dişçiyi ara.").unwrap();
+        let conn = open_databases(&tmp.path().join(".data")).unwrap().pla;
+        let (statuses, calls) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)));
+        let sink = Arc::clone(&statuses);
+        let x = PerBlock { calls: Arc::clone(&calls), close_after: None };
+        let handle = Worker::new(vault, conn, Some(Box::new(x)), Box::new(move |s| sink.lock().unwrap().push(s.clone()))).with_paused(true).spawn();
+        wait_for(&statuses, |s| s.queued == 1 && !s.busy);
+        std::thread::sleep(Duration::from_millis(300));
+        assert_eq!(calls.load(Ordering::SeqCst), 0, "the model was not asked");
+        assert!(statuses.lock().unwrap().iter().all(|s| s.paused), "and PLA says so from the first word on");
+        handle.set_paused(false);
+        wait_for(&statuses, |s| !s.paused && s.queued == 0 && !s.busy && s.added == 1);
+    }
+
+    #[test]
+    fn a_paused_phone_starts_no_service_for_an_edit() {
+        // FR-SCH-014: the service would only show "reading your notes" over a queue that waits
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        permit.set_foreground(true);
+        let p = phone("", PerBlock { calls: Arc::default(), close_after: None }, &permit, false);
+        p.handle.set_paused(true);
+        std::fs::write(p._tmp.path().join("notes/plan.md"), "Dişçiyi ara.").unwrap();
+        p.handle.send(Command::Enqueue("notes/plan.md".into()));
+        let s = wait_for(&p.statuses, |s| s.paused && s.queued == 1);
+        assert_eq!((s.added, p.wanted.load(Ordering::SeqCst)), (0, 0));
+        p.handle.set_paused(false);
+        wait_for(&p.statuses, |s| !s.paused && s.queued == 0 && !s.busy && s.added == 1);
+        assert_eq!(p.wanted.load(Ordering::SeqCst), 1, "asked for when it goes on");
+    }
+
+    #[test]
     fn a_model_arriving_later_processes_the_waiting_notes() {
         // Model-manager spec § 5, Review Focus 4
         let tmp = tempfile::tempdir().unwrap();
@@ -2503,6 +2780,22 @@ mod tests {
         assert!(asked.elapsed() < Duration::from_secs(2), "took {:?}", asked.elapsed());
         let s = wait_for(&statuses, |s| s.model == ModelState::NotInstalled && !s.busy);
         assert_eq!(s.last_error, None, "removing is not an error");
+        handle.shutdown();
+    }
+
+    #[test]
+    fn a_run_the_phone_ended_is_recorded_with_its_reason() {
+        // user test: a block stopped by heat was kept as "stopped by the user"
+        use crate::runtime_policy::PauseReason;
+        let (_tmp, handle, statuses, data) = setup(Some(Box::new(Interruptible(None))));
+        wait_for(&statuses, |s| s.busy);
+        std::thread::sleep(Duration::from_millis(200)); // the call is running now
+        handle.interrupt_run(PauseReason::Hot.for_the_log());
+        handle.interrupt_run("the background service ended"); // it stops because of the heat
+        assert_eq!(wait_for(&statuses, |s| !s.busy).last_error, None, "the model did nothing wrong");
+        let conn = rusqlite::Connection::open(data.join("pla.db")).unwrap();
+        let why: String = conn.query_row("SELECT last_error FROM extraction_queue", [], |r| r.get(0)).unwrap();
+        assert_eq!(why, "stopped: the phone is too hot");
         handle.shutdown();
     }
 

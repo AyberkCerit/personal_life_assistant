@@ -47,6 +47,8 @@ pub struct Session {
     /// Background AI paused (FR-SCH-014): the indexer stops embedding too.
     pub memory_pause: Arc<AtomicBool>,
     pub worker: WorkerHandle,
+    /// "Notes only" on this device (MOB-VLT-006), for the scheduler (`apply_notes_only`).
+    pub notes_only: Arc<AtomicBool>,
     /// FR-SCH-016: when the weekly report is due; the settings screen changes it live.
     pub weekly: Arc<Mutex<pla_core::report::WeeklySchedule>>,
     /// Where this vault's pla.db and cache.db live (`<app root>/vaults/<vault_id>`).
@@ -74,7 +76,8 @@ pub struct AppState {
     pub session: &'static Mutex<Option<Session>>,
     /// The process's one record of PLA's own saves (`session::self_writes()`).
     pub self_writes: Arc<SelfWrites>,
-    /// Background AI paused (FR-SCH-014); kept across vault switches.
+    /// The user paused background AI (FR-SCH-014), as saved in the settings (`ai_paused`; `setup` reads
+    /// it): what the tray's check and the settings screen show.
     pub paused: AtomicBool,
     /// A restore is swapping pla.db: closing or quitting waits for it (final review I2).
     pub restoring: AtomicBool,
@@ -194,6 +197,12 @@ pub(crate) fn with_pid_dir(cfg: pla_core::llm::ServerConfig) -> pla_core::llm::S
 /// window: a session a background component opened gets it too, and the model permit decides when
 /// it may run (mobile M3 plan, Task 3.3). The desktop finds its bundled server through the window.
 fn extractor(settings: &AppSettings) -> Option<(Box<dyn Extractor + Send>, PathBuf)> {
+    let cfg = server(settings)?;
+    let model = cfg.model.clone();
+    Some((Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)), model))
+}
+
+fn server(settings: &AppSettings) -> Option<pla_core::llm::ServerConfig> {
     if settings.notes_only {
         return None; // MOB-VLT-006: another device uses this vault and the user chose notes only here
     }
@@ -201,22 +210,35 @@ fn extractor(settings: &AppSettings) -> Option<(Box<dyn Extractor + Send>, PathB
     let bundled = crate::model_paths::android_server();
     #[cfg(not(target_os = "android"))]
     let bundled = bundled_server(crate::session::ui()?);
-    let cfg = with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled)?);
-    let model = cfg.model.clone();
-    Some((Box::new(ModelHost::new(cfg, crate::worker::MODEL_IDLE_AFTER)), model))
+    Some(with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled)?))
+}
+
+/// "Notes only" chosen or lifted in the settings works at once: PLA may stay in the tray for weeks
+/// before it opens again (user test finding B-09). No reminder shows, the model stops as when it is
+/// removed, and it comes back when the choice is lifted.
+pub(crate) fn apply_notes_only(session: &Session, settings: &AppSettings) {
+    let was = session.notes_only.swap(settings.notes_only, Ordering::SeqCst);
+    if settings.notes_only && !was {
+        session.worker.drop_model(std::sync::mpsc::channel().0);
+    } else if let (true, Some(cfg)) = (was, server(settings)) {
+        session.worker.send(Command::UseModel(cfg));
+    }
 }
 
 /// Opens the vault at `root` with PLA's own folder at `app_root`. Needs no window (mobile spec §5.2):
 /// what the page hears goes through `session::emit`. Call it only with the session slot empty
 /// (`session::open_in`, or after taking the previous one out), as it runs the recovery checks.
+/// `phone` is `mobile_storage::phone_now()`: every start asks it (MOB-VLT-007), and one refused has
+/// touched neither the vault nor `pla.db`.
 pub(crate) fn start_session(
     app_root: &Path,
     root: &Path,
     settings: &AppSettings,
     own: Arc<SelfWrites>,
-    paused: bool,
     now: chrono::DateTime<chrono::FixedOffset>,
+    phone: Option<Result<crate::mobile_storage::StorageStatus, String>>,
 ) -> Result<Session, String> {
+    crate::mobile_storage::may_open(root, phone)?;
     let mut vault = open_vault_dir(root).map_err(ue)?;
     let dir = resolve_data_dir(app_root, &mut vault).map_err(ue)?;
     // This computer (Android spec §9.4-7): kept in PLA's app folder, never in the vault. Without it
@@ -229,11 +251,11 @@ pub(crate) fn start_session(
             crate::applog::error(&format!("writing the device heartbeat failed: {e}"));
         }
     }
-    let paused = paused || offer.is_some();
+    // the user's pause (FR-SCH-014); an offer's ends with its answer and is never saved
+    let paused = settings.ai_paused || offer.is_some();
     let dbs = open_databases(&dir).map_err(ue)?;
     let ui_db = connect(&dir.join("pla.db")).map_err(ue)?;
-    let status =
-        Arc::new(Mutex::new(WorkerStatus { queued: 0, model: crate::worker::ModelState::Off, busy: false, last_error: None, added: 0, paused: false }));
+    let status = Arc::new(Mutex::new(WorkerStatus { queued: 0, model: crate::worker::ModelState::Off, busy: false, last_error: None, added: 0, paused }));
     let status_copy = Arc::clone(&status);
     let (extractor, model_file) = extractor(settings).unzip();
     let worker = Worker::new(
@@ -245,6 +267,7 @@ pub(crate) fn start_session(
             crate::session::emit("worker-status", s);
         }),
     )
+    .with_paused(paused)
     .with_model_file(model_file)
     .with_device(device.clone())
     .with_permit(crate::permit::shared())
@@ -270,9 +293,6 @@ pub(crate) fn start_session(
         })
     });
     let handle = worker.spawn();
-    if paused {
-        handle.set_paused(true);
-    }
     let embeds: crate::memory_cmds::Embeds =
         Arc::new(Mutex::new(crate::memory_cmds::model_file().and_then(|m| crate::memory_cmds::host(crate::session::ui()?, m))));
     let memory_pause = Arc::new(AtomicBool::new(paused));
@@ -293,9 +313,11 @@ pub(crate) fn start_session(
     let (cmd_tx, cmd_rx) = std::sync::mpsc::channel::<SchedCommand>();
     let notifier = AppNotifier::new(cmd_tx.clone());
     let weekly = Arc::new(Mutex::new(settings.weekly_report.clone()));
+    let notes_only = Arc::new(AtomicBool::new(settings.notes_only));
     let reports = vault.root.join(&vault.config.folders.reports).join("weekly");
     let mut scheduler = Scheduler::new(vault.root.clone(), sched_db, Box::new(notifier), platform::current(), Box::new(|| Local::now().fixed_offset()))
-        .with_weekly_report(reports, Arc::clone(&weekly));
+        .with_weekly_report(reports, Arc::clone(&weekly))
+        .with_notes_only(Arc::clone(&notes_only));
     if let Some(device) = device {
         scheduler = scheduler.with_device(device);
     }
@@ -327,6 +349,7 @@ pub(crate) fn start_session(
         embeds,
         memory_pause,
         worker: handle,
+        notes_only,
         weekly,
         _running: RunningGuard(dir.clone()),
         data_dir: dir,
@@ -366,7 +389,9 @@ fn with_vault<T>(state: &AppState, f: impl FnOnce(&Vault) -> Result<T, FileError
 // one waits for its worker; the window must keep painting meanwhile (code review 2026-11-14)
 #[tauri::command(async)]
 pub fn startup(state: State<AppState>) -> Result<StartupInfo, String> {
-    begin(&state)
+    let mut info = begin(&state)?;
+    info.settings_recovered = pla_core::settings::take_recovered(&app_root()?);
+    Ok(info)
 }
 
 /// Opens the vault of the settings once (the session: worker, scheduler, watcher, reminders) and
@@ -387,7 +412,7 @@ pub fn begin(state: &AppState) -> Result<StartupInfo, String> {
         show_wizard: crate::wizard::show_wizard(loaded.first_run, &loaded.settings),
         // only languages the UI has; a hand-edited "de" would leave it blank (final review M5)
         language: loaded.settings.language.clone().filter(|l| l == "tr" || l == "en"),
-        settings_recovered: loaded.recovered_from_broken,
+        settings_recovered: false, // `startup` asks: a start in the tray has no page to say it
         theme: theme.to_owned(),
         error: None,
         inbox: None,
@@ -398,8 +423,9 @@ pub fn begin(state: &AppState) -> Result<StartupInfo, String> {
     if let Some(path) = loaded.settings.vault_path.clone() {
         // the window joins a session an alarm or a worker opened before it, and one opening
         // meanwhile waits for this one: never two (MOB-PLT-007)
+        let phone = crate::mobile_storage::phone_now();
         let opened = crate::session::open_in(state.session, || {
-            start_session(&root, &path, &loaded.settings, Arc::clone(&state.self_writes), state.paused.load(Ordering::SeqCst), Local::now().fixed_offset())
+            start_session(&root, &path, &loaded.settings, Arc::clone(&state.self_writes), Local::now().fixed_offset(), phone)
         });
         if let Err(e) = opened {
             info.error = Some(crate::errors::naming(&e, &path.display().to_string()));
@@ -430,6 +456,7 @@ fn open_vault_locked(state: &State<AppState>, path: &Path) -> Result<VaultInfo, 
     }
     let root = app_root()?;
     let settings = load_settings(&root).map_err(ue)?.settings;
+    let phone = crate::mobile_storage::phone_now();
     // Stop the previous vault before opening the next, outside the lock: one writer per pla.db.
     // Meanwhile no background component opens one of its own (MOB-PLT-007).
     let _held = crate::session::hold_closed();
@@ -444,12 +471,11 @@ fn open_vault_locked(state: &State<AppState>, path: &Path) -> Result<VaultInfo, 
         old_root = Some(old.vault.root.clone());
         drop(old);
     }
-    let paused = state.paused.load(Ordering::SeqCst);
     // The new folder could not be opened (or remembered): go back to the previous vault (settings
     // Review Focus 3). If even that fails, say so: the UI must not keep showing a closed vault.
     let restore = |error: String| -> String {
         let Some(old) = &old_root else { return error };
-        match start_session(&root, old, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset()) {
+        match start_session(&root, old, &settings, Arc::clone(&state.self_writes), Local::now().fixed_offset(), phone.clone()) {
             Ok(back) => {
                 *state.session.lock().expect("session lock") = Some(back);
                 error
@@ -457,7 +483,7 @@ fn open_vault_locked(state: &State<AppState>, path: &Path) -> Result<VaultInfo, 
             Err(_) => own_code("vault_lost", old.display(), &error),
         }
     };
-    let session = match start_session(&root, path, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset()) {
+    let session = match start_session(&root, path, &settings, Arc::clone(&state.self_writes), Local::now().fixed_offset(), phone.clone()) {
         Ok(session) => session,
         Err(e) => return Err(restore(e)),
     };
@@ -650,12 +676,17 @@ pub fn settings_set(app: AppHandle, state: State<AppState>, key: String, value: 
         crate::notify::set_ui_language(settings.language.as_deref());
         crate::tray::refresh(&app);
     }
+    if key == "notes_only" {
+        if let Some(session) = state.session.lock().expect("session lock").as_ref() {
+            apply_notes_only(session, &settings);
+        }
+    }
     crate::qa_cmds::set_persona(settings.persona.clone());
     Ok(settings_view(&app, &state, &settings))
 }
 
 /// MOB-VLT-006: the other PLA devices whose heartbeat or sync folder is in the open vault, for the
-/// phone's warning. Empty without a vault, and once the user answered the warning.
+/// window's warning. Empty without a vault, and once the user answered the warning.
 #[tauri::command]
 pub fn other_devices(state: State<AppState>) -> Result<Vec<pla_core::device::Heartbeat>, String> {
     let root = app_root()?;
@@ -672,11 +703,12 @@ pub fn other_devices(state: State<AppState>) -> Result<Vec<pla_core::device::Hea
     Ok(pla_core::device::other_devices(&vault, &own.id))
 }
 
-/// The Notifications section's "send a test notification".
-#[tauri::command]
-pub fn send_test_notification() {
+/// The Notifications section's "send a test notification": an error when nothing was shown, so the
+/// section never says "sent" for nothing (user test finding B-01). Async: a desktop may be slow.
+#[tauri::command(async)]
+pub fn send_test_notification() -> Result<(), String> {
     let s = strings();
-    show_info(s.test_title, s.test_body);
+    crate::notify::deliver_info(s.test_title, s.test_body)
 }
 
 /// FR-SET-016, from the settings screen; the tray check follows.
@@ -797,7 +829,8 @@ pub fn restore_backup(app: AppHandle, state: State<AppState>, name: String) -> R
         pla_core::jobs::RestoreError::Db(e) => ue(e),
         pla_core::jobs::RestoreError::Io(e) => ue(e),
     });
-    let again = start_session(&root, &vault_root, &settings, Arc::clone(&state.self_writes), state.paused.load(Ordering::SeqCst), Local::now().fixed_offset());
+    let phone = crate::mobile_storage::phone_now();
+    let again = start_session(&root, &vault_root, &settings, Arc::clone(&state.self_writes), Local::now().fixed_offset(), phone);
     state.restoring.store(false, Ordering::SeqCst);
     // the page reloads next: tray requests wait for the new page (final review)
     app.state::<crate::tray::UiQueue>().not_listening();
@@ -819,22 +852,32 @@ pub fn keep_empty(app: AppHandle, state: State<AppState>) {
 }
 
 /// FR-SCH-014: the one path for pausing background AI, from the tray or the status bar, so the
-/// tray check, the worker and the UI agree (final review I4).
-pub fn apply_pause(app: &AppHandle, paused: bool) {
+/// tray check, the worker and the UI agree (final review I4). Saves nothing: `user_pause` does.
+fn apply_pause(app: &AppHandle, paused: bool) {
     let state = app.state::<AppState>();
     state.paused.store(paused, Ordering::SeqCst);
     if let Some(session) = state.session.lock().expect("session lock").as_ref() {
-        session.worker.set_paused(paused);
-        session.memory_pause.store(paused, Ordering::SeqCst);
+        crate::session::pause(session, paused);
     }
     crate::tray::set_pause_checked(app, paused);
     let _ = app.emit("paused-changed", paused);
 }
 
+fn save_pause(root: &Path, lock: &Mutex<()>, paused: bool) -> Result<(), String> {
+    update_settings(root, lock, |s| s.ai_paused = paused).map(drop)
+}
+
+/// The user pauses or resumes background AI, also for the next starts (user test O4). Saved first:
+/// when that fails nothing changes, so PLA never shows a pause that a restart would undo.
+pub fn user_pause(app: &AppHandle, paused: bool) -> Result<(), String> {
+    save_pause(&app_root()?, &app.state::<AppState>().settings_lock, paused)?;
+    apply_pause(app, paused);
+    Ok(())
+}
+
 #[tauri::command]
 pub fn set_paused(app: AppHandle, paused: bool) -> Result<(), String> {
-    apply_pause(&app, paused);
-    Ok(())
+    user_pause(&app, paused)
 }
 
 /// The phone's page came to the front or went behind (mobile M3 plan, Task 3.3): the model may
@@ -938,6 +981,23 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn a_saved_pause_changes_no_other_setting() {
+        // FR-SCH-014, user test O4
+        let tmp = tempfile::tempdir().unwrap();
+        let before = AppSettings { language: Some("tr".into()), theme: Theme::Light, notes_only: true, setup_complete: true, ..Default::default() };
+        save_settings(tmp.path(), &before).unwrap();
+        let lock = Mutex::new(());
+        save_pause(tmp.path(), &lock, true).unwrap();
+        assert_eq!(load_settings(tmp.path()).unwrap().settings, AppSettings { ai_paused: true, ..before.clone() });
+        save_pause(tmp.path(), &lock, false).unwrap();
+        assert_eq!(load_settings(tmp.path()).unwrap().settings, before);
+        // one that cannot be saved says so, and `set_paused` then changes nothing
+        std::fs::remove_file(tmp.path().join("settings.json")).unwrap();
+        std::fs::create_dir(tmp.path().join("settings.json")).unwrap();
+        assert!(save_pause(tmp.path(), &lock, true).is_err());
+    }
 
     #[test]
     fn the_settings_screen_can_change_only_known_values() {

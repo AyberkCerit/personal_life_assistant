@@ -36,6 +36,11 @@ pub trait Notifier: Send {
     }
     /// Android (MOB-NTF-007): the reminders to ring for changed; the phone sets its alarm again.
     fn alarms_changed(&self, _alarms: &[crate::headless::Alarm]) {}
+    /// Android: these notifications (`alarm_cmds::notification_id` of each name) are answered and go
+    /// from the screen. `false` when nobody could take them away yet: asked again on the next tick.
+    fn withdraw(&self, _names: &[String]) -> bool {
+        true
+    }
 }
 
 /// This device's probe.

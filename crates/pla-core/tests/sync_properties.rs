@@ -8,6 +8,11 @@
 //! whatever order the logs arrived in. (Said by one true clock: with skewed clocks "last" itself is
 //! only as exact as the skew.)
 //!
+//! The devices also extract the same paragraphs without having read each other, each in its own words
+//! (MOB-SYN-003, user test finding B-05), while the users edit, finish and delete those tasks and the
+//! notes change. In the end every device shows the same tasks, no task is hidden behind one that is
+//! gone, nothing a user touched is hidden, and copies nobody touched are down to one.
+//!
 //! `PLA_SYNC_PROP_ITERS` (default 10 000 operations) and `PLA_SYNC_PROP_SEED` reproduce a run; the
 //! seed is printed first, so a failure can be run again.
 
@@ -16,7 +21,9 @@ use std::path::{Path, PathBuf};
 
 use chrono::{DateTime, FixedOffset, TimeZone};
 use pla_core::db::open_databases;
+use pla_core::extraction::parse_extraction;
 use pla_core::lang::Lang;
+use pla_core::pipeline::items::apply_block_items;
 use pla_core::recall::{apply_said, inbox, parse, topic_key, Change, Kind, Proposal, Role};
 use pla_core::sync::cycle::run_once;
 use pla_core::sync::hlc::Hlc;
@@ -59,8 +66,12 @@ impl Device {
         let ms = global_ms as i64 + self.skew_ms;
         FixedOffset::east_opt(3 * 3600).unwrap().timestamp_millis_opt(ms).unwrap()
     }
+    /// What the user sees and acts on; every fifth paragraph's tasks they leave as they are.
     fn tasks(&self) -> Vec<String> {
-        let mut s = self.conn.prepare("SELECT task_id FROM task ORDER BY task_id").unwrap();
+        let mut s = self
+            .conn
+            .prepare("SELECT task_id FROM task WHERE status <> 'cancelled' AND CAST(COALESCE(substr(block_id, 2), '1') AS INTEGER) % 5 <> 0 ORDER BY task_id")
+            .unwrap();
         s.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
     }
     fn sync(&self, global_ms: u64) {
@@ -137,13 +148,48 @@ fn all_entries(vault: &Path) -> Vec<Entry> {
     out
 }
 
+/// The paragraphs of the vault's notes, known to every device from the start: `p<k>`, one bill each.
+fn add_paragraphs(conn: &Connection, n: u64) {
+    for k in 0..n {
+        conn.execute(
+            "INSERT INTO block (block_id, note_path, position, text_hash, first_seen_at, last_seen_at) VALUES (?1, ?1 || '.md', 0, 'h', 'x', 'x')",
+            [format!("p{k}")],
+        )
+        .unwrap();
+    }
+}
+
+/// What a device's model makes of paragraph `k`: one task in its own words, sometimes two.
+fn extract(d: &Device, k: u64, titles: &[String], date: &str, now: DateTime<FixedOffset>) {
+    let time = if k.is_multiple_of(3) { r#","time":"10:00""# } else { "" };
+    let items: Vec<String> = titles.iter().map(|t| format!(r#"{{"type":"task","title":"{t}","when":{{"date":"{date}"{time}}}}}"#)).collect();
+    let answer = parse_extraction(&format!(r#"{{"items":[{}]}}"#, items.join(","))).unwrap();
+    apply_block_items(&d.conn, &format!("p{k}"), now.date_naive(), &answer, &Default::default(), None, now).unwrap();
+}
+
+/// The tasks of paragraph `k` a device shows: (id, title), untouched ones only when asked.
+fn shown_of(conn: &Connection, k: u64, untouched: bool) -> Vec<(String, String)> {
+    let mut s =
+        conn.prepare("SELECT task_id, title FROM task WHERE block_id = ?1 AND status <> 'cancelled' AND (user_modified = 0 OR NOT ?2) ORDER BY 1").unwrap();
+    s.query_map((format!("p{k}"), untouched), |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect()
+}
+
+/// The signature extraction gave, also of a linked copy (`sync::twins`: `twin|to|date|time|own`).
+fn own_signature(s: &str) -> &str {
+    s.strip_prefix("twin|").map_or(s, |l| l.splitn(4, '|').nth(3).unwrap())
+}
+
 fn run(seed: u64, devices: usize, iters: u64) {
     eprintln!("sync properties: seed {seed}, {devices} devices, {iters} operations");
     let mut rng = Rng(seed.max(1));
+    let paragraphs = 1 + iters / 60;
+    let mut extracted: HashSet<(usize, u64)> = HashSet::new();
+    let mut two_from_one: HashSet<u64> = HashSet::new();
     let mut devs: Vec<Device> = (0..devices)
         .map(|i| {
             let dir = tempfile::tempdir().unwrap();
             let conn = open_databases(&dir.path().join("data")).unwrap().pla;
+            add_paragraphs(&conn, paragraphs);
             pla_core::sync::join::enable(&conn).unwrap();
             let vault = dir.path().join("vault");
             std::fs::create_dir_all(&vault).unwrap();
@@ -169,7 +215,7 @@ fn run(seed: u64, devices: usize, iters: u64) {
     for _ in 0..iters {
         global += 1 + rng.below(90_000); // up to 1.5 min between operations
         let d = rng.below(devices as u64) as usize;
-        let roll = rng.below(108);
+        let roll = rng.below(118);
         counter += 1;
         let now = devs[d].now(global);
         let tasks = devs[d].tasks();
@@ -197,8 +243,15 @@ fn run(seed: u64, devices: usize, iters: u64) {
                 }
             }
             63..=66 => {
+                // An extracted task is rejected by its title: only where the user has one task of the
+                // paragraph, and in paragraphs whose note does not change (the odd ones).
+                let paragraph =
+                    |id: &str| devs[d].conn.query_row("SELECT block_id FROM task WHERE task_id = ?1", [id], |r| r.get::<_, Option<String>>(0)).unwrap();
                 if let Some(id) = pick(&mut rng) {
-                    delete_task(&devs[d].conn, &id, now).unwrap();
+                    let k: Option<u64> = paragraph(&id).map(|b| b[1..].parse().unwrap());
+                    if k.is_none_or(|k| k % 2 == 1 && shown_of(&devs[d].conn, k, false).len() == 1) {
+                        delete_task(&devs[d].conn, &id, now).unwrap();
+                    }
                 }
             }
             67..=86 => {
@@ -226,14 +279,43 @@ fn run(seed: u64, devices: usize, iters: u64) {
                 }
                 proposed.push(text);
             }
-            _ => remember(&devs[0], &mut own_turns, global),
+            105..=107 => remember(&devs[0], &mut own_turns, global),
+            108..=115 => {
+                // Extracted here before another device's items (its claim) arrived.
+                let k = rng.below(paragraphs);
+                let known: i64 = devs[d]
+                    .conn
+                    .query_row(
+                        "SELECT (SELECT COUNT(*) FROM task WHERE block_id = ?1) + (SELECT COUNT(*) FROM rejection WHERE block_id = ?1)",
+                        [format!("p{k}")],
+                        |r| r.get(0),
+                    )
+                    .unwrap();
+                if known == 0 && extracted.insert((d, k)) {
+                    let words = ["Fatura ödemesi", "Faturayı öde", "Fatura öde", "Faturaları ödemek"];
+                    let first = rng.below(4) as usize;
+                    let mut titles = vec![format!("{} {k}", words[first])];
+                    if rng.chance(20) {
+                        titles.push(format!("{} {k}", words[(first + 1) % 4]));
+                        two_from_one.insert(k);
+                    }
+                    extract(&devs[d], k, &titles, "2026-12-25", now);
+                }
+            }
+            _ => {
+                // The note's day changed; the model gives the task's title again.
+                let k = rng.below(paragraphs) / 2 * 2;
+                if let Some((_, title)) = shown_of(&devs[d].conn, k, true).first() {
+                    extract(&devs[d], k, std::slice::from_ref(title), &format!("2026-12-{}", 26 + rng.below(3)), now);
+                }
+            }
         }
     }
     // Everyone back online: rounds until every device has seen every log.
     for dev in &mut devs {
         dev.offline_until = 0;
     }
-    for round in 0..4 {
+    for round in 0..8 {
         global += 60_000;
         if round == 2 {
             remember(&devs[0], &mut own_turns, global); // the writer has every proposal now
@@ -271,6 +353,37 @@ fn run(seed: u64, devices: usize, iters: u64) {
         let left: i64 = d.conn.query_row("SELECT (SELECT COUNT(*) FROM sync_outbox) + (SELECT COUNT(*) FROM sync_pending)", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 0, "seed {seed}: device {} has entries left", d.id);
     }
+    // No task is hidden behind one that is gone, and none a user touched is hidden.
+    let (mut linked, mut single) = (0, 0);
+    let row_of = |id: &str| devs[0].conn.query_row("SELECT item_signature FROM task WHERE task_id = ?1", [id], |r| r.get::<_, Option<String>>(0));
+    let mut s = devs[0].conn.prepare("SELECT task_id, item_signature, status, user_modified FROM task WHERE block_id IS NOT NULL").unwrap();
+    let rows = s.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get::<_, String>(2)?, r.get::<_, bool>(3)?))).unwrap();
+    for (id, signature, status, touched) in rows.map(Result::unwrap) {
+        assert_eq!(status == "cancelled", signature.starts_with("twin|"), "seed {seed}: {id} is hidden without a link, or linked and shown");
+        assert!(!(touched && status == "cancelled"), "seed {seed}: the user's {id} is hidden");
+        let (mut at, mut steps) = (signature, 0);
+        while let Some(link) = at.strip_prefix("twin|") {
+            let to = link.split('|').next().unwrap();
+            at = row_of(to).unwrap_or_else(|_| panic!("seed {seed}: {id} is hidden behind {to}, which is gone")).unwrap();
+            steps += 1;
+            assert!(steps < 10, "seed {seed}: {id} is hidden in a circle");
+        }
+        linked += usize::from(steps > 0);
+    }
+    // Copies nobody touched, one from each device and all of one day, are one task.
+    for k in (0..paragraphs).filter(|k| !two_from_one.contains(k)) {
+        let (rows, touched, days): (i64, i64, i64) = devs[0]
+            .conn
+            .query_row("SELECT COUNT(*), TOTAL(user_modified), COUNT(DISTINCT date) FROM task WHERE block_id = ?1", [format!("p{k}")], |r| {
+                Ok((r.get(0)?, r.get::<_, f64>(1)? as i64, r.get(2)?))
+            })
+            .unwrap();
+        if rows > 1 && touched == 0 && days == 1 {
+            assert_eq!(shown_of(&devs[0].conn, k, false).len(), 1, "seed {seed}: paragraph {k} is shown more than once");
+            single += 1;
+        }
+    }
+    assert!(linked > 0 && single > 0 || iters < 10_000, "seed {seed}: no task was extracted twice");
     // No proposal waits, and each one reached the writer's memory once.
     for d in &devs {
         assert_eq!(proposals(&d.conn), 0, "seed {seed}: device {} still holds proposals", d.id);
@@ -295,12 +408,24 @@ fn run(seed: u64, devices: usize, iters: u64) {
             }
         }
     }
+    // A rejection takes the other devices' copies of that title along, without entries of their own.
+    let rejections: HashSet<(String, &str)> =
+        entries.iter().filter(|e| e.tbl == "rejection").map(|e| (e.data["block"][0].to_string(), e.data["item_signature"][0].as_str().unwrap())).collect();
+    let made = entries.iter().filter(|e| e.tbl == "task" && e.data.contains_key("block"));
+    let rejected: HashSet<&str> = made
+        .filter(|e| e.data["item_signature"][0].as_str().is_some_and(|s| rejections.contains(&(e.data["block"][0].to_string(), own_signature(s)))))
+        .map(|e| e.row.as_str())
+        .collect();
     let (_, cols) = synced_columns("task").unwrap();
     let cols: Vec<&str> = cols.iter().copied().filter(|c| *c != "block").collect();
     let mut checked = 0;
     for ((row, field), (_, value)) in &newest {
         if deleted.contains(row) {
             assert!(!first.contains_key(*row), "seed {seed}: deleted task {row} came back");
+            continue;
+        }
+        if rejected.contains(row) {
+            assert!(!first.contains_key(*row), "seed {seed}: rejected task {row} came back");
             continue;
         }
         if !["title", "details", "date", "time"].contains(field) {
@@ -318,11 +443,18 @@ fn run(seed: u64, devices: usize, iters: u64) {
     }
     let late_dir = tempfile::tempdir().unwrap();
     let late = open_databases(late_dir.path()).unwrap().pla;
+    add_paragraphs(&late, paragraphs);
     pla_core::sync::join::enable(&late).unwrap();
     run_once(&late, &devs[0].vault, &"f".repeat(32), global + 60_000).unwrap();
     assert!(snapshot(&late) == first, "seed {seed}: a device joining after compaction differs");
     assert_eq!(proposals(&late), 0, "seed {seed}: an old proposal came back after compaction");
-    eprintln!("sync properties: {} tasks alike, {checked} fields checked, {} deleted, {} proposals written once", first.len(), deleted.len(), proposed.len());
+    eprintln!(
+        "sync properties: {} tasks alike, {checked} fields checked, {} deleted, {} rejected elsewhere, {linked} copies linked, {} proposals written once",
+        first.len(),
+        deleted.len(),
+        rejected.len(),
+        proposed.len()
+    );
 }
 
 #[test]

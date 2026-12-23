@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mobileSetupError, mobileStep, onResume, storageLostSuspect, storageModeOf, storageOptions, storageReady, validName, vaultPathFor, type StorageStatus } from "./storageChoice";
+import { lostAtStart, mobileSetupError, mobileStep, onResume, storageLostSuspect, storageModeOf, storageOptions, storageReady, validName, vaultPathFor, wizardBack, type StorageStatus } from "./storageChoice";
 
 const status: StorageStatus = {
   all_files: false,
@@ -34,6 +34,10 @@ describe("validName", () => {
     for (const ok of ["", "PLA Vault", "ığşçöü İ"]) expect(validName(ok)).toBe(true);
     for (const bad of ["..", "a/b", "a\\b", ".gizli"]) expect(validName(bad)).toBe(false);
   });
+  it("refuses names a synced Windows computer cannot have, as the core does", () => {
+    for (const bad of ["CON:?*", "con", "LPT1.eski", "Notlar?", 'a"b', "notlar."]) expect(validName(bad), bad).toBe(false);
+    for (const ok of ["Konum", "Common", "2026.10", "com10"]) expect(validName(ok), ok).toBe(true);
+  });
 });
 
 describe("storageModeOf", () => {
@@ -57,6 +61,12 @@ describe("the phone wizard", () => {
     expect(mobileStep("language", -1)).toBe("language");
     expect(mobileStep("storage", 1)).toBe("vault");
     expect(mobileStep("done", 1)).toBe("done");
+  });
+  it("has a way back only from the middle steps: the vault is already made at the end", () => {
+    expect(wizardBack("language")).toBeNull();
+    expect(wizardBack("storage")).toBe("language");
+    expect(wizardBack("vault")).toBe("storage");
+    expect(wizardBack("done")).toBeNull();
   });
   it("needs access before going on with the Documents folder, nothing for app storage", () => {
     expect(storageReady("device", status)).toBe(false);
@@ -82,6 +92,28 @@ describe("storageLostSuspect", () => {
   });
 });
 
+describe("lostAtStart", () => {
+  const vault = "/storage/emulated/0/Documents/PLA Vault";
+  it("names the vault whose access went away before PLA started (user test Y4)", async () => {
+    const asked: string[] = [];
+    const lost = await lostAtStart(vault, async (path) => (asked.push(path), `storage_lost|${path}|all-files access is off`));
+    expect(lost).toBe(vault);
+    expect(asked).toEqual([vault]);
+  });
+  it("lets the start go on when the vault can be read, or the question fails", async () => {
+    expect(await lostAtStart(vault, async () => null)).toBeNull();
+    expect(await lostAtStart(vault, async () => { throw "storage_plugin||"; })).toBeNull();
+  });
+  it("asks nothing while no vault is open", async () => {
+    expect(await lostAtStart(null, async () => { throw new Error("asked"); })).toBeNull();
+  });
+  it("names the vault PLA did not open for want of access, without asking again", async () => {
+    const never = async () => { throw new Error("asked"); };
+    expect(await lostAtStart(null, never, `storage_lost|${vault}|all-files access is off`)).toBe(vault);
+    expect(await lostAtStart(null, never, `not_folder|${vault}|`)).toBeNull();
+  });
+});
+
 describe("onResume", () => {
   it("saves the open note before the rescan", async () => {
     const calls: string[] = [];
@@ -97,5 +129,14 @@ describe("onResume", () => {
     const calls: string[] = [];
     await onResume(undefined, async () => void calls.push("rescan"), () => calls.push("error"));
     expect(calls).toEqual(["rescan"]);
+  });
+});
+
+describe("the wizard opened from the settings (user test Y7)", () => {
+  it("goes back to the open vault from its first step, not to the language", () => {
+    expect(wizardBack("storage", true)).toBe("cancel");
+    expect(wizardBack("vault", true)).toBe("storage");
+    expect(wizardBack("done", true)).toBeNull(); // the other vault is open by then
+    expect(wizardBack("storage")).toBe("language");
   });
 });

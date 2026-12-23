@@ -146,6 +146,13 @@ function menuTooltip(config: BlocksConfig) {
   );
 }
 
+/** Whether the type menu is open, and closing it as its own Esc does: for the phone's back. */
+export const blockMenuOpen = (state: EditorState): boolean => (state.field(menuField, false) ?? null) !== null;
+export function closeBlockMenu(view: EditorView) {
+  view.dispatch({ effects: setMenu.of(null) });
+  view.focus();
+}
+
 // ---- the handle ----
 
 const HANDLE = 24;

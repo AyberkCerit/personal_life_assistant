@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ancestors, followMove, moveTargets, openAfterMove, parentOf, systemFolder, treeError, visibleEntries } from "./tree";
+import { ancestors, followMove, moveTargets, openAfterMove, parentOf, systemFolder, treeError, visibleEntries, menuPlace } from "./tree";
 import { tIn, type Key } from "./i18n";
 import type { TreeEntry } from "./api";
 
@@ -75,5 +75,18 @@ describe("tree helpers", () => {
     expect(kind).toBe("memory");
     expect(tIn("tr", `folder.${kind}` as Key)).toBe("Hafıza");
     expect(tIn("en", `folder.${kind}` as Key)).toBe("Memory");
+  });
+});
+
+describe("the tree's menu", () => {
+  const view = { width: 384, height: 832 };
+  it("opens where it was asked for when it fits", () => {
+    expect(menuPlace({ x: 20, y: 400 }, { width: 200, height: 150 }, view)).toEqual({ x: 20, y: 400 });
+  });
+  it("is moved back onto the screen at the right and bottom edges (user test O16)", () => {
+    expect(menuPlace({ x: 370, y: 820 }, { width: 200, height: 150 }, view)).toEqual({ x: 184, y: 682 });
+  });
+  it("starts at the edge when it is larger than the screen", () => {
+    expect(menuPlace({ x: 10, y: 10 }, { width: 500, height: 900 }, view)).toEqual({ x: 0, y: 0 });
   });
 });

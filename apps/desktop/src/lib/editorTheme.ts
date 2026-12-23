@@ -83,7 +83,7 @@ export function editorExtensions(): Extension[] {
     dropCursor(),
     highlightActiveLine(),
     highlightSelectionMatches(),
-    keymap.of(searchKeymap),
+    keymap.of(searchKeymap.filter((k) => k.key !== "Mod-d")), // Ctrl+D is today's note (SRS §4)
     EditorView.theme(EDITOR_THEME),
     syntaxHighlighting(HighlightStyle.define(HIGHLIGHT)),
     wikilinks,

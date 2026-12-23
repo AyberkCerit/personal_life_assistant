@@ -7,7 +7,9 @@ import Button from "./Button.svelte";
 import IconButton from "./IconButton.svelte";
 import Badge from "./Badge.svelte";
 import Checkbox from "./Checkbox.svelte";
+import ErrorBanner from "./ErrorBanner.svelte";
 import Logo from "./Logo.svelte";
+import { lookup } from "../i18n";
 import { BASE, motion } from "./motion";
 
 const text = (s: string) => createRawSnippet(() => ({ render: () => `<span>${s}</span>` }));
@@ -42,6 +44,12 @@ describe("ui components", () => {
     expect(body).not.toMatch(/display:\s*none/);
     expect(body).toContain("Hatırlat");
     expect(render(Checkbox, { props: { label: "Tamamlandı", hideLabel: true } }).body).toContain('aria-label="Tamamlandı"');
+  });
+
+  it("lets an error be closed where the shell can (user test O14)", () => {
+    const close = `aria-label="${lookup("banner.close")}"`;
+    expect(render(ErrorBanner, { props: { error: "Disk dolu", onClose: () => {} } }).body).toContain(close);
+    expect(render(ErrorBanner, { props: { error: "Disk dolu" } }).body).not.toContain(close);
   });
 
   it("gives the logo an accessible name", () => {

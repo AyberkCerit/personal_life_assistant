@@ -1,7 +1,5 @@
 //! Tree actions (FR-EDT-004/013, FR-VLT-009/010/015/018): create, rename, move, delete to the
-//! Recycle Bin, today's note and notes from templates. Errors are `<code>|<detail>|`.
-
-use std::path::Path;
+//! trash, today's note and notes from templates. Errors are `<code>|<detail>|`.
 
 use chrono::Local;
 use pla_core::fileops::{self, check_name};
@@ -174,12 +172,11 @@ pub fn deletable(vault: &Vault, rel: &str) -> Result<std::path::PathBuf, String>
     Ok(path)
 }
 
-/// FR-VLT-015: to the Windows Recycle Bin, never deleted for good.
+/// FR-VLT-015: to the trash, never deleted for good.
 #[tauri::command]
 pub fn delete_entry(app: AppHandle, state: State<AppState>, path: String) -> Result<(), String> {
     with_session(&state, |s| {
-        let abs = deletable(&s.vault, &path)?;
-        to_recycle_bin(&abs)?;
+        to_trash(&s.vault, &path)?;
         s.indexer.send(IndexCommand::Rescan);
         Ok(())
     })?;
@@ -187,8 +184,21 @@ pub fn delete_entry(app: AppHandle, state: State<AppState>, path: String) -> Res
     Ok(())
 }
 
+/// Moves the note or folder `rel` to the system's trash, or to the vault's own (`.pla/trash`) where
+/// the system has none (Android, user test finding Y2).
+pub(crate) fn to_trash(vault: &Vault, rel: &str) -> Result<(), String> {
+    let path = deletable(vault, rel)?;
+    #[cfg(any(windows, target_os = "linux"))]
+    let moved = to_recycle_bin(&path);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let moved = fileops::move_to_vault_trash(vault, rel, Local::now().fixed_offset())
+        .map(drop)
+        .map_err(|e| ue(UserError::new("recycle_bin", path.display().to_string()).because(e)));
+    moved
+}
+
 #[cfg(windows)]
-pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
+fn to_recycle_bin(path: &std::path::Path) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::{
         SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE, SHFILEOPSTRUCTW,
     };
@@ -214,9 +224,12 @@ pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-#[cfg(not(windows))]
-pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
-    Err(ue(UserError::new("recycle_bin", path.display().to_string())))
+/// The desktop's own trash (user test finding B-06), from where its file manager puts things back.
+/// Where there is none (some network and system mounts) the file stays and the user is told.
+#[cfg(target_os = "linux")]
+fn to_recycle_bin(path: &std::path::Path) -> Result<(), String> {
+    use gio::prelude::FileExt;
+    gio::File::for_path(path).trash(gio::Cancellable::NONE).map_err(|e| ue(UserError::new("recycle_bin", path.display().to_string()).because(e)))
 }
 
 #[tauri::command]
@@ -364,6 +377,43 @@ mod tests {
         assert!(deletable(&vault, ".obsidian").is_err());
         assert!(deletable(&vault, "../dışarı.md").is_err());
         assert_eq!(deletable(&vault, "notes/yok.md").unwrap_err(), "missing||");
+    }
+
+    /// What `a_note_goes_to_the_linux_trash` runs in a process of its own.
+    #[cfg(target_os = "linux")]
+    const TRASHED: &str = "PLA_TEST_TRASHED";
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_note_goes_to_the_linux_trash() {
+        // user test finding B-06. In a process of its own with its own home: the trash is found
+        // from HOME and XDG_DATA_HOME once per process, and the user's own must stay as it is.
+        let home = tempfile::tempdir().unwrap();
+        let note = home.path().join("notes/Silinecek ş.md");
+        std::fs::create_dir(home.path().join("notes")).unwrap();
+        std::fs::write(&note, "metin").unwrap();
+        let child = || {
+            std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "fileops_cmds::tests::trashing_in_a_home_of_its_own", "--ignored"])
+                .env("HOME", home.path())
+                .env("XDG_DATA_HOME", home.path().join("data"))
+                .env(TRASHED, &note)
+                .output()
+                .unwrap()
+        };
+        let out = child();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        assert!(!note.exists());
+        assert_eq!(std::fs::read_to_string(home.path().join("data/Trash/files/Silinecek ş.md")).unwrap(), "metin");
+        assert!(!child().status.success(), "a note that is not there is an error, not a silent success");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run by a_note_goes_to_the_linux_trash"]
+    fn trashing_in_a_home_of_its_own() {
+        let Some(path) = std::env::var_os(TRASHED) else { return };
+        to_recycle_bin(std::path::Path::new(&path)).unwrap();
     }
 
     #[test]

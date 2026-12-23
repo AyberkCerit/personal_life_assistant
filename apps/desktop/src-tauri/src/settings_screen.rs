@@ -9,6 +9,8 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
 use crate::commands::{app_root, AppState};
+#[cfg(target_os = "linux")]
+use crate::errors::unexpected;
 use crate::errors::{own_code, ue};
 
 /// The region's list separator and decimal mark, as Windows reports them, made safe for CSV.
@@ -54,7 +56,8 @@ pub fn place(kind: PlaceKind, places: &Places) -> Option<OsString> {
         PlaceKind::AppData => places.app_root.clone(),
         PlaceKind::LocalData => places.local_root.clone(),
         PlaceKind::ModelFolder => places.model.as_deref().and_then(Path::parent).map(Path::to_path_buf),
-        PlaceKind::NotificationSettings => return Some(OsString::from("ms-settings:notifications")),
+        // Linux desktops share no address for theirs, and the page has no button for it there
+        PlaceKind::NotificationSettings => return cfg!(windows).then(|| OsString::from("ms-settings:notifications")),
     };
     path.map(PathBuf::into_os_string)
 }
@@ -127,17 +130,22 @@ fn user_dword(subkey: &str, value: &str) -> Option<u32> {
     (status == 0).then_some(data)
 }
 
-/// FR-TSK-015: whether Windows will show PLA's notifications.
-pub fn windows_notifications_on() -> bool {
+/// FR-TSK-015: whether the system will show PLA's notifications. A Linux desktop is asked whether its
+/// notification service answers (user test finding B-01).
+pub fn system_notifications_on() -> bool {
     #[cfg(windows)]
     {
         let all = user_dword(r"Software\Microsoft\Windows\CurrentVersion\PushNotifications", "ToastEnabled");
         let app_key = format!(r"Software\Microsoft\Windows\CurrentVersion\Notifications\Settings\{}", crate::notify::app_id());
         notifications_on(all, user_dword(&app_key, "Enabled"))
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
     {
-        true
+        crate::linux_notify::desktop().answers().is_ok()
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    {
+        false
     }
 }
 
@@ -176,12 +184,17 @@ pub fn export_data(state: State<AppState>, dir: String, lang: String) -> Result<
     Ok(written)
 }
 
-#[tauri::command]
-pub fn notification_status() -> bool {
-    windows_notifications_on()
+/// On Android whether PLA may show notifications (user test finding Y6). Async: a Linux desktop's
+/// notification service may be slow to answer.
+#[tauri::command(async)]
+pub fn notification_status(app: AppHandle) -> Result<bool, String> {
+    if cfg!(target_os = "android") {
+        return crate::alarm_cmds::alarm_status(app).map(|s| s.notifications);
+    }
+    Ok(system_notifications_on())
 }
 
-/// Opens one of PLA's own places in Explorer (or Windows' notification settings).
+/// Opens one of PLA's own places in the file manager (or Windows' notification settings).
 #[tauri::command]
 pub fn open_place(state: State<AppState>, kind: PlaceKind) -> Result<(), String> {
     let settings = pla_core::settings::load_settings(&app_root()?).map_err(ue)?.settings;
@@ -195,18 +208,28 @@ pub fn open_place(state: State<AppState>, kind: PlaceKind) -> Result<(), String>
     if kind != PlaceKind::NotificationSettings && !Path::new(&target).exists() {
         return Err(own_code("not_found", Path::new(&target).display(), ""));
     }
-    let mut explorer = std::process::Command::new("explorer.exe");
-    #[cfg(windows)]
-    {
-        // Quoted as one argument: explorer reads a bare comma (`C:\Notlar,2026`) as a switch
-        // separator (settings final review M7). Windows paths cannot contain a quote.
-        use std::os::windows::process::CommandExt;
-        explorer.raw_arg(format!("\"{}\"", target.to_string_lossy()));
-    }
-    #[cfg(not(windows))]
-    explorer.arg(&target);
-    explorer.spawn().map_err(ue)?;
-    Ok(())
+    open_folder(&target)
+}
+
+/// Opens `target` in the system's file manager.
+#[cfg(windows)]
+fn open_folder(target: &std::ffi::OsStr) -> Result<(), String> {
+    // Quoted as one argument: explorer reads a bare comma (`C:\Notlar,2026`) as a switch
+    // separator (settings final review M7). Windows paths cannot contain a quote.
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new("explorer.exe").raw_arg(format!("\"{}\"", target.to_string_lossy())).spawn().map(drop).map_err(ue)
+}
+
+#[cfg(target_os = "linux")]
+fn open_folder(target: &std::ffi::OsStr) -> Result<(), String> {
+    use gio::prelude::FileExt;
+    gio::AppInfo::launch_default_for_uri(&gio::File::for_path(target).uri(), gio::AppLaunchContext::NONE).map_err(unexpected)
+}
+
+/// A phone has no file manager to hand a folder to; the page shows no button for it.
+#[cfg(not(any(windows, target_os = "linux")))]
+fn open_folder(target: &std::ffi::OsStr) -> Result<(), String> {
+    Err(own_code("not_found", Path::new(target).display(), ""))
 }
 
 #[derive(Serialize)]
@@ -247,6 +270,15 @@ mod tests {
         assert!(!notifications_on(None, Some(0)), "PLA off");
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn notifications_are_off_on_a_linux_desktop_whose_service_does_not_answer() {
+        // user test finding B-01: a test has no desktop, and the settings said "on" all the same
+        assert!(!system_notifications_on());
+        let e = crate::commands::send_test_notification().unwrap_err();
+        assert!(e.starts_with("not_delivered||"), "{e}");
+    }
+
     #[cfg(windows)]
     #[test]
     fn only_plas_own_places_can_be_opened() {
@@ -263,6 +295,58 @@ mod tests {
         let none = Places { vault: None, app_root: None, local_root: None, model: None };
         assert_eq!(place(PlaceKind::Vault, &none), None);
         assert!(serde_json::from_str::<PlaceKind>(r#""C:\\Windows""#).is_err(), "a path is not a place");
+    }
+
+    #[cfg(target_os = "linux")]
+    const OPENED: &str = "PLA_TEST_OPENED";
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_folder_opens_in_the_linux_file_manager() {
+        // user test, item "Klasörde göster": explorer.exe was started everywhere. In a process and a
+        // desktop of its own: a file manager that only writes down what it was asked to open.
+        let home = tempfile::tempdir().unwrap();
+        let (folder, asked) = (home.path().join("Kasa, 2026 ş"), home.path().join("asked"));
+        let apps = home.path().join("data/applications");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::create_dir_all(&apps).unwrap();
+        let script = home.path().join("files.sh");
+        std::fs::write(&script, format!("printf %s \"$1\" > '{0}.new' && mv '{0}.new' '{0}'\n", asked.display())).unwrap();
+        let entry = format!("[Desktop Entry]\nType=Application\nName=Files\nExec=sh {} %f\nMimeType=inode/directory;\n", script.display());
+        std::fs::write(apps.join("files.desktop"), entry).unwrap();
+        std::fs::write(apps.join("mimeapps.list"), "[Default Applications]\ninode/directory=files.desktop\n").unwrap();
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "settings_screen::tests::opening_on_a_desktop_of_its_own", "--ignored"])
+            .env("HOME", home.path())
+            .env("XDG_DATA_HOME", home.path().join("data"))
+            .env("XDG_DATA_DIRS", home.path().join("data"))
+            .env("XDG_CONFIG_HOME", home.path().join("config"))
+            .env("XDG_CONFIG_DIRS", home.path().join("config"))
+            .env("DBUS_SESSION_BUS_ADDRESS", "unix:path=/nonexistent/bus")
+            .env(OPENED, &folder)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stdout));
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !asked.exists() && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(std::fs::read_to_string(&asked).unwrap(), folder.to_string_lossy());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "run by a_folder_opens_in_the_linux_file_manager"]
+    fn opening_on_a_desktop_of_its_own() {
+        let Some(path) = std::env::var_os(OPENED) else { return };
+        open_folder(&path).unwrap();
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn only_windows_has_a_notification_settings_page_to_open() {
+        let none = Places { vault: None, app_root: None, local_root: None, model: None };
+        assert_eq!(place(PlaceKind::NotificationSettings, &none), None);
     }
 
     #[test]

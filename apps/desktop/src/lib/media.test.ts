@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { fold, frontmatterLines, ImageCache, imageEmbeds, isImageFile, mediaError } from "./media";
+import { fold, frontmatterLines, ImageCache, imageEmbeds, imageSaves, isImageFile, MAX_IMAGE, mediaError, pastedImages } from "./media";
 import { errorText } from "./i18n";
 
 describe("media helpers", () => {
@@ -22,6 +22,34 @@ describe("media helpers", () => {
     expect(isImageFile({ type: "image/png", name: "" })).toBe(true);
     expect(isImageFile({ type: "", name: "Foto.JPEG" })).toBe(true);
     expect(isImageFile({ type: "application/pdf", name: "a.pdf" })).toBe(false);
+  });
+
+  it("says so when a paste brings nothing it can read", () => {
+    // user test finding B-07: WebKitGTK hides a pasted picture from the page (no type, no file)
+    const png = { type: "image/png", name: "image.png" } as File;
+    const clip = (types: string[], files: File[] = [], text = "") => ({ types, files, getData: () => text }) as unknown as DataTransfer;
+    expect(pastedImages(clip(["Files"], [png]))).toEqual([png]);
+    expect(pastedImages(clip([]))).toBe("unreadable");
+    // the editor's own paste handles these
+    expect(pastedImages(clip(["text/plain", "Files"], [png], "hücre"))).toEqual([]);
+    expect(pastedImages(clip(["text/html"]))).toEqual([]);
+    expect(pastedImages(null)).toEqual([]);
+    expect(mediaError("clipboard||")).toEqual({ key: "image.error.clipboard", reason: "" });
+  });
+
+  it("asks the app for a picture the page cannot see, where it can read it", async () => {
+    // user test finding B-07: on Linux Rust reads the desktop's clipboard
+    const save = async (_: Uint8Array, name: string | null) => name ?? "Pasted image 1.png";
+    const all = (files: File[] | "unreadable", saveClipboard?: () => Promise<string>) =>
+      Promise.allSettled(imageSaves(files, true, { save, saveClipboard }).map((s) => s()));
+    expect(await all("unreadable", async () => "Pasted image 2.png")).toEqual([{ status: "fulfilled", value: "Pasted image 2.png" }]);
+    expect(await all("unreadable")).toEqual([{ status: "rejected", reason: "clipboard||" }]);
+    const file = (size: number) => ({ size, name: "a.png", arrayBuffer: async () => new ArrayBuffer(0) }) as unknown as File;
+    // a file too big to take is refused before it is read (M5)
+    expect(await all([file(1), file(MAX_IMAGE + 1)])).toEqual([
+      { status: "fulfilled", value: "Pasted image 1.png" },
+      { status: "rejected", reason: "too_big|20|" },
+    ]);
   });
 
   it("folds like the index (Turkish İ and I are i)", () => {

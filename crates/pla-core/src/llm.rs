@@ -142,8 +142,19 @@ pub enum LlmError {
     BadResponse,
     #[error("stopped by the user")]
     Cancelled,
+    /// Not by the user: what else needed the model, or why the phone took it away.
+    #[error("stopped: {0}")]
+    Stopped(&'static str),
     #[error("model answer is not valid extraction JSON: {0}")]
     InvalidJson(#[from] serde_json::Error),
+}
+
+impl LlmError {
+    /// The server refused this text or gave up on it: the text's own problem. Everything else is an
+    /// outage or a stop (FR-EXT-022), and the text is asked about again later.
+    pub fn is_about_the_text(&self) -> bool {
+        matches!(self, Self::Status(400..=499) | Self::Timeout | Self::BadResponse)
+    }
 }
 
 /// 256-bit key from the OS CSPRNG, hex encoded. Lives only in memory and the child's environment.
@@ -583,6 +594,18 @@ impl crate::pipeline::Extractor for LlamaServer {
     }
 }
 
+/// What a model host says about starting its server, which takes from seconds to half a minute (FR-MDL-014).
+#[derive(Debug)]
+pub enum ServerStart<'a> {
+    Starting,
+    Running,
+    /// Also the second try failed, or a file it needs is missing.
+    Failed(&'a LlmError),
+}
+
+/// Hears `ServerStart`, on the thread whose request started the server.
+pub type OnStart = Box<dyn Fn(ServerStart<'_>) + Send>;
+
 /// Owns the sidecar: starts it on first use, retries a failed start once (FR-MDL-014),
 /// restarts it after a crash and stops it after `idle_after` without requests (FR-MDL-013).
 pub struct ModelHost {
@@ -598,6 +621,7 @@ pub struct ModelHost {
     failed_at: Option<Instant>,
     /// Stops an extraction in flight (`Extractor::set_interrupt`).
     interrupt: Arc<AtomicBool>,
+    on_start: Option<OnStart>,
 }
 
 /// How long a failed embedding server is left alone.
@@ -606,7 +630,17 @@ const EMBED_RETRY_AFTER: Duration = Duration::from_secs(300);
 impl ModelHost {
     pub fn new(cfg: ServerConfig, idle_after: Duration) -> Self {
         let model_id = cfg.model.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        Self { cfg, idle_after, server: None, last_used: Instant::now(), start_attempts: 0, model_id, failed_at: None, interrupt: Arc::default() }
+        Self {
+            cfg,
+            idle_after,
+            server: None,
+            last_used: Instant::now(),
+            start_attempts: 0,
+            model_id,
+            failed_at: None,
+            interrupt: Arc::default(),
+            on_start: None,
+        }
     }
 
     pub fn is_running(&self) -> bool {
@@ -642,6 +676,12 @@ impl ModelHost {
         self.server = None;
     }
 
+    fn tell(&self, step: ServerStart<'_>) {
+        if let Some(listener) = &self.on_start {
+            listener(step);
+        }
+    }
+
     fn server(&mut self) -> Result<&LlamaServer, LlmError> {
         if self.server.as_mut().is_some_and(|s| !s.is_alive()) {
             self.server = None;
@@ -650,6 +690,7 @@ impl ModelHost {
             if self.cfg.embedding && self.failed_at.is_some_and(|t| t.elapsed() < EMBED_RETRY_AFTER) {
                 return Err(LlmError::Exited("the embedding server failed to start a moment ago".into()));
             }
+            self.tell(ServerStart::Starting);
             self.start_attempts += 1;
             let started = match LlamaServer::start(&self.cfg) {
                 Err(LlmError::MissingBinary(p)) => Err(LlmError::MissingBinary(p)),
@@ -664,11 +705,13 @@ impl ModelHost {
                 Ok(s) => s,
                 Err(e) => {
                     self.failed_at = Some(Instant::now());
+                    self.tell(ServerStart::Failed(&e));
                     return Err(e);
                 }
             };
             self.failed_at = None;
             self.server = Some(started);
+            self.tell(ServerStart::Running);
         }
         Ok(self.server.as_ref().expect("server was just started"))
     }
@@ -735,6 +778,10 @@ impl crate::pipeline::Extractor for ModelHost {
         self.interrupt = flag;
     }
 
+    fn set_start_listener(&mut self, listener: OnStart) {
+        self.on_start = Some(listener);
+    }
+
     fn chat_model(&mut self) -> Option<&mut dyn crate::qa::ChatModel> {
         Some(self)
     }
@@ -781,6 +828,22 @@ mod tests {
         assert!(matches!(host.extract_raw(reference, "x"), Err(LlmError::MissingModel(_))));
         assert_eq!(host.start_attempts(), 1);
         assert!(!host.stop_if_idle(), "nothing to stop");
+    }
+
+    #[test]
+    fn a_host_says_that_its_server_starts_and_how_that_went() {
+        // user test finding B-20: the status bar said "idle" for as long as the start took
+        let (_tmp, cfg) = dying_config();
+        let mut host = ModelHost::new(cfg, Duration::from_secs(60));
+        let said = Arc::new(Mutex::new(Vec::new()));
+        let heard = Arc::clone(&said);
+        host.set_start_listener(Box::new(move |step| heard.lock().unwrap().push(format!("{step:?}"))));
+        let reference = NaiveDate::from_ymd_opt(2026, 10, 6).unwrap();
+        assert!(host.extract_raw(reference, "x").is_err());
+        let said = said.lock().unwrap();
+        assert_eq!(said.len(), 2, "one word for both tries: {said:?}");
+        assert_eq!(said[0], "Starting");
+        assert!(said[1].starts_with("Failed(Exited("), "{said:?}");
     }
 
     #[cfg(windows)]

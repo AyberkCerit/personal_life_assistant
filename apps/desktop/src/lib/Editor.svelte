@@ -14,14 +14,16 @@
   import { NoteDoc } from "./saving";
   import { NoteSession } from "./triggers";
   import { revealRange } from "./tasks";
-  import { completionQuery, linkAt, linkRest } from "./links";
+  import { completionQuery, linkAt, linkRest, snippetRange, tappedLink } from "./links";
+  import { tookRoom, type Room } from "./keyboard";
   import { autocompletion, startCompletion, type CompletionContext } from "@codemirror/autocomplete";
   import { applyMd, diff, type MdAction } from "./mdToolbar";
   import { keymap } from "@codemirror/view";
   import { t, tf, tIn } from "./i18n";
-  import { blocksExtension, completionIcon, slashCompletion, type BlocksConfig } from "./editorBlocks";
+  import { blockMenuOpen, blocksExtension, closeBlockMenu, completionIcon, slashCompletion, type BlocksConfig } from "./editorBlocks";
   import { MENU_KINDS, type MenuKind } from "./blocks";
   import { mediaExtension } from "./editorMedia";
+  import { system } from "./platform";
   import { ImageCache, mediaError } from "./media";
   import Properties from "./Properties.svelte";
   import DaySummary from "./DaySummary.svelte";
@@ -31,6 +33,8 @@
     path,
     reveal = null,
     atEnd = false,
+    phone = false,
+    menuOpen = $bindable(false),
     onSavedCopy,
     onOpenLink = () => {},
     suggest = async () => [],
@@ -43,8 +47,12 @@
     reveal?: string | null;
     /** The phone's quick capture (MOB-CAP-002): the cursor at the end of the note, keyboard open. */
     atEnd?: boolean;
+    /** The phone shell: a tap opens a wikilink, and the cursor stays above the keyboard. */
+    phone?: boolean;
+    /** Whether a line's type menu is open. */
+    menuOpen?: boolean;
     onSavedCopy: (rel: string) => void;
-    /** FR-EDT-008: Ctrl+click or Ctrl+Enter on a wikilink. */
+    /** FR-EDT-008: Ctrl+click or Ctrl+Enter on a wikilink, a tap on the phone. */
     onOpenLink?: (target: string) => void;
     /** FR-EDT-010: note names for `[[` completion. */
     suggest?: (query: string) => Promise<{ label: string; detail: string | null; insert: string }[]>;
@@ -73,6 +81,7 @@
     cache: images,
     missing: (name) => tf("image.missing", { name }),
     save: async (bytes, name) => (await api.saveImage(bytes, name)).embed,
+    saveClipboard: system === "linux" ? async () => (await api.saveClipboardImage()).embed : undefined,
     onError: (e) => {
       const { key, reason } = mediaError(String(e));
       imageError = tf(key, { reason }); // its own state: a save's sync() would clear `error`
@@ -83,6 +92,15 @@
   function linkAtPos(v: EditorView, pos: number): string | null {
     const line = v.state.doc.lineAt(pos);
     return linkAt(line.text, pos - line.from);
+  }
+
+  /** The wikilink a tap opens, if any: the finger is on its text and it is not being edited. */
+  function tappedAt(v: EditorView, event: MouseEvent, pos: number): string | null {
+    // beside a link that ends its line, `pos` is the link's end too, but the tap is for the cursor
+    if (!(event.target as Element).closest(".cm-wikilink")) return null;
+    const line = v.state.doc.lineAt(pos);
+    const { from, to } = v.state.selection.main;
+    return tappedLink(line.text, pos - line.from, v.hasFocus ? { from: from - line.from, to: to - line.from } : null);
   }
 
   // a line's type without Markdown: the handle, its menu and `/` (headings UI)
@@ -123,6 +141,10 @@
   let doc: NoteDoc | undefined;
   let destroyed = false;
   let readOnly = $state(false);
+  let blockMenu = $state(false);
+  $effect(() => {
+    menuOpen = blockMenu;
+  });
   let problem = $state<"conflict" | "missing" | null>(null);
   /** "Take the external version" was pressed once: the second press discards what the user wrote. */
   let confirmTake = $state(false);
@@ -147,6 +169,7 @@
     confirmTake = false;
     readOnly = note.read_only;
     view?.destroy();
+    blockMenu = false; // a menu open in the old view went with it
     view = new EditorView({
       parent: host!,
       state: EditorState.create({
@@ -157,6 +180,7 @@
           EditorView.lineWrapping,
           EditorState.readOnly.of(note.read_only),
           EditorView.updateListener.of((u) => {
+            blockMenu = blockMenuOpen(u.state);
             if (u.docChanged) {
               session?.edited();
               readMeta(u.state.doc.toString(), 400);
@@ -167,9 +191,11 @@
               void session?.blurred();
             },
             mousedown: (event, v) => {
-              if (!(event.ctrlKey || event.metaKey)) return false;
+              const held = event.ctrlKey || event.metaKey;
+              if (!held && !phone) return false;
               const pos = v.posAtCoords({ x: event.clientX, y: event.clientY });
-              const target = pos === null ? null : linkAtPos(v, pos);
+              // a long press sends no mousedown, so selecting text stays the system's
+              const target = pos === null ? null : held ? linkAtPos(v, pos) : tappedAt(v, event, pos);
               if (!target) return false;
               event.preventDefault();
               onOpenLink(target);
@@ -200,7 +226,8 @@
     sync();
     readMeta(note.text, 0);
     if (reveal) {
-      const range = revealRange(note.text, reveal);
+      // a search result hands over its snippet (marked), anything else the text of the block
+      const range = reveal.includes("\u0002") ? snippetRange(note.text, reveal) : revealRange(note.text, reveal);
       if (range) {
         current.dispatch({ selection: range, scrollIntoView: true });
         current.focus(); // show the selected source line (FR-TSK-017)
@@ -209,6 +236,8 @@
       current.dispatch({ selection: { anchor: current.state.doc.length }, scrollIntoView: true });
       current.focus();
     }
+    if (wantsFocus) current.focus();
+    wantsFocus = false;
   }
 
   /** The phone app going to the background: saves what was typed without leaving the note and
@@ -216,6 +245,18 @@
   export async function flush(): Promise<void> {
     if (readOnly) return;
     await session?.hidden();
+  }
+
+  let wantsFocus = false; // asked before the note was read
+  /** The cursor into the text: after Ctrl+O, or when a closed window had nothing to go back to. */
+  export function focus() {
+    if (view) view.focus();
+    else wantsFocus = true;
+  }
+
+  /** The phone's back closes the line's type menu, as Esc does. */
+  export function closeMenu() {
+    if (view) closeBlockMenu(view);
   }
 
   /** Leaving the note: save, queue it if edited, and never drop text (a copy is written if needed). */
@@ -256,8 +297,26 @@
     if (action === "link" && from === to) startCompletion(view); // `[[` typed: offer the notes
   }
 
+  /**
+   * MOB-UI-002: the keyboard comes up after the cursor was placed (quick capture, a source line) and
+   * covers it. When the text loses room, the cursor or the selected block is scrolled back into it.
+   * Only a scroll: the text, the selection and a word being composed are not touched.
+   */
+  function keepCursorInSight(editor: HTMLElement): () => void {
+    const measure = (): Room => ({ page: window.innerHeight, editor: editor.clientHeight });
+    let room = measure();
+    const watch = new ResizeObserver(() => {
+      const before = room;
+      room = measure();
+      if (view?.hasFocus && tookRoom(before, room)) view.dispatch({ effects: EditorView.scrollIntoView(view.state.selection.main) });
+    });
+    watch.observe(editor);
+    return () => watch.disconnect();
+  }
+
   onMount(() => {
     load().catch((e) => (error = failure(e)));
+    const stopWatching = phone ? keepCursorInSight(host!) : null;
     const unChanged = api.onNoteChanged((changed) => {
       if (changed !== path || !doc) return;
       if (doc.externalChange() === "reload") void load(true); // clean: show the outside version at once
@@ -265,6 +324,7 @@
     return () => {
       destroyed = true;
       clearTimeout(metaTimer);
+      stopWatching?.();
       view?.destroy();
       images.dispose();
       void unChanged.then((f) => f());

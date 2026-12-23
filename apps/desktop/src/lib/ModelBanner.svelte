@@ -1,16 +1,31 @@
 <script lang="ts">
-  import { onMount } from "svelte";
+  import { onMount, untrack } from "svelte";
   import Cpu from "@lucide/svelte/icons/cpu";
   import X from "@lucide/svelte/icons/x";
-  import { api, type ModelStatus } from "./api";
-  import { t } from "./i18n";
+  import { api, type ModelStatus, type WorkerStatus } from "./api";
+  import { errorText, t } from "./i18n";
+  import { modelNotice, startFailed } from "./modelText";
   import Banner from "./ui/Banner.svelte";
   import IconButton from "./ui/IconButton.svelte";
   import ModelCard from "./ModelCard.svelte";
+  import ModelSetup from "./mobile/ModelSetup.svelte";
 
-  let { queued, forceOpen, onOpened }: { queued: number; forceOpen: boolean; onOpened: () => void } = $props();
+  let {
+    worker,
+    forceOpen = false,
+    onOpened = () => {},
+    phone = false,
+  }: {
+    worker: WorkerStatus;
+    forceOpen?: boolean;
+    onOpened?: () => void;
+    /** The phone says only that the model could not start: without one, its settings offer it. */
+    phone?: boolean;
+  } = $props();
   let status = $state<ModelStatus | null>(null);
   let dismissed = $state(false);
+  let failed = $state(false);
+  const notice = $derived(status && (failed || !phone) ? modelNotice(!!status.installed, failed, worker.last_error) : null);
 
   async function refresh() {
     status = await api.modelStatus();
@@ -21,6 +36,15 @@
       dismissed = false;
       onOpened();
     }
+  });
+
+  $effect(() => {
+    const now = startFailed(untrack(() => failed), worker.model);
+    if (now && !untrack(() => failed)) {
+      dismissed = false;
+      void refresh();
+    }
+    failed = now;
   });
 
   onMount(() => {
@@ -42,11 +66,15 @@
   });
 </script>
 
-{#if status && !status.installed && !dismissed}
+{#if status && notice && !dismissed}
   <Banner kind="warning" icon={Cpu} role="region" label={t("model.download")}>
-    <p class="text">{t("model.banner")}</p>
-    {#if queued > 0}<p class="text"><strong>{t("model.waiting")}: {queued}</strong></p>{/if}
-    <ModelCard {status} onDone={() => void refresh()} />
+    <p class="text">{notice.text ? t(notice.text) : errorText(worker.last_error ?? "").text}</p>
+    {#if worker.queued > 0}<p class="text"><strong>{t("model.waiting")}: {worker.queued}</strong></p>{/if}
+    {#if notice.offer && phone}
+      <ModelSetup {status} onDone={() => void refresh()} />
+    {:else if notice.offer}
+      <ModelCard {status} onDone={() => void refresh()} />
+    {/if}
     {#snippet actions()}
       <IconButton icon={X} label={t("model.close")} onclick={() => (dismissed = true)} />
     {/snippet}

@@ -1,23 +1,87 @@
 /* The phone shell only (MobileApp.svelte imports it; the desktop never loads it). Mobile spec § 11.2. */
 
-/* touch targets of at least 48 dp, by token (MOB-UI-004) */
+/* touch targets of at least 48 dp, by token (MOB-UI-004, user test O10): every control of the shared
+   components, so a new one is covered too */
 html[data-shell="mobile"] .icon-btn { width: var(--size-touch); height: var(--size-touch); }
+html[data-shell="mobile"] :is(button, summary, select, textarea, [role="menuitem"], input:not([type="checkbox"], [type="radio"])) {
+  min-height: var(--size-touch);
+}
+html[data-shell="mobile"] .btn { justify-content: center; }
+html[data-shell="mobile"] .tree-menu button { align-items: center; }
+/* a checkbox or radio is touched by its label */
+html[data-shell="mobile"] label:has(> input:is([type="checkbox"], [type="radio"])) {
+  align-items: center; min-height: var(--size-touch); min-width: var(--size-touch);
+}
+/* weak on purpose: a bare label needs a box for the height, a component's own layout wins */
+:where(html[data-shell="mobile"]) label:has(> input:is([type="checkbox"], [type="radio"])) { display: inline-flex; }
+html[data-shell="mobile"] .cb:not(:has(.text)) { justify-content: center; }
+html[data-shell="mobile"] a[href] { display: inline-flex; align-items: center; min-height: var(--size-touch); }
+/* the line's type handle stays small beside the text; its hit area grows up, down and outwards */
+html[data-shell="mobile"] .cm-blockHandle { min-height: 0; }
+html[data-shell="mobile"] .cm-blockHandle::after { content: ""; position: absolute; inset: calc(-1 * var(--space-3)) calc(-1 * var(--space-1)) calc(-1 * var(--space-3)) calc(-1 * var(--space-2)); }
 html[data-shell="mobile"] body { font-size: var(--text-lg); }
 
-/* the desktop's centred windows fill the phone screen, inside the system bars */
+/* the desktop's centred windows fill the phone screen, inside the system bars; what does not fit
+   (large text, the keyboard open, landscape) scrolls */
 html[data-shell="mobile"] .dialog {
-  inset: var(--safe-top) 0 var(--safe-bottom) 0;
-  max-width: none; max-height: none; border-radius: 0; border: 0;
+  inset: var(--safe-top) 0 var(--safe-bottom) 0; width: auto; transform: none;
+  max-width: none; max-height: none; border-radius: 0; border: 0; overflow-y: auto;
+}
+html[data-shell="mobile"] .dialog footer { flex-wrap: wrap; }
+
+/* large text (user test O3): a button's words wrap, and rows that cannot hold their parts fold */
+html[data-shell="mobile"] .btn { white-space: normal; }
+html[data-shell="mobile"] :is(.card .actions, .when, .overview header) { flex-wrap: wrap; }
+html[data-shell="mobile"] .when input { flex: 1 1 8rem; }
+html[data-shell="mobile"] .overview header { gap: var(--space-2); }
+html[data-shell="mobile"] .overview .cards { grid-template-columns: repeat(auto-fill, minmax(min(11rem, 100%), 1fr)); }
+/* the question box keeps a readable width; the send button goes under it when both do not fit */
+html[data-shell="mobile"] .assistant .ask { flex-wrap: wrap; }
+html[data-shell="mobile"] .assistant .ask textarea { flex: 1 1 8rem; }
+html[data-shell="mobile"] .assistant .ask > .btn { margin-left: auto; }
+/* the task lists' names fold onto a second row instead of being cut; the underline sits on the
+   chosen one, as the sliding one knows only the first row */
+html[data-shell="mobile"] .panel .tabs { flex-wrap: wrap; }
+html[data-shell="mobile"] .panel .tabs button { flex: 1 0 auto; }
+html[data-shell="mobile"] .panel .tabs button[aria-selected="true"] { box-shadow: inset 0 -2px 0 var(--color-accent); }
+html[data-shell="mobile"] .panel .tabs .indicator { display: none; }
+/* the tree's menu is never wider than the screen, whatever the text size */
+html[data-shell="mobile"] .tree-menu {
+  box-sizing: border-box; min-width: min(12rem, calc(100vw - var(--space-4))); max-width: calc(100vw - var(--space-4));
+}
+/* a new name's field inside a folder stays inside the screen */
+html[data-shell="mobile"] .tree input.create[style] { width: calc(100% - var(--space-4)); }
+
+/* what a row of the task and routine lists offers shows on a mouse's hover; no finger hovers, and
+   unseen it could still be touched */
+html[data-shell="mobile"] :is(.task .del, .routine .tools) { opacity: 1; }
+/* the capture button floats over the lists (tasks, routines, review, the notes tree, the search):
+   scrolled to its end, a list has the button's height of room, so its last row is free */
+html[data-shell="mobile"] .content:has(> .capture) > :is(.panel, .notes) {
+  padding-bottom: calc(var(--size-touch) + var(--space-2) + 2 * var(--space-4));
 }
 
-/* the shared lists, sized for a finger; the rest of MOB-UI-004 comes with the editor work (M2a-4) */
-html[data-shell="mobile"] [role="treeitem"] { min-height: var(--size-touch); }
-html[data-shell="mobile"] .content .panel [role="tablist"] [role="tab"] { min-height: var(--size-touch); }
+/* a banner's buttons go under its text where both do not fit; the close button stays beside it */
+html[data-shell="mobile"] .banner { flex-wrap: wrap; }
+html[data-shell="mobile"] .banner .body { flex-basis: 50%; }
+html[data-shell="mobile"] .banner .actions { order: 1; }
+
+/* the keyboard open on a phone lying on its side (MobileApp's `cramped`): the top bar, the banners
+   and what stands above the note step aside until it closes. The Markdown strip stays (MOB-UI-002),
+   and so do today's tasks while one of them is being edited. */
+html[data-shell="mobile"] .phone.cramped { box-sizing: border-box; padding-top: var(--safe-top); }
+html[data-shell="mobile"] .phone.cramped :is(.topbar, .banners, .sheet, .note > .day, .note > .props),
+html[data-shell="mobile"] .phone.cramped .today-tasks:not(:focus-within) { display: none; }
+html[data-shell="mobile"] .phone.cramped .cm-content { padding-block: var(--space-1); }
+
+/* on its side the parts above the note can fill the screen: the text keeps a finger's height and the
+   note's column scrolls to it (with the keyboard up, `cramped` clears them away instead) */
+html[data-shell="mobile"] .phone:not(.cramped) .note > .editor { min-height: var(--size-touch); }
 
 /* text links in the shared lists (an AI item's source line, MOB-UI-005), sized for a finger */
 html[data-shell="mobile"] button.link,
 html[data-shell="mobile"] .toast button.report {
-  min-height: var(--size-touch); display: inline-flex; align-items: center; padding: 0 var(--space-2);
+  display: inline-flex; align-items: center; padding: 0 var(--space-2);
 }
 
 /* the "AI added" toast with its Undo (MOB-UI-005): across the screen, above the tab bar and the capture button */
@@ -25,5 +89,5 @@ html[data-shell="mobile"] .toasts {
   left: var(--space-3); right: var(--space-3); max-width: none;
   bottom: calc(var(--safe-bottom) + var(--size-tabbar) + var(--size-touch) + var(--space-2) + 2 * var(--space-4));
 }
-html[data-shell="mobile"] .toast .text { flex: 1; }
-html[data-shell="mobile"] .toast .btn { min-height: var(--size-touch); }
+html[data-shell="mobile"] .toast { flex-wrap: wrap; }
+html[data-shell="mobile"] .toast .text { flex: 1 1 8rem; }

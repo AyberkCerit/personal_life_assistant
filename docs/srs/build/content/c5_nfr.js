@@ -17,7 +17,7 @@ module.exports = [
     ["NFR-PERF-004", "U", "Full-text search over the reference vault shall return the first results within 300 ms.", "Y", "A", "E-D12"],
     ["NFR-PERF-005", "U", "Task, metric and statistics queries used by the interface shall complete within 100 ms on the reference data set.", "Y", "A", "E-D12"],
     ["NFR-PERF-006", "U", "Private memory of all PLA processes (including WebView2) with no model loaded shall not exceed 150 MB while PLA runs in the tray, and 450 MB while its window is open and idle.", "Y", "A", "P4"],
-    ["NFR-PERF-007", "U", "The language model process shall not exceed 2 GB of resident memory, and the embedding model shall not exceed 300 MB.", "Y", "A", "P4"],
+    ["NFR-PERF-007", "U", "The language model process shall not exceed 2 GB of resident memory, not counting the memory-mapped model file (measured as resident memory without file-backed pages: `RssAnon` on Linux and Android, private working set on Windows), and the embedding model shall not exceed 300 MB.", "Y", "A", "P4"],
     ["NFR-PERF-008", "U", "Loading the language model from SSD until it reports healthy shall take at most 5 s.", "Y", "A", "P4"],
     ["NFR-PERF-009", "U", "Extraction of one note with up to 10 changed blocks shall complete within 60 s on CPU only, excluding model loading, without blocking the editor.", "Y", "A", "P4"],
     ["NFR-PERF-010", "U", "After the read-ahead of FR-QA-017 has finished, the first answer token shall appear within 45 s for a question that needs no tool and within 70 s for one that does, on the minimum configuration of §2.4.", "Y", "A", "P4"],

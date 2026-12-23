@@ -72,7 +72,7 @@ module.exports = [
     ["CON-05", "Veri depoları **SQLite 3** (WAL modu, FTS5) ve vektör araması için **sqlite-vec**.", "PRD §3, §6."],
     ["CON-06", "Bulut yapay zekâ API'si kullanılmaz; ağ yalnız model indirmesi içindir.", "PRD §1, §9."],
     ["CON-07", "Notlar **Obsidian uyumlu** Markdown olarak saklanır; PLA'ya özgü veri not gövdesine yazılmaz.", "PRD §5.1."],
-    ["CON-08", "Bellek bütçesi: boşta ≤ 150 MB, dil modeli ≤ 2 GB, embedding ≤ 300 MB.", "PRD §4."],
+    ["CON-08", "Bellek bütçesi: boşta ≤ 150 MB, dil modeli ≤ 2 GB (belleğe eşlenen model dosyası sayılmaz; ölçüm NFR-PERF-007'deki gibi: Linux ve Android'de `RssAnon`, Windows'ta özel çalışma belleği), embedding ≤ 300 MB.", "PRD §4."],
     ["CON-09", "Minimum donanımda **GPU olmadan** tüm işlevler çalışmalıdır.", "PRD §4."],
     ["CON-10", "Tek kullanıcı, tek aktif vault.", "Ek E-C2."],
     ["CON-11", "Python yalnız Ar-Ge (değerlendirme, fine-tuning) için kullanılır; uygulamayla dağıtılmaz.", "PRD §8.2."],

@@ -25,6 +25,7 @@
     onLanguage,
     onTheme,
     onSwitchVault,
+    onChooseVault,
     onBeforeRestore,
   }: {
     section: Section;
@@ -33,6 +34,8 @@
     onLanguage: (l: Lang) => Promise<void>;
     onTheme: (theme: ThemePref) => Promise<void>;
     onSwitchVault: (path: string) => Promise<void>;
+    /** The phone's way to another vault, in place of the folder dialog. */
+    onChooseVault?: () => Promise<void>;
     /** The open note is saved before a restore reloads the page (final review). */
     onBeforeRestore: () => Promise<void>;
   } = $props();
@@ -117,12 +120,12 @@
     </header>
     <div class="body">
       {#if section === "general"}<General {onLanguage} {onTheme} focusLanguage={pendingFocus === "language"} />
-      {:else if section === "vault"}<Vault {onSwitchVault} />
+      {:else if section === "vault"}<Vault {onSwitchVault} {onChooseVault} />
       {:else if section === "ai"}<Ai />
       {:else if section === "scheduler"}<Scheduler />
       {:else if section === "notifications"}<Notifications />
       {:else if section === "privacy"}<Privacy {onBeforeRestore} />
-      {:else}<About />{/if}
+      {:else}<About {phone} />{/if}
     </div>
   </div>
 </div>

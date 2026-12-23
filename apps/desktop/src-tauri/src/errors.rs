@@ -30,6 +30,7 @@ pub const CODES: &[&str] = &[
     "no_vault",
     "no_app_data",
     "recycle_bin",
+    "not_delivered",
     "backup_damaged",
     "model_server_missing",
     "model_file_missing",
@@ -209,6 +210,12 @@ impl From<VaultError> for UserError {
 
 impl From<LlmError> for UserError {
     fn from(e: LlmError) -> Self {
+        (&e).into()
+    }
+}
+
+impl From<&LlmError> for UserError {
+    fn from(e: &LlmError) -> Self {
         match e {
             LlmError::MissingBinary(p) => Self::new("model_server_missing", p.display().to_string()),
             LlmError::MissingModel(p) => Self::new("model_file_missing", p.display().to_string()),

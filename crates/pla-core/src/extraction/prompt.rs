@@ -25,6 +25,11 @@ pub fn schema() -> Value {
     serde_json::from_str(SCHEMA_JSON).expect("embedded extraction schema is valid JSON")
 }
 
+/// How many items one answer can hold: the grammar closes the list there, whatever the text still says.
+pub fn max_items() -> usize {
+    schema()["properties"]["items"]["maxItems"].as_u64().expect("the extraction schema limits its items") as usize
+}
+
 /// FR-EXT-010: the model sees the reference date and its weekday next to the note.
 pub fn user_message(reference: NaiveDate, text: &str) -> String {
     let day = crate::lang::weekday_name(reference, crate::lang::Lang::En);

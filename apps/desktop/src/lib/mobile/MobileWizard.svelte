@@ -1,4 +1,5 @@
 <script lang="ts">
+  import RecoveredBanner from "../RecoveredBanner.svelte";
   // The phone's first-run wizard (mobile plan Task 2.4): language → storage → folder name → done.
   // The desktop wizard does not fit a phone (a centred column in a window that never scrolls, a
   // folder path to type, a model step the phone has no use for in M2), so the phone has its own,
@@ -12,14 +13,23 @@
   import { api, type VaultInfo } from "../api";
   import { failure, lang, t, tf, type Failure, type Lang } from "../i18n";
   import { folderAdvice, setupError, type Advice } from "../wizard";
-  import { DEFAULT_VAULT_NAME, MOBILE_STEPS, mobileSetupError, mobileStep, storageReady, validName, vaultPathFor, type MobileProgress, type MobileStep, type StorageStatus } from "../storageChoice";
+  import { DEFAULT_VAULT_NAME, MOBILE_STEPS, mobileSetupError, storageReady, validName, vaultPathFor, wizardBack, type MobileProgress, type MobileStep, type StorageStatus } from "../storageChoice";
   import StorageChoice from "./StorageChoice.svelte";
   import Banner from "../ui/Banner.svelte";
   import Button from "../ui/Button.svelte";
   import ErrorBanner from "../ui/ErrorBanner.svelte";
   import Logo from "../ui/Logo.svelte";
 
-  let { progress = $bindable(), onLang, onFinish }: { progress: MobileProgress; onLang: (l: Lang) => void; onFinish: (v: VaultInfo) => void } = $props();
+  let { progress = $bindable(), onLang, onFinish, onCancel, recovered = false, onDismiss = () => {} }: {
+    progress: MobileProgress;
+    onLang: (l: Lang) => void;
+    onFinish: (v: VaultInfo) => void;
+    /** Opened from the settings: Back from the first step returns to the open vault (Y7). */
+    onCancel?: () => void;
+    /** The settings file was broken and set aside (FR-SET-018). */
+    recovered?: boolean;
+    onDismiss?: () => void;
+  } = $props();
 
   let heading: HTMLHeadingElement | undefined = $state();
   let page: HTMLElement | undefined = $state();
@@ -41,6 +51,14 @@
     await tick();
     page?.scrollTo(0, 0);
     heading?.focus(); // screen readers hear the new step
+  }
+
+  /** The Back button, and the phone's back; none while the folder is being set up. */
+  export function back() {
+    if (busy) return;
+    const previous = onCancel ? wizardBack(progress.step, true) : wizardBack(progress.step);
+    if (previous === "cancel") onCancel?.();
+    else if (previous) void go(previous);
   }
 
   async function refreshStatus() {
@@ -147,6 +165,8 @@
     <p class="step">{tf("wizard.step", { n: MOBILE_STEPS.indexOf(progress.step) + 1 })}</p>
   </header>
 
+  {#if recovered}<RecoveredBanner onClose={onDismiss} />{/if}
+
   <section class="content">
     {#if progress.step === "language"}
       <h1 bind:this={heading} tabindex="-1">{t("wizard.language.title")}</h1>
@@ -192,8 +212,8 @@
   </section>
 
   <footer>
-    {#if progress.step !== "language" && progress.step !== "done"}
-      <Button variant="quiet" icon={ArrowLeft} disabled={busy} onclick={() => void go(mobileStep(progress.step, -1))}>{t("wizard.back")}</Button>
+    {#if wizardBack(progress.step)}
+      <Button variant="quiet" icon={ArrowLeft} disabled={busy} onclick={back}>{t("wizard.back")}</Button>
     {/if}
     <span class="spacer"></span>
     {#if progress.step === "language"}

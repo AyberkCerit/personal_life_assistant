@@ -42,10 +42,34 @@ export function isImageFile(file: { type: string; name: string }): boolean {
   return IMAGE_TYPES.includes(file.type) || IMAGE.test(file.name);
 }
 
+/** The pictures of a paste, or none when the editor's own paste handles it. `unreadable`: the
+ *  clipboard shows the page nothing at all, as WebKitGTK does with a copied picture (B-07). */
+export function pastedImages(data: DataTransfer | null): File[] | "unreadable" {
+  // copied cells (Excel, Word) carry text and a picture of it: the text is what was meant (M8)
+  if (!data || data.getData("text/plain")) return [];
+  const files = [...data.files].filter(isImageFile);
+  return files.length === 0 && data.types.length === 0 ? "unreadable" : files;
+}
+
+/** One store action for each picture of a paste or drop; it gives what goes inside `![[…]]`. A picture
+ *  the page cannot see is read by the app where it can (`saveClipboard`, Linux). */
+export function imageSaves(
+  files: File[] | "unreadable",
+  pasted: boolean,
+  { save, saveClipboard }: { save: (bytes: Uint8Array, name: string | null) => Promise<string>; saveClipboard?: () => Promise<string> },
+): (() => Promise<string>)[] {
+  if (files === "unreadable") return [saveClipboard ?? (() => Promise.reject("clipboard||"))];
+  return files.map((file) => async () => {
+    if (file.size > MAX_IMAGE) throw "too_big|20|"; // before reading 20 MB into the page (M5)
+    return save(new Uint8Array(await file.arrayBuffer()), pasted ? null : file.name);
+  });
+}
+
 /** Reads `<code>|<detail>|<reason>` from `save_image`. */
 export function mediaError(err: string): { key: Key; reason: string } {
   const { code } = splitError(err);
   if (code === "not_image") return { key: "image.error.not_image", reason: "" };
+  if (code === "clipboard") return { key: "image.error.clipboard", reason: "" };
   if (code === "too_big") return { key: "image.error.too_big", reason: "" };
   return { key: "image.error.io", reason: errorText(err).text }; // said, not the raw reason (M6)
 }

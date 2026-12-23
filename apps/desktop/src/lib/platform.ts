@@ -11,3 +11,29 @@ export function shellFor(platform: string | undefined, search: string): Shell {
   if (asked === "mobile" || asked === "desktop") return asked;
   return platform === "android" || platform === "ios" ? "mobile" : "desktop";
 }
+
+/** Whose words the texts use (`variants` in i18n.ts); a plain browser reads as Windows. */
+export type System = "windows" | "linux" | "phone";
+
+export function systemFor(platform: string | undefined, search: string): System {
+  if (shellFor(platform, search) === "mobile") return "phone";
+  return platform === "linux" ? "linux" : "windows";
+}
+
+/** What the settings can hand to the system on `on` (user test: buttons that did nothing). */
+export function systemButtons(on: System) {
+  return {
+    /** "Show in folder": a phone has no file manager to open one of PLA's folders in. */
+    folders: on !== "phone",
+    /** A phone's dialog cannot choose a folder (`FolderPickerNotImplemented`, user test finding Y7). */
+    pickFolder: on !== "phone",
+    /** Linux desktops share no address for their notification settings. */
+    notificationSettings: on === "windows",
+    /** Start at sign-in is a desktop's. */
+    autostart: on !== "phone",
+  };
+}
+
+/** The system this page runs on. */
+export const system: System = systemFor(import.meta.env.TAURI_ENV_PLATFORM, globalThis.location?.search ?? "");
+export const buttons = systemButtons(system);

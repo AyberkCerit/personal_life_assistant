@@ -2,9 +2,12 @@
 //! of tools; every turn is kept in pla.db (FR-QA-014) and never indexed (FR-MEM-014).
 
 pub mod context;
+mod done;
 pub mod engine;
 pub mod examples;
+mod intent;
 pub mod lang;
+mod period;
 pub mod tools;
 
 use std::sync::atomic::AtomicBool;
@@ -167,6 +170,12 @@ pub fn undo(conn: &Connection, undo: &Undo, now: DateTime<FixedOffset>) -> Resul
         "metric" => crate::metrics::delete_metric(conn, &undo.id, now).map_err(|e| e.to_string()),
         other => Err(format!("cannot undo {other} here")),
     }
+}
+
+/// The sentences of a test's table, several in a line.
+#[cfg(test)]
+fn each(table: &str) -> impl Iterator<Item = &str> {
+    table.split(['|', '\n']).map(str::trim).filter(|s| !s.is_empty())
 }
 
 #[cfg(test)]

@@ -8,20 +8,23 @@
   import PenLine from "@lucide/svelte/icons/pen-line";
   import { onBackButtonPress } from "@tauri-apps/api/app";
   import type { PluginListener } from "@tauri-apps/api/core";
-  import { api, inTauri, type MetricRecord, type OtherDevice, type TreeEntry, type VaultInfo } from "./lib/api";
+  import { api, inTauri, type MetricRecord, type TreeEntry, type VaultInfo, type WorkerStatus } from "./lib/api";
   import { failure, lang, sayAgain, setLang, splitError, t, tf, type Failure, type Key, type Lang } from "./lib/i18n";
   import { applyTheme, type ThemePref } from "./theme/mode";
   import type { RestoreOffer, Section } from "./lib/settings";
-  import { DEFAULT_VAULT_NAME, onResume, storageLostSuspect, storageModeOf, type MobileProgress, type StorageMode } from "./lib/storageChoice";
+  import { DEFAULT_VAULT_NAME, lostAtStart, onResume, storageLostSuspect, storageModeOf, type MobileProgress, type StorageMode } from "./lib/storageChoice";
   import type { MetricKind } from "./lib/metrics";
   import { fold } from "./lib/media";
   import type { Folders, TreeActions } from "./lib/tree";
   import { TabHistory, fromState, sourceTarget, toState, type MobileTab, type Screen } from "./lib/mobileNav";
-  import { assistantOn, editorPath, keepsBackEntry, leaveNote, tabsFor } from "./lib/mobileShell";
+  import { assistantOn, backStep, editorPath, keepsBackEntry, leaveNote, openWindows, tabsFor, topWindow, type ShellWindow } from "./lib/mobileShell";
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
+  import RecoveredBanner from "./lib/RecoveredBanner.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
+  import ModelBanner from "./lib/ModelBanner.svelte";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
-  import OtherDeviceBanner from "./lib/mobile/OtherDeviceBanner.svelte";
+  import OtherDeviceBanner from "./lib/OtherDeviceBanner.svelte";
+  import { otherDeviceWarning } from "./lib/otherDevices.svelte";
   import AlarmPermission from "./lib/mobile/AlarmPermission.svelte";
   import { alarmAsk, readAnswered, withAnswered, type AlarmAsk } from "./lib/alarmPermission";
   import Settings from "./lib/Settings.svelte";
@@ -41,20 +44,30 @@
   import TopBar from "./lib/mobile/TopBar.svelte";
   import TabBar from "./lib/mobile/TabBar.svelte";
   import MarkdownToolbar from "./lib/mobile/MarkdownToolbar.svelte";
-  import { KeyboardWatch } from "./lib/keyboard";
+  import { KeyboardWatch, shortOfRoom } from "./lib/keyboard";
   import { ACTIVITY_EVENTS, activityReporter } from "./lib/activity";
   import type { MdAction } from "./lib/mdToolbar";
   import TodayTasks from "./lib/mobile/TodayTasks.svelte";
   import NotesTab from "./lib/mobile/NotesTab.svelte";
+  import { freshSearch } from "./lib/searchMemo";
   import AssistantPanel from "./lib/AssistantPanel.svelte";
 
   let loaded = $state(false);
   let wizard = $state(false);
+  let recovered = $state(false); // FR-SET-018: said until the user closes it
+  /** The wizard was opened from the settings, over a vault that is open. */
+  let changingVault = $state(false);
   // MOB-UI-003: while the keyboard is up, the tab bar and the capture button make way for the
   // Markdown strip, which then sits right on top of the keyboard.
   let keyboard = $state(false);
   const keyboardWatch = new KeyboardWatch();
-  const measureKeyboard = () => (keyboard = keyboardWatch.update(window.innerWidth, window.visualViewport?.height ?? window.innerHeight));
+  /** The keyboard on a phone lying on its side: everything but the text and the strip steps aside. */
+  let cramped = $state(false);
+  const measureKeyboard = () => {
+    const height = window.visualViewport?.height ?? window.innerHeight;
+    keyboard = keyboardWatch.update(window.innerWidth, height);
+    cramped = shortOfRoom(keyboard, height);
+  };
   let wizardProgress = $state<MobileProgress>({ step: "language", mode: null, name: DEFAULT_VAULT_NAME, opened: null });
   // App storage: the notes go with the app, so the phone says so for as long as it lasts (§6.2-2).
   let storageMode = $state<StorageMode | null>(null);
@@ -70,8 +83,7 @@
   let error = $state<string | Failure | null>(null);
   let restoreOffer = $state<RestoreOffer | null>(null);
   // MOB-VLT-006: other PLA devices using this vault, until the user answers the warning
-  let otherDevices = $state<OtherDevice[]>([]);
-  let answeringOtherDevice = $state(false);
+  const otherDevices = otherDeviceWarning((e) => (error = failure(e)));
   // MOB-NTF-005, -006: what the reminders still need from the phone, once one exists
   let alarmCard = $state<AlarmAsk | null>(null);
   let answeringAlarm = $state(false);
@@ -84,6 +96,10 @@
   let quickMetric = $state<{ record: MetricRecord | null } | null>(null);
   let quickOpen = $state(false);
   let treeDialog = $state(false);
+  let treeMenu = $state(false);
+  let blockMenu = $state(false);
+  let searchOpen = $state(false);
+  let searchMemo = $state(freshSearch()); // the Notes tab's search, kept while a result is open
   let settingsOpen = $state(false);
   let settingsSection = $state<Section>("general");
   let settingsRefocus = $state<string | null>(null);
@@ -96,6 +112,7 @@
   let todayPath = $state<string | null>(null);
   let editor: ReturnType<typeof Editor> | undefined = $state();
   let notesTab: ReturnType<typeof NotesTab> | undefined = $state();
+  let wizardPage: ReturnType<typeof MobileWizard> | undefined = $state();
   /** Re-creates the editor for the same note: a selection to show, or the quick capture. */
   let epoch = $state(0);
   /** The block the open note shows selected: a source line or a backlink's line (MOB-UI-005). */
@@ -104,6 +121,7 @@
   // Task 3.12: the assistant tab, on a class A phone once the model is installed (mobileShell.ts)
   let assistantEnabled = $state(false);
   let modelMissing = $state(true);
+  let worker = $state<WorkerStatus>({ queued: 0, model: "off", busy: false, last_error: null, added: 0, paused: false });
   let assistantName = $state("");
   let aiPaused = $state(false);
   const tabs = $derived(tabsFor(assistantEnabled));
@@ -116,12 +134,34 @@
         : t(`mobile.tab.${screen.tab}` as Key),
   );
 
+  /** The tabs are on the screen: not the wizard, the storage screen or the welcome page. */
+  const tabsShown = $derived(loaded && !wizard && lostVault === null && vaultPath !== null);
+  const openNow = $derived(
+    openWindows(
+      {
+        restore: restoreOffer !== null && vaultPath !== null,
+        settings: settingsOpen,
+        metric: quickMetric !== null,
+        quickOpen,
+        tree: treeDialog,
+        menu: treeMenu,
+        block: blockMenu,
+        links: showLinks,
+        search: searchOpen,
+      },
+      { notes: tabsShown && notePath === null && screen.tab === "notes", note: tabsShown && notePath !== null },
+    ),
+  );
+  const onTop = $derived(topWindow(openNow));
+  const backDoes = $derived(backStep(onTop, tabsShown ? screen : null, wizard ? wizardProgress.step : null));
+
   /**
    * Back (MOB-UI-006). In the app, Android's back gesture comes as Tauri's back-button event, which
-   * PLA takes only while there is a step back; on Today's root nobody listens and the system leaves
-   * the app as usual. (The web view's own history is not used: Android's WebView skipped the
-   * entries the shell added, so back left the app from inside a tab.) A browser preview with the
-   * mock backend uses the page history instead, keeping one entry to go back to.
+   * PLA takes only while it has something to do: a window to close or a step back. On Today's root
+   * with nothing open nobody listens and the system leaves the app as usual. (The web view's own
+   * history is not used: Android's WebView skipped the entries the shell added, so back left the
+   * app from inside a tab.) A browser preview with the mock backend uses the page history instead,
+   * keeping one entry to go back to.
    */
   let backListener: PluginListener | null = null;
   let backWanted = false;
@@ -138,25 +178,31 @@
     }
   }
 
+  /** The preview's page history holds the entry to go back to. */
+  let backEntry = false;
   /** A popstate the shell caused itself (dropping its back entry), not the user's back gesture. */
   let ownPop = false;
 
-  /** Shows a screen and keeps the back handling in step with it. */
-  function apply(next: Screen) {
-    const had = keepsBackEntry(screen);
-    const wants = keepsBackEntry(next);
-    screen = next;
-    showLinks = false;
-    if (inTauri) {
-      void listenForBack(wants);
-      return;
-    }
-    if (!had && wants) history.pushState(toState(next), "");
-    else if (had && wants) history.replaceState(toState(next), "");
-    else if (had && !wants) {
+  function keepBack(wanted: boolean) {
+    if (inTauri) void listenForBack(wanted);
+    else if (wanted && backEntry) history.replaceState(toState(screen), "");
+    else if (wanted) {
+      backEntry = true;
+      history.pushState(toState(screen), "");
+    } else if (backEntry) {
+      backEntry = false;
       ownPop = true;
       history.back();
     }
+  }
+
+  // in step with the screen and with the windows that open and close over it
+  $effect(() => keepBack(backDoes !== "leave"));
+
+  /** Shows a screen; the back handling follows it. */
+  function apply(next: Screen) {
+    screen = next;
+    showLinks = false;
   }
 
   /** Every move saves the open note first; a note that cannot be saved keeps the screen. */
@@ -199,26 +245,36 @@
 
   /** The top bar's back arrow: the same step as the system gesture. */
   function goBack() {
-    if (!keepsBackEntry(screen)) return;
+    if (backDoes === "leave") return;
     if (inTauri) void stepBack();
     else history.back(); // popstate takes the step
   }
 
-  /** One step back; false when it could not be taken (the open note could not be saved). */
-  async function stepBack(): Promise<boolean> {
+  /** Closes a window as its own Esc does. */
+  function closeWindow(w: ShellWindow) {
+    if (w === "settings") closeSettings();
+    else if (w === "metric") quickMetric = null;
+    else if (w === "quickOpen") quickOpen = false;
+    else if (w === "links") showLinks = false;
+    else if (w === "block") editor?.closeMenu();
+    else if (w === "tree" || w === "menu" || w === "search") notesTab?.closeWindow();
+  }
+
+  /** One step back; none is taken when the open note could not be saved. */
+  async function stepBack(): Promise<void> {
+    if (backDoes === "wizard") return wizardPage?.back();
+    if (backDoes === "close" && onTop) return closeWindow(onTop);
+    if (backDoes !== "navigate") return;
     const before = screen;
     const saved = nav.snapshot();
     const r = nav.back();
-    if (r === "exit") return true;
+    if (r === "exit") return;
     if (editorPath(r, todayPath) !== editorPath(before, todayPath) && !(await leaveNote(editor?.close, (err) => (error = failure(err))))) {
       nav.rollback(saved);
-      return false;
+      return;
     }
     atEnd = false;
-    showLinks = false;
-    screen = r;
-    if (inTauri) void listenForBack(keepsBackEntry(r));
-    return true;
+    apply(r);
   }
 
   async function onPop() {
@@ -226,11 +282,9 @@
       ownPop = false;
       return;
     }
-    const before = screen;
-    const moved = await stepBack();
-    // the page is now on the base entry: arm the next back unless this is Today's root
-    const now = moved ? screen : before;
-    if (keepsBackEntry(now)) history.pushState(toState(now), "");
+    backEntry = false; // the page is now on the base entry
+    await stepBack();
+    keepBack(backDoes !== "leave"); // also when nothing changed (a note that could not be saved)
   }
 
   /** MOB-CAP-002: today's note at its end, keyboard open. */
@@ -289,13 +343,14 @@
   }
 
   async function vaultOpened(info: VaultInfo) {
+    if (info.path !== vaultPath) searchMemo = freshSearch(); // another vault's results
     vaultPath = info.path;
     inbox = info.inbox;
     folders = info.folders;
     restoreOffer = info.restore_offer;
     error = null;
     void readStorageMode();
-    void readOtherDevices();
+    void otherDevices.read();
     void readAssistant();
     await refresh();
     await loadToday();
@@ -318,14 +373,6 @@
   $effect(() => {
     if (!assistantEnabled && screen.tab === "assistant") void navigate(() => rootOf("today"));
   });
-
-  async function readOtherDevices() {
-    try {
-      otherDevices = await api.otherDevices();
-    } catch (e) {
-      error = failure(e);
-    }
-  }
 
   async function checkAlarms() {
     try {
@@ -360,30 +407,6 @@
       error = failure(e);
     } finally {
       answeringAlarm = false;
-    }
-  }
-
-  async function syncFromBanner() {
-    answeringOtherDevice = true;
-    try {
-      await api.syncSet(true);
-      otherDevices = [];
-    } catch (e) {
-      error = failure(e);
-    } finally {
-      answeringOtherDevice = false;
-    }
-  }
-
-  async function answerOtherDevice(notesOnly: boolean) {
-    answeringOtherDevice = true;
-    try {
-      await api.setNotesOnly(notesOnly);
-      otherDevices = [];
-    } catch (e) {
-      error = failure(e);
-    } finally {
-      answeringOtherDevice = false;
     }
   }
 
@@ -422,6 +445,7 @@
       // a running vault only needs its tree again; one that failed to start is opened now
       if (vaultPath) {
         await resume();
+        void otherDevices.read();
         void takeCaptures(); // a share that came while the storage screen was up
       }
       else await vaultOpened(await api.openVault(path));
@@ -455,6 +479,28 @@
     wizard = true;
   }
 
+  // Settings > Vault > Browse (user test finding Y7): the same way, with the open vault to go back to.
+  async function chooseOtherVault() {
+    await editor?.close(); // a note that cannot be saved keeps the settings open, with the reason
+    closeSettings();
+    changingVault = true;
+    chooseVault();
+  }
+
+  function wizardDone(info: VaultInfo) {
+    wizard = false;
+    changingVault = false;
+    nav.rollback({ tab: "today", stacks: [] }); // every tab's notes may be of the vault before
+    apply(nav.current());
+    void vaultOpened(info).then(() => tasksVersion++, (e) => (error = failure(e)));
+  }
+
+  function wizardCancelled() {
+    wizard = false;
+    changingVault = false;
+    void takeCaptures(); // a share that came meanwhile
+  }
+
   function switchLanguage(l: Lang) {
     setLang(l);
     uiLang = l;
@@ -462,12 +508,17 @@
   }
 
   function anyWindowOpen() {
-    return settingsOpen || quickMetric !== null || quickOpen || treeDialog;
+    return settingsOpen || quickMetric !== null || quickOpen || openNow.tree;
   }
 
   function openSettings() {
     if (wizard || anyWindowOpen()) return;
     settingsOpen = true;
+  }
+
+  function closeSettings() {
+    settingsOpen = false;
+    void readAssistant(); // the model or the assistant's name may have changed there
   }
 
   async function settingsLanguage(l: Lang) {
@@ -543,7 +594,8 @@
         const rel = template === null ? await api.createNote(folder, title) : await api.createNoteIn(folder, title, template);
         error = null;
         await refresh();
-        await openNote(rel);
+        // a new note is made to be written in: the cursor at its end, the keyboard up (user test O16)
+        if (await navigate(() => nav.push(rel, null))) atEnd = true;
       } catch (e) {
         error = failure(e, "tree");
       }
@@ -572,20 +624,26 @@
         const info = await api.startup();
         if (info.language) switchLanguage(info.language);
         wizard = info.show_wizard;
+        recovered = info.settings_recovered;
         applyTheme(info.theme);
         error = info.error ? failure(info.error) : null;
         vaultInAppData = info.vault_in_app_data;
         restoreOffer = info.restore_offer;
-        vaultPath = info.vault_path;
         inbox = info.inbox ?? "inbox";
         folders = info.folders;
+        // asked before `vaultPath` is set: coming to the front meanwhile would read the vault
+        lostVault = await lostAtStart(info.vault_path, api.mobileStorageLost, info.error);
+        vaultPath = info.vault_path;
         if (vaultPath) {
           void readStorageMode();
-          void readOtherDevices();
           void readAssistant();
-          await refresh();
-          await loadToday();
-          void takeCaptures();
+          // with the storage lost the screen says so, and what reads the vault waits for `regrant`
+          if (lostVault === null) {
+            void otherDevices.read();
+            await refresh();
+            await loadToday();
+            void takeCaptures();
+          }
         }
       } catch (e) {
         error = failure(e);
@@ -628,7 +686,8 @@
     const unModel = api.onModelChanged(() => void readAssistant());
     const unRemoved = api.onModelRemoved(() => void readAssistant());
     const unPaused = api.onPausedChanged((p) => (aiPaused = p));
-    void api.workerStatus().then((s) => (aiPaused = s.paused)).catch(() => {});
+    const unStatus = api.onStatus((s) => (worker = s));
+    void api.workerStatus().then((s) => ((aiPaused = s.paused), (worker = s))).catch(() => {});
     return () => {
       window.removeEventListener("popstate", onPop);
       void listenForBack(false);
@@ -644,6 +703,7 @@
       void unModel.then((f) => f());
       void unRemoved.then((f) => f());
       void unPaused.then((f) => f());
+      void unStatus.then((f) => f());
     };
   });
 </script>
@@ -658,17 +718,26 @@
 {:else if lostVault !== null && !wizard}
   <StorageLost path={lostVault} asking={regranting} denied={regrantDenied} onGrant={() => void regrant()} onAppStorage={switchToAppStorage} />
 {:else if wizard}
-  <MobileWizard bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => { wizard = false; void vaultOpened(v); }} />
+  <MobileWizard
+    bind:this={wizardPage}
+    bind:progress={wizardProgress}
+    onLang={switchLanguage}
+    onFinish={wizardDone}
+    onCancel={changingVault ? wizardCancelled : undefined}
+    {recovered}
+    onDismiss={() => (recovered = false)}
+  />
 {:else if vaultPath === null}
   <main class="welcome">
     <Logo size={64} />
     <h1>{t("welcome.title")}</h1>
     <p class="pitch">{t("welcome.pitch")}</p>
+    {#if recovered}<RecoveredBanner onClose={() => (recovered = false)} />{/if}
     {#if error}<ErrorBanner {error} />{/if}
     <Button variant="primary" icon={FolderOpen} onclick={chooseVault}>{t("welcome.open")}</Button>
   </main>
 {:else}
-  <div class="phone">
+  <div class="phone" class:cramped>
     <TopBar
       {title}
       onBack={keepsBackEntry(screen) ? goBack : null}
@@ -678,8 +747,10 @@
     />
     <div class="banners">
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
-      {#if error}<ErrorBanner {error} />{/if}
-      {#if otherDevices.length > 0}<OtherDeviceBanner devices={otherDevices} busy={answeringOtherDevice} onAnswer={(n) => void answerOtherDevice(n)} onSync={() => void syncFromBanner()} />{/if}
+      {#if recovered}<RecoveredBanner onClose={() => (recovered = false)} />{/if}
+      {#if error}<ErrorBanner {error} onClose={() => (error = null)} />{/if}
+      <OtherDeviceBanner warning={otherDevices} />
+      <ModelBanner {worker} phone />
       {#if alarmCard}<AlarmPermission ask={alarmCard} busy={answeringAlarm} onAllow={() => void answerAlarm(true)} onLater={() => void answerAlarm(false)} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
       {#if storageMode === "app"}<Banner kind="warning" icon={CircleAlert}>{t("mobile.appStorage.banner")}</Banner>{/if}
@@ -696,6 +767,8 @@
               path={notePath}
               {reveal}
               {atEnd}
+              phone
+              bind:menuOpen={blockMenu}
               onSavedCopy={() => void refresh()}
               onOpenLink={(target) => void followLink(target)}
               suggest={suggestLinks}
@@ -720,11 +793,14 @@
           vault={vaultPath ?? ""}
           actions={treeActions}
           bind:windowOpen={treeDialog}
+          bind:menuOpen={treeMenu}
+          bind:searchOpen
+          bind:memo={searchMemo}
           onOpen={(p, line) => void openNote(p, line)}
         />
       {:else if screen.tab === "tasks"}
         <div class="panel">
-          <TaskPanel version={tasksVersion} onOpenSource={(p, text) => void openSource(p, text)} onChanged={() => panelEdits++} />
+          <TaskPanel phone version={tasksVersion} onOpenSource={(p, text) => void openSource(p, text)} onChanged={() => panelEdits++} />
         </div>
       {:else if screen.tab === "metrics"}
         <div class="panel">
@@ -744,6 +820,7 @@
             <AssistantPanel
               {modelMissing}
               paused={aiPaused}
+              modelStarting={worker.model === "starting"}
               {assistantName}
               onOpenNote={(p) => void openNote(p)}
               onOpenLink={(target) => void openCited(target)}
@@ -775,13 +852,11 @@
   <Settings
     bind:section={settingsSection}
     bind:refocus={settingsRefocus}
-    onClose={() => {
-      settingsOpen = false;
-      void readAssistant(); // the model or the assistant's name may have changed there
-    }}
+    onClose={closeSettings}
     onLanguage={settingsLanguage}
     onTheme={settingsTheme}
     onSwitchVault={settingsSwitchVault}
+    onChooseVault={chooseOtherVault}
     onBeforeRestore={async () => void (await editor?.close())}
   />
 {/if}
@@ -792,7 +867,8 @@
 
 <style>
   .phone { height: 100%; display: flex; flex-direction: column; overflow: hidden; background: var(--color-surface-reading); }
-  .banners { flex: none; }
+  /* however many there are and however large the text, half of the screen stays the note's */
+  .banners { flex: none; max-height: 50%; overflow-y: auto; }
   .content { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: hidden; }
   .note, .panel { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; }
   .panel { padding: var(--space-2); }

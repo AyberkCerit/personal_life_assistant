@@ -73,7 +73,9 @@ fn install_model(app: &AppHandle, model_path: &Path, model_id: Option<&str>, ins
         s.model_path = Some(model_path.to_path_buf());
         s.model_id = model_id.map(str::to_owned);
     })?;
-    if let Some(cfg) = crate::model_paths::server_config(&settings, &crate::model_paths::process_env, bundled_server(app)) {
+    // not while the user has "notes only" on this device (MOB-VLT-006): it is used once that is lifted
+    let cfg = crate::model_paths::server_config(&settings, &crate::model_paths::process_env, bundled_server(app));
+    if let Some(cfg) = cfg.filter(|_| !settings.notes_only) {
         if let Some(session) = app.state::<AppState>().session.lock().expect("session lock").as_ref() {
             session.worker.send(Command::UseModel(crate::commands::with_pid_dir(cfg)));
         }

@@ -104,6 +104,9 @@ pub struct AppSettings {
     /// MOB-MDL-009 (class B phone): the user chose "try anyway": extraction only while charging,
     /// no assistant; older files load `false`.
     pub ai_try_anyway: bool,
+    /// FR-SCH-014: the user paused background AI, also after a restart; older files load `false`.
+    /// Not `notes_only`, which is about another device.
+    pub ai_paused: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -126,9 +129,25 @@ pub fn load_settings(app_root: &Path) -> std::io::Result<LoadedSettings> {
         Ok(settings) => Ok(LoadedSettings { settings, first_run: false, recovered_from_broken: false }),
         Err(_) => {
             std::fs::rename(&path, app_root.join(BROKEN))?;
+            recovered_roots().lock().expect("recovered lock").push(app_root.to_path_buf());
             Ok(LoadedSettings { settings: AppSettings::default(), first_run: false, recovered_from_broken: true })
         }
     }
+}
+
+fn recovered_roots() -> &'static std::sync::Mutex<Vec<std::path::PathBuf>> {
+    static ROOTS: std::sync::Mutex<Vec<std::path::PathBuf>> = std::sync::Mutex::new(Vec::new());
+    &ROOTS
+}
+
+/// Whether a load in this run set this folder's settings aside (FR-SET-018), told once: the first
+/// page that asks says it. Many commands read the settings, and the one that found the file broken
+/// may not be the one the page asks.
+pub fn take_recovered(app_root: &Path) -> bool {
+    let mut roots = recovered_roots().lock().expect("recovered lock");
+    let before = roots.len();
+    roots.retain(|r| r != app_root);
+    roots.len() < before
 }
 
 /// The saved settings, read without changing anything: a broken file is left for `load_settings`
@@ -140,6 +159,10 @@ fn peek(app_root: &Path) -> Option<AppSettings> {
 
 pub fn peek_language(app_root: &Path) -> Option<String> {
     peek(app_root)?.language
+}
+
+pub fn peek_ai_paused(app_root: &Path) -> bool {
+    peek(app_root).is_some_and(|s| s.ai_paused)
 }
 
 pub fn peek_persona(app_root: &Path) -> Persona {
@@ -163,6 +186,21 @@ mod tests {
         assert_eq!(s.weekly_report, crate::report::WeeklySchedule { enabled: true, weekday: 6, time: "20:00".into() });
         let off: AppSettings = serde_json::from_str(r#"{"weekly_report":{"enabled":false}}"#).unwrap();
         assert!(!off.weekly_report.enabled && off.weekly_report.weekday == 6);
+    }
+
+    #[test]
+    fn an_older_file_is_not_paused_and_the_pause_is_kept() {
+        // FR-SCH-014, user test O4
+        let tmp = tempfile::tempdir().unwrap();
+        std::fs::write(tmp.path().join(FILE), r#"{"theme":"dark","setup_complete":true,"notes_only":true}"#).unwrap();
+        assert!(!peek_ai_paused(tmp.path()), "its own setting, not notes_only");
+        let mut s = load_settings(tmp.path()).unwrap().settings;
+        assert!(!s.ai_paused);
+        s.ai_paused = true;
+        save_settings(tmp.path(), &s).unwrap();
+        assert!(peek_ai_paused(tmp.path()));
+        assert_eq!(load_settings(tmp.path()).unwrap().settings, s, "nothing else changed");
+        assert!(!peek_ai_paused(&tmp.path().join("yok")), "no settings yet");
     }
 
     #[test]
@@ -215,6 +253,12 @@ mod tests {
         let loaded = load_settings(tmp.path()).unwrap();
         assert!(loaded.recovered_from_broken);
         assert_eq!(loaded.settings, AppSettings::default());
+        // Whoever read first, the window that opens later in this run can still say it (B-12).
+        assert!(!load_settings(tmp.path()).unwrap().recovered_from_broken);
+        assert!(!take_recovered(&tmp.path().join("other")));
+        assert!(take_recovered(tmp.path()));
+        // Said once: a window made again from the tray does not repeat it (Task 6 review).
+        assert!(!take_recovered(tmp.path()));
         assert!(!tmp.path().join("settings.json").exists());
         assert_eq!(std::fs::read_to_string(tmp.path().join("settings.broken.json")).unwrap(), "{ bozuk");
     }

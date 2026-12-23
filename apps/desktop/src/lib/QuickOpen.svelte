@@ -72,6 +72,7 @@
     aria-autocomplete="list"
     spellcheck="false"
   />
+  {#if hits.some((h) => h.similar)}<p class="similar" role="status">{t("search.similar")}</p>{/if}
   <ul id="quick-list" role="listbox" aria-label={t("quick.title")}>
     {#each hits as h, i (h.note_path)}
       <li id="quick-{i}" role="option" aria-selected={i === active} class:on={i === active} onmousedown={(e) => { e.preventDefault(); choose(i); }} onmousemove={() => (active = i)}>
@@ -102,5 +103,6 @@
   .title { font-size: var(--text-md); color: var(--color-text); }
   .alias { font-size: var(--text-sm); color: var(--color-accent); }
   .path { margin-left: auto; font-size: var(--text-xs); color: var(--color-text-muted); }
+  .similar { margin: 0; padding: var(--space-2) var(--space-4) 0; font-size: var(--text-xs); color: var(--color-text-muted); }
   .empty { color: var(--color-text-muted); cursor: default; font-size: var(--text-md); }
 </style>

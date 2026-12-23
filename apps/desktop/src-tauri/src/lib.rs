@@ -9,6 +9,8 @@ pub mod fileops_cmds;
 pub mod headless;
 pub mod indexer;
 pub mod links_cmds;
+#[cfg(target_os = "linux")]
+mod linux_notify;
 pub mod media_cmds;
 pub mod memory_cmds;
 pub mod metrics_cmds;
@@ -80,6 +82,10 @@ pub fn run() {
             if let Some(root) = pla_core::vault::default_app_root() {
                 notify::set_ui_language(pla_core::settings::peek_language(&root).as_deref());
                 qa_cmds::set_persona(pla_core::settings::peek_persona(&root));
+                // FR-SCH-014: the user's pause outlasts a restart; the tray below shows it
+                use tauri::Manager;
+                let paused = pla_core::settings::peek_ai_paused(&root);
+                app.state::<commands::AppState>().paused.store(paused, std::sync::atomic::Ordering::SeqCst);
             }
             tray::build(app.handle())?;
             // FR-SET-016: started by Windows sign-in → stay in the tray.
@@ -180,6 +186,8 @@ pub fn run() {
             media_cmds::note_meta,
             media_cmds::image_bytes,
             media_cmds::save_image,
+            #[cfg(target_os = "linux")]
+            media_cmds::save_clipboard_image,
             media_cmds::import_pdf,
             qa_cmds::qa_ask,
             qa_cmds::qa_warm,
@@ -258,6 +266,17 @@ mod tests {
         assert!(fits(window["height"].as_f64().unwrap()), "{window}");
         assert!(fits(window["minHeight"].as_f64().unwrap()), "{window}");
         assert_eq!(window["center"], true, "Windows' default position (y≈134) pushes even a fitting window under the taskbar");
+    }
+
+    #[test]
+    fn the_page_may_reach_its_own_commands_and_nothing_else() {
+        // User test finding B-07: without connect-src the IPC falls back to messages with a JSON body
+        // on Linux, and pasted images and PDFs do not arrive (Tauri's CSP page names these sources)
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let csp = conf["app"]["security"]["csp"].as_str().unwrap();
+        let of = |name: &str| csp.split(';').find_map(|d| d.trim().strip_prefix(name)).map(|v| v.split_whitespace().collect::<Vec<_>>());
+        assert_eq!(of("connect-src "), Some(vec!["'self'", "ipc:", "http://ipc.localhost"]));
+        assert_eq!(of("default-src "), Some(vec!["'self'"]), "NFR-SEC-006: nothing from the network");
     }
 
     #[test]

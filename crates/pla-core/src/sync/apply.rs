@@ -13,9 +13,10 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, params_from_iter, Connection, ErrorCode, OptionalExtension};
 use serde_json::Value;
 
-use super::hlc::Clock;
+use super::hlc::{Clock, Hlc};
 use super::log::{record_clocks, Entry, DELETED_FIELD};
 use super::outbox::{self, synced_columns, with_muted, Op};
+use super::twins::own_signature;
 use super::SyncError;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
@@ -148,17 +149,18 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
             }
             // An extracted item the user rejected on some device does not come back (§9.4-6, user wins).
             if !exists && e.tbl != "rejection" && is_rejected(conn, &winners)? {
+                if e.tbl == "task" {
+                    bury(conn, &e.row, &hlc)?;
+                }
                 return Ok(Outcome::Applied);
             }
-            // Both devices extracted the same item offline (MOB-SYN-003): one copy stays.
+            // Both devices measured the same thing offline (MOB-SYN-003): one record stays. Two copies
+            // of a task are linked once the round is applied (`twins`).
             if !exists {
                 match same_item_here(conn, &e.tbl, key, &e.row, &winners)? {
                     Some(Twin::KeepLocal) => return Ok(Outcome::Applied),
                     Some(Twin::TakeRemote(local)) => {
                         conn.execute(&format!("DELETE FROM {} WHERE {key} = ?1", e.tbl), [&local])?;
-                        if e.tbl == "task" {
-                            cancelled.push(local);
-                        }
                     }
                     None => {}
                 }
@@ -178,7 +180,7 @@ fn apply_one(conn: &Connection, e: &Entry, cancelled: &mut Vec<String>) -> Resul
                 settle_completion(conn, &e.row)?;
             }
             if e.tbl == "rejection" && !exists {
-                cancelled.extend(remove_rejected(conn, &winners)?);
+                cancelled.extend(remove_rejected(conn, &winners, &hlc, &e.dev)?);
             }
             if e.tbl == "task" {
                 let status = winners.iter().find(|(c, _)| *c == "status").map(|(_, v)| v);
@@ -226,10 +228,10 @@ enum Twin {
     TakeRemote(String),
 }
 
-/// An extracted item here with the incoming one's block, signature and date, under another id.
-/// Every device keeps the copy with the smaller id, so all end with the same one and one reminder.
+/// An extracted measurement here with the incoming one's block, signature and date, under another id.
+/// Every device keeps the copy with the smaller id, so all end with the same one.
 fn same_item_here(conn: &Connection, tbl: &str, key: &str, row: &str, winners: &[(&str, SqlValue)]) -> rusqlite::Result<Option<Twin>> {
-    if tbl != "task" && tbl != "metric_record" {
+    if tbl != "metric_record" {
         return Ok(None);
     }
     let origin = winners.iter().find(|(c, _)| *c == "origin");
@@ -265,20 +267,40 @@ fn is_rejected(conn: &Connection, winners: &[(&str, SqlValue)]) -> rusqlite::Res
         return Ok(false);
     }
     let Some((block, signature)) = block_and_signature(winners) else { return Ok(false) };
+    let signature = own_signature(signature);
     conn.query_row("SELECT EXISTS (SELECT 1 FROM rejection WHERE block_id = ?1 AND item_signature = ?2)", [block, signature], |r| r.get(0))
 }
 
-/// A rejection arrived: extracted items of that block and signature made here go, as they would
-/// have if the user had rejected them on this device. Returns the tasks removed.
-fn remove_rejected(conn: &Connection, winners: &[(&str, SqlValue)]) -> rusqlite::Result<Vec<String>> {
+/// A rejection arrived from `device`: extracted items of that block and signature made here go, as they
+/// would have if the user had rejected them on this device. What `device` made itself it knew, and
+/// deletes with an entry of its own; the same when one device gave two tasks this title ("İlaç al" at
+/// 9 and at 21), where only that entry says which one is meant. Returns the tasks removed.
+fn remove_rejected(conn: &Connection, winners: &[(&str, SqlValue)], hlc: &str, device: &str) -> rusqlite::Result<Vec<String>> {
     let Some((block, signature)) = block_and_signature(winners) else { return Ok(Vec::new()) };
-    let tasks: Vec<String> = conn
-        .prepare("SELECT task_id FROM task WHERE block_id = ?1 AND item_signature = ?2 AND origin = 'extracted'")?
-        .query_map([block, signature], |r| r.get(0))?
+    let mut tasks: Vec<(String, String, Option<String>)> = conn
+        .prepare(
+            "SELECT task_id, item_signature, (SELECT hlc FROM sync_field_clock WHERE tbl = 'task' AND row_id = task_id AND field = 'created_at')
+             FROM task WHERE block_id = ?1 AND item_signature IS NOT NULL AND origin = 'extracted'",
+        )?
+        .query_map([block], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, Option<String>>(2)?.and_then(|c| Hlc::decode(&c)).map(|c| c.device))))?
         .collect::<Result<_, _>>()?;
-    conn.execute("DELETE FROM task WHERE block_id = ?1 AND item_signature = ?2 AND origin = 'extracted'", [block, signature])?;
+    tasks.retain(|(_, s, _)| own_signature(s) == signature);
+    let meant = |maker: &Option<String>| maker.as_deref() != Some(device) && tasks.iter().filter(|(.., m)| m == maker).count() == 1;
+    let gone: Vec<String> = tasks.iter().filter(|(.., maker)| meant(maker)).map(|(id, ..)| id.clone()).collect();
+    for id in &gone {
+        conn.execute("DELETE FROM task WHERE task_id = ?1", [id])?;
+        bury(conn, id, hlc)?;
+    }
     conn.execute("DELETE FROM metric_record WHERE block_id = ?1 AND item_signature = ?2 AND origin = 'extracted'", [block, signature])?;
-    Ok(tasks)
+    Ok(gone)
+}
+
+/// Leaves a tombstone for a task a rejection keeps out: a later change of it, made by a device that
+/// had not read the rejection, finds nothing to do instead of waiting for the task for ever, and a
+/// copy linked to it is not left hidden (`twins`).
+fn bury(conn: &Connection, task_id: &str, hlc: &str) -> rusqlite::Result<()> {
+    conn.execute("INSERT OR IGNORE INTO sync_field_clock (tbl, row_id, field, hlc) VALUES ('task', ?1, ?2, ?3)", [task_id, DELETED_FIELD, hlc])?;
+    Ok(())
 }
 
 fn update(conn: &Connection, tbl: &str, key: &str, row: &str, winners: &[(&str, SqlValue)]) -> rusqlite::Result<()> {
@@ -376,7 +398,7 @@ fn is_not_null(err: &rusqlite::Error) -> bool {
     matches!(err, rusqlite::Error::SqliteFailure(e, _) if e.code == ErrorCode::ConstraintViolation && e.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_NOTNULL)
 }
 
-fn time_text(now_ms: u64) -> String {
+pub(super) fn time_text(now_ms: u64) -> String {
     chrono::DateTime::from_timestamp_millis(now_ms as i64).unwrap_or_default().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
@@ -718,6 +740,34 @@ mod tests {
     }
 
     #[test]
+    fn rejecting_one_of_two_tasks_with_one_title_keeps_the_other() {
+        // "İlaç al" at 9 and at 21, both from A's extraction; the user deletes the later one.
+        for on_b in [false, true] {
+            let vault = tempfile::tempdir().unwrap();
+            let (a, b) = (device(A), device(B));
+            for d in [&a, &b] {
+                add_block(&d.conn, "blk", "n.md", "h");
+            }
+            for (id, time) in [("t1", "09:00"), ("t2", "21:00")] {
+                a.conn
+                    .execute(
+                        "INSERT INTO task (task_id, title, date, time, status, origin, block_id, item_signature, created_at, updated_at)
+                         VALUES (?1, 'İlaç al', '2026-12-22', ?2, 'open', 'extracted', 'blk', 'action:ilaç al', 'x', 'x')",
+                        [id, time],
+                    )
+                    .unwrap();
+            }
+            send(vault.path(), &a, &b, T0);
+            let (here, there) = if on_b { (&b, &a) } else { (&a, &b) };
+            delete_task(&here.conn, "t2", at(1)).unwrap();
+            send(vault.path(), here, there, T0 + 1_000);
+            for d in [&a, &b] {
+                assert!(task(&d.conn, "t1").is_some() && task(&d.conn, "t2").is_none(), "deleted on B: {on_b}");
+            }
+        }
+    }
+
+    #[test]
     fn a_claim_from_another_device_is_kept() {
         let vault = tempfile::tempdir().unwrap();
         let (a, b) = (device(A), device(B));
@@ -728,51 +778,6 @@ mod tests {
         let claim: (String, String, String) =
             b.conn.query_row("SELECT note_path, text_hash, device_id FROM sync_claim", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
         assert_eq!(claim, ("n.md".into(), "h1".into(), A.into()));
-    }
-
-    #[test]
-    fn offline_double_extraction_keeps_one_item_and_one_reminder() {
-        let vault = tempfile::tempdir().unwrap();
-        let (a, b) = (device(A), device(B));
-        for (d, task_id) in [(&a, "t1"), (&b, "t2")] {
-            add_block(&d.conn, "blk", "n.md", "h");
-            d.conn
-                .execute(
-                    "INSERT INTO task (task_id, title, date, time, notify_at, status, origin, block_id, item_signature, created_at, updated_at)
-                     VALUES (?1, 'Dişçi', '2026-12-22', '09:00', '2026-12-22T09:00', 'open', 'extracted', 'blk', 'action:dişçi', 'x', 'x')",
-                    [task_id],
-                )
-                .unwrap();
-        }
-        flush(&a.conn, vault.path(), A, T0).unwrap();
-        flush(&b.conn, vault.path(), B, T0).unwrap();
-        let at_a = sync_in(vault.path(), &a, T0 + 1_000);
-        let at_b = sync_in(vault.path(), &b, T0 + 1_000);
-        let ids = |c: &Connection| -> Vec<String> {
-            c.prepare("SELECT task_id FROM task").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect()
-        };
-        assert_eq!(ids(&a.conn), ["t1"]);
-        assert_eq!(ids(&b.conn), ["t1"], "both keep the copy with the smaller id");
-        assert!(at_a.cancelled_reminders.is_empty());
-        assert_eq!(at_b.cancelled_reminders, ["t2"], "B's own reminder for its copy goes");
-    }
-
-    #[test]
-    fn same_item_on_another_date_is_not_merged() {
-        let vault = tempfile::tempdir().unwrap();
-        let (a, b) = (device(A), device(B));
-        for (d, task_id, date) in [(&a, "t1", "2026-12-22"), (&b, "t2", "2026-12-29")] {
-            add_block(&d.conn, "blk", "n.md", "h");
-            d.conn
-                .execute(
-                    "INSERT INTO task (task_id, title, date, status, origin, block_id, item_signature, created_at, updated_at) VALUES (?1, 'Dişçi', ?2, 'open', 'extracted', 'blk', 'action:dişçi', 'x', 'x')",
-                    [task_id, date],
-                )
-                .unwrap();
-        }
-        send(vault.path(), &a, &b, T0);
-        let n: i64 = b.conn.query_row("SELECT count(*) FROM task", [], |r| r.get(0)).unwrap();
-        assert_eq!(n, 2);
     }
 
     #[test]

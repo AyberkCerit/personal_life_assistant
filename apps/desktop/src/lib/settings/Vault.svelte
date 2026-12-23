@@ -2,13 +2,14 @@
   import type { Failure } from "../i18n";
   import ErrorBanner from "../ui/ErrorBanner.svelte";
   import { onMount } from "svelte";
-  import { open } from "@tauri-apps/plugin-dialog";
+  import { pick } from "../dialog";
   import CircleAlert from "@lucide/svelte/icons/circle-alert";
   import Cloud from "@lucide/svelte/icons/cloud";
   import FolderOpen from "@lucide/svelte/icons/folder-open";
   import Info from "@lucide/svelte/icons/info";
   import { api, inTauri } from "../api";
   import { t, tf } from "../i18n";
+  import { buttons } from "../platform";
   import { describeError } from "../settings";
   import { folderAdvice, type Advice } from "../wizard";
   import Banner from "../ui/Banner.svelte";
@@ -18,7 +19,8 @@
 
   // FR-SET-014: one vault at a time; switching closes this one and opens the chosen folder with
   // the same checks as the wizard.
-  let { onSwitchVault }: { onSwitchVault: (path: string) => Promise<void> } = $props();
+  // A phone's dialog cannot choose a folder: `onChooseVault` is its own way there (Y7).
+  let { onSwitchVault, onChooseVault }: { onSwitchVault: (path: string) => Promise<void>; onChooseVault?: () => Promise<void> } = $props();
 
   let current = $state<string | null>(null);
   let picked = $state<string | null>(null);
@@ -28,10 +30,15 @@
 
   async function choose() {
     error = null;
-    const path = inTauri ? await open({ directory: true }) : "C:/Notlar";
-    if (typeof path !== "string") return;
-    picked = path;
-    advice = folderAdvice(await api.inspectVaultFolder(path));
+    try {
+      if (onChooseVault) return await onChooseVault();
+      const path = inTauri ? await pick({ directory: true }) : "C:/Notlar";
+      if (typeof path !== "string") return;
+      picked = path;
+      advice = folderAdvice(await api.inspectVaultFolder(path));
+    } catch (e) {
+      error = describeError(e);
+    }
   }
 
   async function switchTo() {
@@ -61,7 +68,7 @@
 </script>
 
 <Row label={t("settings.vault.current")} hint={current ?? "—"}>
-  {#if current}<Button icon={FolderOpen} onclick={() => void show()}>{t("settings.vault.show")}</Button>{/if}
+  {#if current && buttons.folders}<Button icon={FolderOpen} onclick={() => void show()}>{t("settings.vault.show")}</Button>{/if}
 </Row>
 <Row label={t("settings.vault.switch")}>
   <Button onclick={() => void choose()} disabled={busy}>{t("wizard.vault.browse")}</Button>

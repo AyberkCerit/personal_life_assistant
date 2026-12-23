@@ -92,7 +92,7 @@
   .head span:first-child { flex: 1; text-align: left; }
   .count {
     min-width: 1.5rem; padding: 0 var(--space-2); border-radius: var(--radius-full);
-    background: var(--color-accent-subtle); color: var(--color-accent); font-size: var(--text-sm); text-align: center;
+    background: var(--color-accent-subtle); color: var(--color-text); font-size: var(--text-sm); text-align: center;
   }
   .list { max-height: 40vh; overflow-y: auto; padding: 0 var(--space-2) var(--space-2); }
   .none { margin: 0; padding: var(--space-2); color: var(--color-text-muted); }

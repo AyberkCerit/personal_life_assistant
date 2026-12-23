@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 
 /// Where the id is kept, in PLA's data folder.
 const DEVICE_FILE: &str = "device.json";
-/// How long a heartbeat counts as "this device is still in use" (MOB-SYN-007).
+/// How long a heartbeat counts as "this device may still be in use" (MOB-SYN-007).
 pub const HEARTBEAT_FRESH_DAYS: i64 = 30;
 /// What this PLA reads in the other devices' logs. An older PLA marks an entry for a table it does
 /// not know as applied and never reads it again, so such an entry is written only for a device whose
@@ -126,12 +126,18 @@ pub fn heartbeats(vault_root: &Path) -> Vec<Heartbeat> {
 
 /// Whether the device whose id starts with `short_id` was seen within `HEARTBEAT_FRESH_DAYS` of `now`.
 pub fn recently_seen(vault_root: &Path, short_id: &str, now: DateTime<FixedOffset>) -> bool {
+    recent_heartbeat(vault_root, short_id, now).is_some()
+}
+
+/// The heartbeat `recently_seen` goes by, and when it was written.
+pub fn recent_heartbeat(vault_root: &Path, short_id: &str, now: DateTime<FixedOffset>) -> Option<(Heartbeat, DateTime<FixedOffset>)> {
     let since = now - Duration::days(HEARTBEAT_FRESH_DAYS);
     heartbeats(vault_root)
-        .iter()
+        .into_iter()
         .filter(|b| b.device_id.starts_with(short_id))
-        .filter_map(|b| DateTime::parse_from_rfc3339(&b.last_seen).ok())
-        .any(|seen| seen >= since)
+        .filter_map(|b| DateTime::parse_from_rfc3339(&b.last_seen).ok().map(|seen| (b, seen)))
+        .filter(|(_, seen)| *seen >= since)
+        .max_by_key(|(_, seen)| *seen)
 }
 
 /// The other PLA devices that use this vault (MOB-VLT-006): every heartbeat but `own_id`'s, and a

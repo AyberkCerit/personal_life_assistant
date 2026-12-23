@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { errorText, fill, lookup, sayAgain, setLang, splitError } from "./i18n";
+import { errorText, fill, lookup, sayAgain, setLang, splitError, textsFor, type Key, type Lang } from "./i18n";
 
 // M6 translations (FR-I18N-001/002/007): a command's `code|detail|reason` said in the chosen language
 describe("shared helpers", () => {
@@ -90,5 +90,67 @@ describe("assistant tools", () => {
       for (const tool of TOOLS) expect(lookup(`qa.using.${tool}`), `${l} qa.using.${tool}`).toBeTruthy();
     }
     setLang("tr");
+  });
+});
+
+describe("the system's words (user test, small findings B, O9, Y6)", () => {
+  const LANGS: Lang[] = ["tr", "en"];
+  // names PLA refuses everywhere, so that a vault can move to a Windows computer
+  const TRUE_EVERYWHERE: Key[] = ["error.reserved", "tree.error.reserved"];
+
+  it("only Windows talks of Windows and its Recycle Bin", () => {
+    for (const system of ["linux", "phone"] as const) {
+      for (const language of LANGS) {
+        const wrong = Object.entries(textsFor(system, language)).filter(([key, text]) => !TRUE_EVERYWHERE.includes(key as Key) && /Windows|Geri Dönüşüm|Recycle/.test(text));
+        expect(wrong, `${system} ${language}`).toEqual([]);
+      }
+    }
+    expect(textsFor("windows", "tr")["settings.autostart"]).toBe("Windows ile başlat");
+    expect(textsFor("windows", "tr")["tree.delete.confirm"]).toBe("Geri Dönüşüm Kutusu'na taşı");
+  });
+
+  it("says where a deleted note goes", () => {
+    expect(textsFor("linux", "tr")["tree.delete.note"]).toContain("çöp kutusuna taşınsın mı?");
+    expect(textsFor("phone", "tr")["tree.delete.note"]).toContain("PLA'nın çöp klasörüne (.pla/trash) taşınsın mı?");
+    expect(textsFor("phone", "en")["error.recycle_bin"]).toContain(".pla/trash");
+  });
+
+  it("the phone's settings do not call it a computer", () => {
+    for (const language of LANGS) {
+      const texts = textsFor("phone", language);
+      // this one does mean the computer: it says where exporting is
+      const wrong = Object.entries(texts).filter(([key, text]) => key !== "settings.privacy.exportOnComputer" && /^(settings|restore|tree|mobile)\./.test(key) && /bilgisayar|\bPC\b|this computer/.test(text));
+      expect(wrong.map(([key]) => key)).toEqual([]);
+    }
+  });
+
+  it("each system changes the same texts in both languages, and keeps their blanks", () => {
+    const blanks = (text: string) => (text.match(/\{\w+\}/g) ?? []).sort();
+    for (const system of ["linux", "phone"] as const) {
+      const changed = LANGS.map((l) => Object.keys(textsFor("windows", l)).filter((k) => textsFor(system, l)[k as Key] !== textsFor("windows", l)[k as Key]));
+      expect(changed[0]).toEqual(changed[1]);
+      for (const key of changed[0] as Key[]) for (const l of LANGS) expect(blanks(textsFor(system, l)[key]), key).toEqual(blanks(textsFor("windows", l)[key]));
+    }
+  });
+});
+
+describe("the pause of background AI (user test O4)", () => {
+  it("is said to last until the user resumes, also when PLA starts again (FR-SCH-014)", () => {
+    for (const on of ["windows", "linux", "phone"] as const) {
+      expect(textsFor(on, "tr")["settings.ai.pause.hint"]).toBe("Sen devam ettirene kadar notlar kuyrukta bekler; PLA kapanıp yeniden açılsa da duraklatma sürer.");
+      expect(textsFor(on, "en")["settings.ai.pause.hint"]).toBe("Notes wait in the queue until you resume; the pause stays on when PLA closes and starts again.");
+    }
+  });
+});
+
+describe("the weekly report on the phone", () => {
+  // `notify::report_ready` shows nothing on Android; the report is a note (Task 4 review)
+  it("promises no notification and says where the report is", () => {
+    const hint = (on: "windows" | "phone", language: Lang) => textsFor(on, language)["settings.report.hint"];
+    expect(hint("phone", "tr")).not.toContain("bildirim gelir");
+    expect(hint("phone", "tr")).toContain("Raporlar");
+    expect(hint("phone", "en")).not.toContain("a notification comes");
+    expect(hint("phone", "en")).toContain("Reports");
+    expect(hint("windows", "tr")).toContain("hazır olunca bildirim gelir");
   });
 });

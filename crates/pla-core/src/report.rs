@@ -427,6 +427,22 @@ fn write_new(tmp: &Path, path: &Path, text: &str, link: impl Fn(&Path, &Path) ->
     }
 }
 
+/// Whether the vault had a note, a summary or a record by the end of `week`, or has one dated by
+/// then. Without one there was no such week for PLA, and its report would be empty: a vault made on
+/// a Tuesday is asked for the week before it.
+pub fn had_begun(conn: &Connection, cache: &Connection, folders: &Folders, week: Week) -> rusqlite::Result<bool> {
+    let sunday = week.sunday();
+    if !crate::summary::note_days(cache, folders, sunday + Duration::days(1))?.is_empty() {
+        return Ok(true);
+    }
+    let last = sunday.to_string();
+    let any = |db: &Connection, sql: &str| -> rusqlite::Result<bool> { db.query_row(sql, [&last], |r| r.get(0)) };
+    Ok(any(cache, "SELECT EXISTS (SELECT 1 FROM daily_summary WHERE date <= ?1)")?
+        || any(conn, "SELECT EXISTS (SELECT 1 FROM task WHERE substr(created_at, 1, 10) <= ?1 OR date <= ?1)")?
+        || any(conn, "SELECT EXISTS (SELECT 1 FROM metric_record WHERE substr(created_at, 1, 10) <= ?1 OR date <= ?1)")?
+        || any(conn, "SELECT EXISTS (SELECT 1 FROM routine WHERE substr(created_at, 1, 10) <= ?1)")?)
+}
+
 /// Whether the report of `week` exists in the vault.
 pub fn report_exists(vault: &Vault, week: Week) -> bool {
     crate::files::resolve(vault, &report_rel(&vault.config.folders, week)).is_ok_and(|p| p.exists())
@@ -501,6 +517,39 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let conn = crate::db::open_databases(tmp.path()).unwrap().pla;
         (tmp, conn)
+    }
+
+    #[test]
+    fn a_week_before_the_vault_has_nothing_to_report() {
+        // user test: a new vault got an empty report for the week before it
+        let tmp = tempfile::tempdir().unwrap();
+        let dbs = crate::db::open_databases(tmp.path()).unwrap();
+        let folders = Folders::default();
+        let (before, first) = (Week::of(d("2026-10-01")), Week::of(d("2026-10-06")));
+        let begun = |week| had_begun(&dbs.pla, &dbs.cache, &folders, week).unwrap();
+        assert!(!begun(first), "an empty vault");
+        let made = at("2026-10-06 09:00");
+        crate::index::index_note(&dbs.cache, "inbox/Hoş geldin.md", "# Hoş geldin", made.timestamp_millis(), 10).unwrap();
+        let task = TaskInput { title: "Fatura öde".into(), details: None, date: Some("2026-10-09".into()), time: None, remind: Some(false) };
+        add_task_as(&dbs.pla, &task, "manual", made).unwrap();
+        assert!(!begun(before), "all of it is from the week after");
+        assert!(begun(first));
+        // what tells about the week counts, whenever it was written down
+        let sleep = crate::metrics::MetricInput {
+            kind: MetricKind::Sleep,
+            date: "2026-10-03".into(),
+            value: Some(7.0),
+            unit: None,
+            exercise: None,
+            sets: None,
+            reps: None,
+            confirmed: false,
+        };
+        crate::metrics::log_metric(&dbs.pla, &sleep, &crate::extraction::ValidationSettings::default(), made).unwrap();
+        assert!(begun(before));
+        assert!(!begun(before.previous()));
+        crate::index::index_note(&dbs.cache, "daily/2026/2026-09-23.md", "Eski günlük", made.timestamp_millis(), 10).unwrap();
+        assert!(begun(before.previous()), "an imported old daily note");
     }
 
     #[test]

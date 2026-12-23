@@ -179,6 +179,17 @@ mod tests {
     }
 
     #[test]
+    fn a_note_moved_to_the_vaults_own_trash_is_gone_and_not_a_new_note() {
+        // user test finding Y2
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        std::fs::write(vault.root.join("notes/eski.md"), "x").unwrap();
+        let at = pla_core::fileops::move_to_vault_trash(&vault, "notes/eski.md", chrono::Local::now().fixed_offset()).unwrap();
+        let c = classify(&vault, &[vault.root.join("notes/eski.md"), at.clone(), at.parent().unwrap().to_owned()], &SelfWrites::new());
+        assert_eq!((c.vanished, c.notes, c.rescan), (vec!["notes/eski.md".to_owned()], vec![], false));
+    }
+
+    #[test]
     fn deleted_and_renamed_notes_are_both_queued() {
         let tmp = tempfile::tempdir().unwrap();
         let vault = open_vault(tmp.path()).unwrap();

@@ -6,7 +6,7 @@
 
   // SRS error table (M6 translations): what went wrong in the user's language, and the technical
   // text only behind "Copy details", to paste into a report.
-  let { error }: { error: string | Failure } = $props();
+  let { error, onClose }: { error: string | Failure; onClose?: () => void } = $props();
 
   const text = $derived(typeof error === "string" ? error : error.text);
   const details = $derived(typeof error === "string" ? "" : error.details);
@@ -23,7 +23,7 @@
   }
 </script>
 
-<Banner kind="danger" icon={CircleAlert} role="alert">
+<Banner kind="danger" icon={CircleAlert} role="alert" {onClose}>
   {text}
   {#snippet actions()}
     {#if details}<Button variant="quiet" onclick={() => void copy()}>{copied ? t("error.copied") : t("error.copyDetails")}</Button>{/if}

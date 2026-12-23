@@ -325,8 +325,8 @@ pub fn gate_runtime_state(state: &crate::runtime_policy::DeviceState) -> Result<
         crate::runtime::Work { queued, busy },
         std::time::Instant::now(),
     );
-    if progress.paused.is_some() {
-        interrupt_model_work();
+    if let Some(why) = progress.paused {
+        interrupt_model_work(why.for_the_log());
     }
     let text = crate::notify::strings().runtime_queued.replace("{n}", &progress.queued_notes.to_string());
     Ok(RuntimeAnswer { progress, text })
@@ -338,7 +338,12 @@ pub fn gate_runtime_stop(reason: &str) -> Result<(), String> {
     let permit = crate::permit::shared();
     crate::runtime::shared().lock().expect("runtime lock").stopped(&permit, why);
     if !permit.allows() {
-        interrupt_model_work(); // Stop means stop: not after the block being read (MOB-BG-003)
+        // Stop means stop: not after the block being read (MOB-BG-003)
+        interrupt_model_work(match why {
+            crate::runtime::StopReason::User => crate::runtime_policy::PauseReason::UserStopped.for_the_log(),
+            crate::runtime::StopReason::Timeout => "Android's time for background work is used up",
+            crate::runtime::StopReason::Done => "the background service ended",
+        });
     }
     Ok(())
 }
@@ -354,9 +359,9 @@ pub fn gate_trim_memory(level: i32) -> Result<(), String> {
 }
 
 /// The model's request in flight ends at its next token; the worker keeps the note queued.
-fn interrupt_model_work() {
+fn interrupt_model_work(why: &'static str) {
     if let Some(session) = session::shared().lock().expect("session lock").as_ref() {
-        session.worker.interrupt_run();
+        session.worker.interrupt_run(why);
     }
 }
 
@@ -370,8 +375,10 @@ mod jni_gates {
     use jni::JNIEnv;
 
     /// Without the window `setup` never ran: PLA's folders go to the app's data folder, exactly
-    /// where `setup` puts them (Tauri's `app_data_dir` is `Context.getDataDir()`).
+    /// where `setup` puts them (Tauri's `app_data_dir` is `Context.getDataDir()`). The session asks
+    /// Android about the storage access through this call's runtime (`mobile_storage::phone_now`).
     fn ensure_app_data(env: &mut JNIEnv, data_dir: &JString) {
+        crate::mobile_storage::remember_jvm(env);
         if std::env::var_os("APPDATA").is_some() {
             return;
         }

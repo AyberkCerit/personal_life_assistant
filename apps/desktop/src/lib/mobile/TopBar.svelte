@@ -38,7 +38,7 @@
 
 <style>
   .topbar {
-    flex: none; display: flex; align-items: center; gap: var(--space-1);
+    flex: none; display: flex; align-items: center; gap: var(--space-1); box-sizing: border-box; /* the inset is inside the height */
     padding: var(--safe-top) var(--space-1) 0 var(--space-1); min-height: calc(var(--size-touch) + var(--safe-top));
     background: var(--color-surface-panel); border-bottom: 1px solid var(--color-border);
   }

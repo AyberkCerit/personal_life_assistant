@@ -91,6 +91,6 @@
     transition: opacity var(--duration-fast) var(--ease-standard);
   }
   .splitter:hover::after, .splitter.dragging::after { opacity: 1; }
-  .splitter:focus-visible { outline: none; }
+  .splitter:focus-visible { outline: 2px solid var(--color-accent); outline-offset: -2px; }
   .splitter:focus-visible::after { opacity: 1; }
 </style>

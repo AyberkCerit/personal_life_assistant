@@ -1,8 +1,9 @@
 //! The scheduler thread (FR-SCH, FR-TSK-012…016): reminders on time, missed reminders after a
 //! start or a sleep, and the daily maintenance when the user is away and the PC is on mains power.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
@@ -78,6 +79,8 @@ pub enum SchedCommand {
     Done(String),
     Snooze(String),
     BackupNow,
+    /// A task was changed in the window: on the phone its notification may have to go, at once.
+    TasksEdited,
     Shutdown,
 }
 
@@ -144,10 +147,15 @@ pub struct Scheduler {
     /// Android: the phone's `AlarmManager` shows the reminders (MOB-NTF-007), this only tells it
     /// when they changed; the alarms it heard of last.
     alarm_manager: Option<Option<Vec<crate::headless::Alarm>>>,
+    /// Android: the reminders whose notification is on the screen, with their time (`withdraw_answered`).
+    on_screen: HashMap<String, String>,
     /// Android: when model work may run; `None` on the desktop.
     permit: Option<Arc<ModelPermit>>,
     /// When the last sync round ran (M5): at most one a minute (NFR-MOB-SYN-002).
     last_sync: Option<DateTime<FixedOffset>>,
+    /// The user chose "notes only" on this device (MOB-VLT-006): no reminders. The settings change it
+    /// live; the phone's alarms read the settings themselves (`headless::gate_take_due`).
+    notes_only: Arc<AtomicBool>,
 }
 
 /// How often the scheduler runs a sync round while PLA is open (NFR-MOB-SYN-002: a reminder
@@ -172,9 +180,16 @@ impl Scheduler {
             rolled: None,
             device: None,
             alarm_manager: None,
+            on_screen: HashMap::new(),
             permit: None,
             last_sync: None,
+            notes_only: Arc::default(),
         }
+    }
+
+    pub fn with_notes_only(mut self, notes_only: Arc<AtomicBool>) -> Self {
+        self.notes_only = notes_only;
+        self
     }
 
     /// The phone. Leaves showing reminders to its alarms: each tick only says when they changed
@@ -274,6 +289,7 @@ impl Scheduler {
         }
         // Before the reminders: one answered on another device is not shown, and the phone's alarm for it goes.
         self.sync(now);
+        self.withdraw_answered();
         if let Some(heard) = &mut self.alarm_manager {
             match crate::headless::upcoming(&self.conn, TimeDelta::hours(ALARM_HORIZON_HOURS), now) {
                 Ok(next) if heard.as_ref() != Some(&next) => {
@@ -283,7 +299,7 @@ impl Scheduler {
                 Ok(_) => {}
                 Err(e) => crate::applog::error(&format!("reading the next alarms failed: {e}")),
             }
-        } else if let Ok(due) = due_reminders(&self.conn, now) {
+        } else if let (false, Ok(due)) = (self.notes_only.load(Ordering::SeqCst), due_reminders(&self.conn, now)) {
             let late = local_minute(now - TimeDelta::minutes(LATE_AFTER_MINUTES));
             // Marked before anyone hears of it: the banner asks for the list as soon as the event comes.
             let shown: Vec<DueReminder> = due.into_iter().filter(|r| mark_notified(&self.conn, &r.task_id, &r.notify_at, now).is_ok()).collect();
@@ -308,6 +324,26 @@ impl Scheduler {
         }
         self.daily_model_work(now);
         self.weekly_report(now);
+    }
+
+    /// The phone's receiver shows a reminder and takes it away when it is answered there. One answered
+    /// anywhere else (the task list, the assistant, another device) is taken away here: completed,
+    /// deleted, moved or closed in the banner, it is no longer `unanswered` (user test finding O13).
+    /// The last one of a minute takes the group's own notification along (`AlarmPlan.groupOf`).
+    fn withdraw_answered(&mut self) {
+        if self.alarm_manager.is_none() {
+            return;
+        }
+        let Ok(now) = unanswered(&self.conn) else { return };
+        let now: HashMap<String, String> = now.into_iter().map(|r| (r.task_id, r.notify_at)).collect();
+        let gone: HashMap<&String, &String> = self.on_screen.iter().filter(|(id, _)| !now.contains_key(*id)).collect();
+        let groups: HashSet<&String> = gone.values().copied().filter(|at| !now.values().any(|other| other == *at)).collect();
+        let names: Vec<String> = gone.keys().map(|id| id.to_string()).chain(groups.iter().map(|at| format!("pla-reminders-{at}"))).collect();
+        if names.is_empty() || self.notifier.withdraw(&names) {
+            self.on_screen = now;
+        } else {
+            self.on_screen.extend(now);
+        }
     }
 
     /// A sync round (M5) when sync is on and a minute passed since the last one.
@@ -354,6 +390,10 @@ impl Scheduler {
             SchedCommand::Snooze(id) => snooze(&self.conn, &id, now).is_ok(),
             SchedCommand::BackupNow => {
                 self.run_maintenance(now);
+                false
+            }
+            SchedCommand::TasksEdited => {
+                self.withdraw_answered();
                 false
             }
             SchedCommand::Shutdown => false,
@@ -438,6 +478,10 @@ mod tests {
         }
         fn alarms_changed(&self, alarms: &[crate::headless::Alarm]) {
             self.0.lock().unwrap().push(format!("alarms {}", alarms.len()));
+        }
+        fn withdraw(&self, names: &[String]) -> bool {
+            self.0.lock().unwrap().push(format!("withdraw {}", names.join(" ")));
+            true
         }
     }
 
@@ -734,6 +778,19 @@ mod tests {
     }
 
     #[test]
+    fn notes_only_shows_no_reminder_until_it_is_lifted() {
+        // MOB-VLT-006 on a computer (user test finding B-09)
+        let mut r = rig("2026-10-06T08:59:00+03:00");
+        r.remind("İlaç", "2026-10-06", "09:00");
+        r.sched.notes_only.store(true, Ordering::SeqCst);
+        r.walk("2026-10-06T09:02:00+03:00");
+        assert_eq!(r.seen(), Vec::<String>::new());
+        r.sched.notes_only.store(false, Ordering::SeqCst);
+        r.walk("2026-10-06T09:02:30+03:00");
+        assert_eq!(r.seen(), ["reminder İlaç"]);
+    }
+
+    #[test]
     fn android_scheduler_leaves_reminders_to_the_alarms() {
         // MOB-NTF-007: on the phone AlarmManager shows them; the scheduler marks nothing shown
         let mut r = phone_rig("2026-10-06T08:59:00+03:00");
@@ -743,6 +800,71 @@ mod tests {
         assert!(!seen.iter().any(|s| s.starts_with("reminder") || s.starts_with("missed")), "{seen:?}");
         let shown: Option<String> = r.sched.conn.query_row("SELECT notified_at FROM task WHERE task_id = ?1", [&id], |row| row.get(0)).unwrap();
         assert_eq!(shown, None, "the alarm's receiver marks it when it shows it");
+    }
+
+    #[test]
+    fn a_reminder_answered_in_the_app_leaves_the_phones_screen() {
+        // user test finding O13; the alarm's receiver showed them (`headless::take_due`)
+        let mut r = phone_rig("2026-10-06T08:59:00+03:00");
+        let input = |title: &str, time: &str| TaskInput {
+            title: title.into(),
+            date: Some("2026-10-06".into()),
+            time: Some(time.into()),
+            remind: Some(true),
+            ..Default::default()
+        };
+        let [done, moved, deleted, stays] = ["İlaç", "Su", "Çöp", "Fatura"].map(|t| r.remind(t, "2026-10-06", "09:00"));
+        let alone = r.remind("Ekmek", "2026-10-06", "09:05");
+        let now = at("2026-10-06T09:06:00+03:00");
+        crate::headless::take_due(&mut r.sched.conn, now).unwrap();
+        r.at("2026-10-06T09:06:00+03:00");
+        let withdrawn = |r: &Rig| -> Vec<String> { r.seen().into_iter().filter(|s| s.starts_with("withdraw")).collect() };
+        assert!(withdrawn(&r).is_empty(), "nothing was answered yet");
+
+        pla_core::tasks::set_done(&r.sched.conn, &done, true, now).unwrap();
+        r.sched.handle(SchedCommand::TasksEdited);
+        assert_eq!(withdrawn(&r), [format!("withdraw {done}")], "at once, not on the next tick");
+        pla_core::tasks::edit_task(&r.sched.conn, &moved, &input("Su", "18:00"), now).unwrap();
+        r.at("2026-10-06T09:06:30+03:00");
+        assert_eq!(withdrawn(&r), [format!("withdraw {moved}")]);
+        pla_core::tasks::delete_task(&r.sched.conn, &deleted, now).unwrap();
+        r.at("2026-10-06T09:07:00+03:00");
+        assert_eq!(withdrawn(&r), [format!("withdraw {deleted}")], "the group stays for the fourth one");
+        pla_core::tasks::set_done(&r.sched.conn, &alone, true, now).unwrap();
+        r.at("2026-10-06T09:07:30+03:00");
+        assert_eq!(withdrawn(&r), [format!("withdraw {alone} pla-reminders-2026-10-06T09:05")], "the last of its minute");
+        r.at("2026-10-06T09:08:00+03:00");
+        assert!(withdrawn(&r).is_empty(), "once each");
+        assert_eq!(unanswered(&r.sched.conn).unwrap().iter().map(|u| &u.task_id).collect::<Vec<_>>(), [&stays]);
+    }
+
+    #[test]
+    fn a_notification_nobody_could_take_away_is_asked_for_again() {
+        /// No window yet: the first two asks fail.
+        #[derive(Clone, Default)]
+        struct NoWindow(Arc<Mutex<Vec<Vec<String>>>>);
+        impl Notifier for NoWindow {
+            fn reminder(&self, _: &DueReminder) {}
+            fn missed(&self, _: &[DueReminder]) {}
+            fn problem(&self, _: &str) {}
+            fn tasks_changed(&self) {}
+            fn withdraw(&self, names: &[String]) -> bool {
+                let mut asked = self.0.lock().unwrap();
+                asked.push(names.to_vec());
+                asked.len() > 2
+            }
+        }
+        let mut r = phone_rig("2026-10-06T08:59:00+03:00");
+        let notifier = NoWindow::default();
+        r.sched.notifier = Box::new(notifier.clone());
+        let id = r.remind("İlaç", "2026-10-06", "09:00");
+        crate::headless::take_due(&mut r.sched.conn, at("2026-10-06T09:00:00+03:00")).unwrap();
+        r.at("2026-10-06T09:00:00+03:00");
+        pla_core::tasks::set_done(&r.sched.conn, &id, true, at("2026-10-06T09:01:00+03:00")).unwrap();
+        r.walk("2026-10-06T09:04:00+03:00");
+        let asked = notifier.0.lock().unwrap();
+        assert_eq!(asked.len(), 3, "until it worked: {asked:?}");
+        assert!(asked.iter().all(|names| names.contains(&id)));
     }
 
     #[test]
