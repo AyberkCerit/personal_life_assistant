@@ -308,14 +308,18 @@ fn write_instruction(lang: &str, calls: &[ToolRecord], persona: &Persona) -> Str
     let refused =
         calls.iter().filter(|c| !c.ok && WRITES.contains(&c.tool.as_str())).map(|c| c.tool.as_str()).find(|t| !calls.iter().any(|c| c.ok && c.tool == *t));
     let unchanged = refused.map(|t| format!(" Your {t} call failed, so it was not done: do not say it was.")).unwrap_or_default();
-    // the voice again where a small model reads last; "sen" is how it speaks anyway
+    // the voice again where a small model reads last. "sen" is said too: without it 39 of 100 Turkish
+    // answers spoke as "siz" ("göreviniz var", user test 2026-12-23, B-15), with it 3
     let mut voice = String::new();
     if !persona.address.is_empty() {
         // "when you address me" let a one-line answer leave it out (persona-v1: 2 of 13)
         voice.push_str(&format!(" In your answer, call me \"{}\" once.", persona.address));
     }
-    if lang == "tr" && persona.formality == Formality::Formal {
-        voice.push_str(" Speak to me as \"siz\", never as \"sen\".");
+    if lang == "tr" {
+        voice.push_str(match persona.formality {
+            Formality::Formal => " Speak to me as \"siz\", never as \"sen\".",
+            Formality::Informal => " Speak to me as \"sen\", never as \"siz\".",
+        });
     }
     format!("Now write your answer to my last message.{offered}{unchanged} Write it in {}.{voice}", super::lang::name(lang))
 }
@@ -1669,7 +1673,12 @@ mod tests {
         // the voice again in the very last instruction, where a small model reads last
         let last = model.bodies.last().unwrap()["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
         assert!(last.contains("call me \"Ayberk Bey\"") && last.contains("as \"siz\""), "{last}");
-        assert!(!write_instruction("en", &[], &persona).contains("siz"), "no sen/siz in English");
+        // B-15: "sen" is said as well, only for a Turkish answer
+        assert!(write_instruction("tr", &[], &Persona::default()).ends_with("Speak to me as \"sen\", never as \"siz\"."));
+        assert!(
+            !write_instruction("en", &[], &persona).contains("siz") && !write_instruction("en", &[], &Persona::default()).contains("sen"),
+            "no sen/siz in English"
+        );
         assert!(!write_instruction("tr", &[], &Persona::default()).contains("call me"));
     }
 
@@ -2016,7 +2025,7 @@ Deniz:
         )
         .unwrap();
         let last = model.bodies[1]["messages"].as_array().unwrap().last().unwrap()["content"].as_str().unwrap().to_owned();
-        assert!(last.ends_with("Write it in Turkish."), "{last}");
+        assert!(last.contains("Write it in Turkish."), "{last}");
         let offer = ToolRecord { tool: "suggest_note".into(), args: json!({}), ok: true, result: json!({}), error: None, undo: None };
         assert!(write_instruction("tr", std::slice::from_ref(&offer), &Persona::default()).contains("press the \"Kaydet\" button"));
         assert!(write_instruction("en", &[offer], &Persona::default()).contains("press the \"Save\" button"));

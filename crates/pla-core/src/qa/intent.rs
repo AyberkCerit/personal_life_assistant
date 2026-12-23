@@ -1,6 +1,7 @@
-//! What a message asks for and what an answer claims, read from the words alone: the checks around
-//! the small model that keep it from doing or saying what nobody asked (user test 2026-12-23). They are narrow on purpose, in
-//! Turkish and English: when a sentence is not clearly one of these, the model decides as before.
+//! What a message asks for and what an answer claims, read from the words alone, in Turkish and
+//! English: the checks around the small model that keep it from doing what nobody asked and from
+//! saying what it did not do (user test 2026-12-23). They are narrow on purpose: when a sentence is
+//! not clearly one of these, the model decides as before.
 
 use chrono::{Datelike, Duration, NaiveDate};
 
@@ -152,11 +153,12 @@ pub(super) fn asks_to_see(text: &str) -> bool {
         "soyle",
         "soyler",
     ];
-    const SEE_EN: [&str; 9] = ["show", "list", "tell", "give", "find", "summarize", "summarise", "describe", "explain"];
+    const SEE_EN: [&str; 7] = ["show", "list", "find", "summarize", "summarise", "describe", "explain"];
     clauses(text).iter().any(|c| {
         (0..c.len()).any(|i| {
             // "Sunumu anlat görevini tamamladım": a task's title
-            one_of(&c[i], &SEE) && c.get(i + 1).is_none_or(|w| !is_item(w)) || one_of(&c[i], &SEE_EN) && asked_in_english(c, i, true)
+            let me = one_of(&c[i], &["tell", "give"]) && c.get(i + 1).is_some_and(|w| w == "me");
+            one_of(&c[i], &SEE) && c.get(i + 1).is_none_or(|w| !is_item(w)) || (me || one_of(&c[i], &SEE_EN)) && asked_in_english(c, i, true)
         })
     })
 }
@@ -168,15 +170,20 @@ pub(super) fn asks_to_see(text: &str) -> bool {
 pub(super) fn asks_to_delete(text: &str) -> bool {
     const THEM: [&str; 9] = ["hepsini", "tumunu", "tamamini", "bunu", "onu", "sunu", "bunlari", "onlari", "sunlari"];
     const THEM_EN: [&str; 9] = ["it", "them", "all", "everything", "both", "that", "this", "these", "those"];
-    let object = |c: &[String]| c.iter().any(|w| is_item(w) || one_of(w, &THEM));
+    let object = |c: &[String]| (0..c.len()).any(|i| is_item(&c[i]) || one_of(&c[i], &THEM) && !of_something_else(c, i));
     !asks_to_keep(text)
         && clauses(text).iter().any(|c| {
             (0..c.len()).any(|i| {
                 let turkish = DELETE.iter().any(|v| v.asked(c, i)) || i > 0 && c[i - 1] == "iptal" && DO.asked(c, i);
                 let english = one_of(&c[i], &["delete", "remove", "clear", "cancel", "erase"]) && asked_in_english(c, i, true);
                 let after = &c[i + 1..];
-                // "clear that up" is about something else
-                let them = after.first().is_some_and(|w| one_of(w, &THEM_EN)) && after.get(1).is_none_or(|w| w != "up");
+                // "cancel that subscription" and "clear that up" are about something else
+                let them = match after {
+                    [w] => one_of(w, &THEM_EN),
+                    [w, next] | [w, next, ..] if one_of(next, &["please", "now", "too", "from", "for"]) => one_of(w, &THEM_EN),
+                    [w, of, them, ..] => one_of(w, &["all", "both"]) && of == "of" && one_of(them, &THEM_EN),
+                    _ => false,
+                };
                 turkish && (object(&c[..i]) || object(after)) || english && (after.iter().any(|w| is_item(w)) || them)
             })
         })
@@ -207,6 +214,16 @@ pub(super) fn is_finished(w: &str) -> bool {
     one_of(w, COMPLETE[0].now) || one_of(w, &FINISHED) || one_of(w, &FINISHED_EN)
 }
 
+/// Whether the pronoun at `i` is of a thing PLA does not keep: "fotoğrafların hepsini". "görevlerin
+/// hepsini" and "bunların hepsini" are not, nor is "bugün hepsini".
+fn of_something_else(c: &[String], i: usize) -> bool {
+    i.checked_sub(1).is_some_and(|p| {
+        let owner = c[p].as_str();
+        let genitive = owner.ends_with("in") || owner.ends_with("un");
+        genitive && !is_item(owner) && !one_of(owner, &["bugun", "dun", "yarin", "bunlarin", "onlarin", "sunlarin", "islerin", "islerimin"])
+    })
+}
+
 /// Whether a clause speaks of all tasks at once: "hepsini", "bütün görevlerimi", "her şeyi", "all my
 /// tasks", "everything". "ödevlerin hepsini" is all of something else.
 fn whole(c: &[String]) -> bool {
@@ -215,11 +232,7 @@ fn whole(c: &[String]) -> bool {
         ["gorev", "hatirlatici", "task", "reminder", "todo"].iter().any(|s| w.starts_with(s)) || one_of(w, &["isler", "isleri", "islerim", "islerimi"])
     };
     c.iter().enumerate().any(|(i, w)| match w.as_str() {
-        "hepsini" | "hepsi" | "tumunu" | "tumu" | "tamamini" => i.checked_sub(1).is_none_or(|p| {
-            let owner = c[p].as_str();
-            let genitive = (owner.ends_with("in") || owner.ends_with("un")) && !one_of(owner, &["bugun", "dun", "yarin"]);
-            !genitive || task(owner) || one_of(owner, &["bunlarin", "onlarin", "sunlarin", "islerin", "islerimin"])
-        }),
+        "hepsini" | "hepsi" | "tumunu" | "tumu" | "tamamini" => !of_something_else(c, i),
         "butun" | "tum" => near(i, 3, &task),
         "her" => near(i, 1, &|w| task(w) || w.starts_with("sey")),
         "herseyi" | "everything" => true,
@@ -537,7 +550,7 @@ fn periods(w: &[String]) -> Vec<(usize, usize, Period)> {
             let (next, then) = (at(i + 1), at(i + 2));
             let week = next.starts_with("hafta") && !next.starts_with("haftalik") && !then.starts_with("sonu");
             let month = one_of(next, &["ay", "ayki", "ayin", "ayda", "aya"]);
-            let past = |i: usize| i.checked_sub(1).is_some_and(|p| one_of(at(p), &["the", "past"]));
+            let the_last = i > 0 && one_of(at(i - 1), &["the", "past"]);
             match at(i) {
                 "dun" | "dunku" | "yesterday" if !next.starts_with("gece") && next != "night" => Some((i, 1, Period::Yesterday)),
                 "bugun" | "bugunku" | "today" => Some((i, 1, Period::Today)),
@@ -547,8 +560,8 @@ fn periods(w: &[String]) -> Vec<(usize, usize, Period)> {
                 "gecen" | "gectigimiz" if month => Some((i, 2, Period::LastMonth)),
                 "this" if next == "week" => Some((i, 2, Period::ThisWeek)),
                 "this" if next == "month" => Some((i, 2, Period::ThisMonth)),
-                "last" if next == "week" && !past(i) => Some((i, 2, Period::LastWeek)),
-                "last" if next == "month" && !past(i) => Some((i, 2, Period::LastMonth)),
+                "last" if next == "week" && !the_last => Some((i, 2, Period::LastWeek)),
+                "last" if next == "month" && !the_last => Some((i, 2, Period::LastMonth)),
                 _ => None,
             }
         })
@@ -601,6 +614,8 @@ mod tests {
             "I want you to remove every task",
             "clear my task list",
             "ok, delete them",
+            "delete all of them",
+            "görevlerin hepsini sil",
             "cancel it",
         ] {
             assert!(asks_to_delete(q), "{q}");
@@ -637,6 +652,9 @@ mod tests {
             "yarın odamı temizle",
             "görevlerimi planla ve odamı temizle",
             "cancel my gym membership",
+            "cancel that subscription",
+            "remove all photos from my phone",
+            "fotoğrafların hepsini sil",
             "can you clear that up for me",
             "bugün hangi görevlerim var?",
             "merhaba",
@@ -651,7 +669,14 @@ mod tests {
         {
             assert!(asks_to_see(q), "{q}");
         }
-        for q in ["Sunumu anlat görevini tamamladım", "raporu gösterdim", "my list is done", "I found the keys", "görevi tamamla"] {
+        for q in [
+            "Sunumu anlat görevini tamamladım",
+            "raporu gösterdim",
+            "my list is done",
+            "I found the keys",
+            "görevi tamamla",
+            "tell Ali about the meeting tomorrow",
+        ] {
             assert!(!asks_to_see(q), "{q}");
         }
     }
