@@ -21,6 +21,7 @@
   import MobileWizard from "./lib/mobile/MobileWizard.svelte";
   import RecoveredBanner from "./lib/RecoveredBanner.svelte";
   import { captureSteps, newNoteTitle } from "./lib/captures";
+  import ModelBanner from "./lib/ModelBanner.svelte";
   import StorageLost from "./lib/mobile/StorageLost.svelte";
   import OtherDeviceBanner from "./lib/OtherDeviceBanner.svelte";
   import { otherDeviceWarning } from "./lib/otherDevices.svelte";
@@ -120,7 +121,7 @@
   // Task 3.12: the assistant tab, on a class A phone once the model is installed (mobileShell.ts)
   let assistantEnabled = $state(false);
   let modelMissing = $state(true);
-  let modelState = $state<WorkerStatus["model"]>("off");
+  let worker = $state<WorkerStatus>({ queued: 0, model: "off", busy: false, last_error: null, added: 0, paused: false });
   let assistantName = $state("");
   let aiPaused = $state(false);
   const tabs = $derived(tabsFor(assistantEnabled));
@@ -685,8 +686,8 @@
     const unModel = api.onModelChanged(() => void readAssistant());
     const unRemoved = api.onModelRemoved(() => void readAssistant());
     const unPaused = api.onPausedChanged((p) => (aiPaused = p));
-    const unStatus = api.onStatus((s) => (modelState = s.model));
-    void api.workerStatus().then((s) => ((aiPaused = s.paused), (modelState = s.model))).catch(() => {});
+    const unStatus = api.onStatus((s) => (worker = s));
+    void api.workerStatus().then((s) => ((aiPaused = s.paused), (worker = s))).catch(() => {});
     return () => {
       window.removeEventListener("popstate", onPop);
       void listenForBack(false);
@@ -749,6 +750,7 @@
       {#if recovered}<RecoveredBanner onClose={() => (recovered = false)} />{/if}
       {#if error}<ErrorBanner {error} onClose={() => (error = null)} />{/if}
       <OtherDeviceBanner warning={otherDevices} />
+      <ModelBanner {worker} phone />
       {#if alarmCard}<AlarmPermission ask={alarmCard} busy={answeringAlarm} onAllow={() => void answerAlarm(true)} onLater={() => void answerAlarm(false)} />{/if}
       {#if vaultInAppData}<Banner kind="warning" icon={CircleAlert} role="alert">{t("vault.inAppData")}</Banner>{/if}
       {#if storageMode === "app"}<Banner kind="warning" icon={CircleAlert}>{t("mobile.appStorage.banner")}</Banner>{/if}
@@ -818,7 +820,7 @@
             <AssistantPanel
               {modelMissing}
               paused={aiPaused}
-              modelStarting={modelState === "starting"}
+              modelStarting={worker.model === "starting"}
               {assistantName}
               onOpenNote={(p) => void openNote(p)}
               onOpenLink={(target) => void openCited(target)}

@@ -299,9 +299,10 @@ impl Stops {
     }
 }
 
-/// The status bar's message for a model that failed (FR-I18N-002): `model`, its text to copy.
-fn model_failure(reason: String) -> String {
-    UserError::new("model", "").because(reason).into()
+/// The status bar's message for a model that failed (FR-I18N-002): why it could not start, or
+/// `model` with its text to copy.
+fn model_failure(told: &Told, reason: String) -> String {
+    told.start_error().unwrap_or_else(|| UserError::new("model", "").because(reason).into())
 }
 
 /// How one day's summary went.
@@ -359,6 +360,8 @@ pub enum ModelState {
     /// llama-server is reading the model file (user test finding B-20).
     Starting,
     Running,
+    /// It could not start, the second try included (FR-MDL-014): the page offers another file.
+    Failed,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -404,30 +407,54 @@ type Notify = Box<dyn Fn(&WorkerStatus) + Send>;
 /// worker it says that its server starts, and how that went (user test finding B-20). So the model's
 /// state is kept here, and what the worker sends takes it from here.
 #[derive(Clone)]
-struct Told(Arc<Mutex<(Notify, WorkerStatus)>>);
+struct Told(Arc<Mutex<LastWord>>);
+
+struct LastWord {
+    notify: Notify,
+    status: WorkerStatus,
+    /// Why the model's server could not start, as the page reads it; until one starts or another
+    /// model comes (FR-MDL-014).
+    start_error: Option<String>,
+}
 
 impl Told {
-    fn send(&self, status: &WorkerStatus) {
-        let (notify, last) = &mut *self.0.lock().expect("told lock");
-        *last = WorkerStatus { model: last.model, ..status.clone() };
-        notify(last);
+    fn new(notify: Notify, status: WorkerStatus) -> Self {
+        Self(Arc::new(Mutex::new(LastWord { notify, status, start_error: None })))
     }
 
-    /// The model's state between requests, told with the next `send`.
-    fn settle(&self, model: ModelState) {
-        self.0.lock().expect("told lock").1.model = model;
+    fn send(&self, status: &WorkerStatus) {
+        let last = &mut *self.0.lock().expect("told lock");
+        last.status = WorkerStatus { model: last.status.model, ..status.clone() };
+        (last.notify)(&last.status);
+    }
+
+    /// The model's state between requests, told with the next `send`: `Off` is `Failed` while the
+    /// last start failed.
+    fn settle(&self, model: ModelState) -> ModelState {
+        let last = &mut *self.0.lock().expect("told lock");
+        last.status.model = if model == ModelState::Off && last.start_error.is_some() { ModelState::Failed } else { model };
+        last.status.model
+    }
+
+    fn start_error(&self) -> Option<String> {
+        self.0.lock().expect("told lock").start_error.clone()
+    }
+
+    /// Another model, or none: how the last one started says nothing about it.
+    fn forget_start(&self) {
+        self.0.lock().expect("told lock").start_error = None;
     }
 
     fn start_listener(&self) -> pla_core::llm::OnStart {
         let told = self.clone();
         Box::new(move |step| {
-            let (notify, last) = &mut *told.0.lock().expect("told lock");
-            last.model = match step {
-                ServerStart::Starting => ModelState::Starting,
-                ServerStart::Running => ModelState::Running,
-                ServerStart::Failed(_) => ModelState::Off,
+            let last = &mut *told.0.lock().expect("told lock");
+            (last.status.model, last.start_error) = match step {
+                ServerStart::Starting => (ModelState::Starting, None),
+                ServerStart::Running => (ModelState::Running, None),
+                ServerStart::Failed(e) => (ModelState::Failed, Some(ue(e))),
             };
-            notify(last);
+            (last.notify)(&last.status);
         })
     }
 }
@@ -509,7 +536,7 @@ impl Worker {
         let reader = conn.path().and_then(|p| Connection::open(p).ok());
         let interrupt = Arc::new(AtomicBool::new(false));
         let status = WorkerStatus { queued: 0, model, busy: false, last_error: None, added: 0, paused: false };
-        let told = Told(Arc::new(Mutex::new((notify, status.clone()))));
+        let told = Told::new(notify, status.clone());
         if let Some(x) = extractor.as_mut() {
             x.set_interrupt(Arc::clone(&interrupt));
             x.set_start_listener(told.start_listener());
@@ -695,6 +722,7 @@ impl Worker {
                     let mut extractor = (self.make_extractor)(cfg);
                     extractor.set_interrupt(Arc::clone(&self.interrupt));
                     extractor.set_start_listener(self.told.start_listener());
+                    self.told.forget_start();
                     self.extractor = Some(extractor);
                     self.status.model = self.model_state();
                     self.status.last_error = None;
@@ -702,6 +730,7 @@ impl Worker {
                 }
                 Ok(Command::DropModel(done)) => {
                     self.extractor = None; // dropping the host ends llama-server
+                    self.told.forget_start();
                     self.stops.dropping.store(false, Ordering::SeqCst);
                     self.status.model = self.model_state();
                     self.status.last_error = None; // the interrupted run's "being removed" is no error
@@ -898,7 +927,7 @@ impl Worker {
             self.status.added = live.added;
             match result {
                 // pla-core hands the model's failure over as text: the code says what, the text is copied
-                Ok(report) => self.status.last_error = report.model_error.map(model_failure),
+                Ok(report) => self.status.last_error = report.model_error.map(|reason| model_failure(&self.told, reason)),
                 Err(e) => {
                     self.status.last_error = Some(ue(e));
                     self.taken.clear(); // perhaps not queued: their commands do it
@@ -1016,8 +1045,9 @@ impl Worker {
         } else if let (true, Some(reason)) = (first_failure, model_error.clone()) {
             // a model that fails once is asked again later; the second time the numbers come alone
             // (final review I2), so a passing hiccup never leaves a report without its points
-            self.status.last_error = Some(model_failure(reason.clone()));
-            fail(&self.conn, model_failure(reason))
+            let reason = model_failure(&self.told, reason);
+            self.status.last_error = Some(reason.clone());
+            fail(&self.conn, reason)
         } else {
             match report::week_stats(&self.conn, week) {
                 Err(e) => fail(&self.conn, ue(e)),
@@ -1429,13 +1459,11 @@ impl Worker {
     }
 
     fn model_state(&self) -> ModelState {
-        let model = match &self.extractor {
+        self.told.settle(match &self.extractor {
             None => ModelState::NotInstalled,
             Some(x) if x.is_running() => ModelState::Running,
             Some(_) => ModelState::Off,
-        };
-        self.told.settle(model);
-        model
+        })
     }
 
     fn publish(&self) {
@@ -2098,6 +2126,21 @@ mod tests {
         fn set_start_listener(&mut self, listener: pla_core::llm::OnStart) {
             self.listener = Some(listener);
         }
+    }
+
+    #[test]
+    fn a_model_that_cannot_start_is_a_state_with_its_reason() {
+        // FR-MDL-014, user test finding O6: a broken file left the note waiting and only the log knew
+        let (_tmp, handle, statuses, _data) = setup(Some(Box::new(Starts { works: false, up: false, listener: None })));
+        let s = wait_for(&statuses, |s| s.model == ModelState::Failed && !s.busy);
+        assert!(s.last_error.as_deref().is_some_and(|e| e.starts_with("model_start|")), "{s:?}");
+        assert_eq!(s.queued, 1, "the note waits for a model that works");
+        // looking again changes nothing: only a start that works or another model does
+        handle.send(Command::Pause(true));
+        assert_eq!(wait_for(&statuses, |s| s.paused).model, ModelState::Failed);
+        handle.send(Command::DropModel(mpsc::channel().0));
+        wait_for(&statuses, |s| s.model == ModelState::NotInstalled && s.last_error.is_none());
+        handle.shutdown();
     }
 
     #[test]

@@ -52,7 +52,7 @@ export interface StartupInfo {
 }
 export interface WorkerStatus {
   queued: number;
-  model: "not_installed" | "off" | "starting" | "running";
+  model: "not_installed" | "off" | "starting" | "running" | "failed";
   busy: boolean;
   last_error: string | null;
   added: number;

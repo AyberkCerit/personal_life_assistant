@@ -1,4 +1,4 @@
-import type { Failure, Progress } from "./api";
+import type { Failure, Progress, WorkerStatus } from "./api";
 import { fill, langOf, t, tIn, type Key } from "./i18n";
 
 const GB = 1024 ** 3;
@@ -36,4 +36,21 @@ export function downloadFailureText(failure: Failure, lang: string): string {
 /** i18n key for a download failure kind (IR-UI-006 texts live in i18n.ts). */
 export function failureKey(kind: string): `model.error.${string}` {
   return `model.error.${KINDS.includes(kind) ? kind : "io"}`;
+}
+
+/** Whether the model counts as unable to start. PLA tries again with each new note; the notice stays
+ *  meanwhile instead of coming and going. */
+export function startFailed(before: boolean, model: WorkerStatus["model"]): boolean {
+  return model === "failed" || (before && model === "starting");
+}
+
+/**
+ * What the model notice says, and whether it offers a model: none is installed, or the installed one
+ * could not start (FR-MDL-014). `reason` is the worker's last error; with llama-server itself
+ * missing another model helps nothing, and that error's own text (`text: null`) says what does.
+ */
+export function modelNotice(installed: boolean, failed: boolean, reason: string | null): { text: Key | null; offer: boolean } | null {
+  if (failed && reason?.startsWith("model_server_missing|")) return { text: null, offer: false };
+  if (!installed) return { text: "model.banner", offer: true };
+  return failed ? { text: "model.failed", offer: true } : null;
 }

@@ -597,7 +597,7 @@
       {/if}
     </aside>
     <section class="main">
-      <ModelBanner queued={status.queued} forceOpen={showModel} onOpened={() => (showModel = false)} />
+      <ModelBanner worker={status} forceOpen={showModel} onOpened={() => (showModel = false)} />
       <MemoryBanner languageModel={status.model !== "not_installed"} />
       <ReminderBanner version={tasksVersion + panelEdits} onChanged={() => tasksVersion++} />
       {#if recovered}<RecoveredBanner onClose={() => (recovered = false)} />{/if}

@@ -210,6 +210,12 @@ impl From<VaultError> for UserError {
 
 impl From<LlmError> for UserError {
     fn from(e: LlmError) -> Self {
+        (&e).into()
+    }
+}
+
+impl From<&LlmError> for UserError {
+    fn from(e: &LlmError) -> Self {
         match e {
             LlmError::MissingBinary(p) => Self::new("model_server_missing", p.display().to_string()),
             LlmError::MissingModel(p) => Self::new("model_file_missing", p.display().to_string()),
