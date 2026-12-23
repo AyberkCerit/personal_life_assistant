@@ -17,7 +17,8 @@ const DEVICE_FILE: &str = "device.json";
 pub const HEARTBEAT_FRESH_DAYS: i64 = 30;
 /// What this PLA reads in the other devices' logs. An older PLA marks an entry for a table it does
 /// not know as applied and never reads it again, so such an entry is written only for a device whose
-/// level can read it. 2: `memory_inbox` (mobile M6). A heartbeat without a level is older than that.
+/// level can read it (known limit: `recall::inbox::READS_INBOX`). 2: `memory_inbox` (mobile M6). A
+/// heartbeat without a level is older than that.
 pub const SYNC_LEVEL: u32 = 2;
 /// Characters of the id in backup names.
 pub const SHORT_ID_LEN: usize = 8;

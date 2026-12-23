@@ -375,7 +375,7 @@ Bu desen yeni değil: **DecSync** (Syncthing üzerinden RSS/kişi/takvim senkron
 | `.pla/backup/pla-YYYY-MM-DD.db` | Günlük yedek | Ad cihaz kimliği içerir: `pla-<device>-YYYY-MM-DD.db` |
 | `reports/weekly/<hafta>.md` | Pazar günü üretilir | Raporu yalnız "rapor cihazı" yazar (ayar; varsayılan: masaüstü varsa masaüstü). Mobil v1'de telefon rapor yazmaz (§1.3) |
 | Bugünün günlük notu (`daily/…`) | `open_today` yoksa oluşturur | Boş şablonla oluşturma çakışmaz sayılır ama senkron aracı iki dosya görür. Kural: dosya yoksa oluşturmadan önce 2 s senkron gecikmesi beklenmez; çakışma kopyası (`*.sync-conflict*`) algılanırsa PLA iki içeriği birleştirmeyi önerir |
-| Hafıza dosyaları, asistan önerileri (`recall`, `qa/tools`) | Model vault'a yazar | Senkron açıkken PLA'nın ürettiği hafıza satırlarını yalnız **yazar cihaz** dosyaya yazar (MOB-SYN-011): son 30 günde görülmüş cihazlardan masaüstü telefondan önce gelir, eşitlikte küçük cihaz kimliği. Yazar olmayan cihaz konuşmadan öğrendiğini `memory_inbox` satırı olarak senkron günlüğüne koyar; yazar cihaz satırı dosyaya işler ve siler, silme öbür cihazlara gider (MOB-MEM-001). Yazar cihazın PLA'sı bu satırı okuyamayacak kadar eskiyse (kalp atışında `sync_level` < 2) konuşma turu cihazda bekler. Senkron kapatılınca cihaz kendi yazarıdır ve bekleyen satırları da işler |
+| Hafıza dosyaları, asistan önerileri (`recall`, `qa/tools`) | Model vault'a yazar | Senkron açıkken PLA'nın ürettiği hafıza satırlarını yalnız **yazar cihaz** dosyaya yazar (MOB-SYN-011): son 30 günde görülmüş cihazlardan masaüstü telefondan önce gelir, eşitlikte küçük cihaz kimliği. Yazar olmayan cihaz konuşmadan öğrendiğini `memory_inbox` satırı olarak senkron günlüğüne koyar; yazar cihaz satırı dosyaya işler ve siler, silme öbür cihazlara gider; aynı konuda sonra söylenen kazanır, geç kalan söz arşive gider (MOB-MEM-001). Yazar cihazın PLA'sı bu satırı okuyamayacak kadar eskiyse (kalp atışında `sync_level` < 2) konuşma turu cihazda bekler. Senkron kapatılınca cihaz kendi yazarıdır ve bekleyen satırları da işler |
 | `.pla/sync/<device>/…` | (yeni) | Her cihaz yalnız kendi klasörüne |
 | `.pla/devices/<device>.json` | (yeni, M1 masaüstü 0.2 ile) | Her cihaz yalnız kendi dosyasına |
 | Rutin görevleri (`pla.db`) | Her gün rastgele kimlikle üretilir | Deterministik kimlik (§9.4-2) |
@@ -556,7 +556,7 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 ### 12.10 Hafıza (MOB-MEM)
 | Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |
 |---|---|---|---|---|---|
-| MOB-MEM-001 | E | WHEN a device that is not the writer learns something from the conversation, the system shall hand it to the writer device through the sync log, and the writer shall add it to the memory files once. | Y | T | M6 |
+| MOB-MEM-001 | E | WHEN a device that is not the writer learns something from the conversation, the system shall hand it to the writer device through the sync log, and the writer shall add it to the memory files once; what the user said later on a topic shall win, whatever order the logs arrive in. | Y | T | M6 |
 
 ---
 

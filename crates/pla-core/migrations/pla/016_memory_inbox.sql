@@ -35,8 +35,10 @@ END;
 
 -- Answered turns whose memory step has not run yet, oldest first (by rowid). Only on this device,
 -- and without their text: that stays in qa_turn, so clearing the history clears it here too.
+-- queued_at is when the user said it (UTC); attempts counts the memory steps that failed.
 CREATE TABLE memory_turn (
   turn_id     TEXT PRIMARY KEY,
   previous_id TEXT,
-  queued_at   TEXT NOT NULL
+  queued_at   TEXT NOT NULL,
+  attempts    INTEGER NOT NULL DEFAULT 0
 );

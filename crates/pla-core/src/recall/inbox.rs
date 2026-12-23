@@ -4,17 +4,22 @@
 //! deletion travels back. The turns whose memory step has not run yet wait in `memory_turn`, which
 //! stays on its device.
 
-use chrono::{DateTime, FixedOffset, SecondsFormat, Utc};
+use chrono::{DateTime, FixedOffset, SecondsFormat, TimeDelta, Utc};
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::lang::Lang;
 use crate::vault::Vault;
 
-use super::apply::{apply, reconcile, rejected, Change, RecallError};
+use super::apply::{apply_said, reconcile, rejected, Change, RecallError};
 use super::extract::not_rejected;
 use super::format::{Entry, Kind};
 
 /// The `device::SYNC_LEVEL` from which a writer reads `memory_inbox`.
+///
+/// Known limit: only the writer's level is asked. A device with an older PLA that is not the writer
+/// also marks the row as applied; if it is updated and becomes the writer before the row was
+/// written, it never sees it. Turning sync off and on again on the device that proposed it sends
+/// the row once more (`sync::join::enable`).
 pub const READS_INBOX: u32 = 2;
 /// The most changes one proposal holds, and the most characters of each text in it. A proposal
 /// comes from a log, which anyone with the vault can write: one beyond these is not applied.
@@ -22,23 +27,46 @@ const MAX_CHANGES: usize = 20;
 const MAX_CHARS: usize = 300;
 /// Turns waiting to be remembered beyond this many: the oldest go (the model stayed off for long).
 pub const REMEMBER_BACKLOG: usize = 20;
+/// How often a turn's memory step is tried when it fails.
+const MAX_ATTEMPTS: i64 = 3;
 
 /// Hands `changes` to the writer device; returns the proposal's new id. Texts longer than a
-/// proposal may hold are cut, so the writer does not refuse the rest with them. A later proposal
-/// gets a later `created_at`, also within one millisecond or after the clock went back.
+/// proposal may hold are cut, so the writer does not refuse the rest with them. For words said just
+/// now; a queued turn goes with the time it was said (`propose_turn`).
 pub fn propose(conn: &Connection, changes: &[Change], now: DateTime<FixedOffset>) -> rusqlite::Result<String> {
+    crate::db::atomically(conn, "memory_propose", || {
+        let said_at = said_now(conn, now)?;
+        insert(conn, changes, said_at)
+    })
+}
+
+/// `created_at` is when the user said it: the writer lets what was said later win.
+fn insert(conn: &Connection, changes: &[Change], said_at: DateTime<FixedOffset>) -> rusqlite::Result<String> {
     let id = crate::util::new_id();
     let changes: Vec<Change> = changes.iter().take(MAX_CHANGES).map(cut).collect();
     let json = serde_json::to_string(&changes).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
-    let at = now.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true);
-    // One statement, so two connections of this device cannot read the same latest time.
-    conn.execute(
-        "INSERT INTO memory_inbox (proposal_id, changes_json, created_at)
-         SELECT ?1, ?2, CASE WHEN latest >= ?3 THEN COALESCE(strftime('%Y-%m-%dT%H:%M:%fZ', latest, '+0.001 seconds'), ?3) ELSE ?3 END
-         FROM (SELECT MAX(created_at) AS latest FROM memory_inbox WHERE created_at GLOB '????-??-??T??:??:??.???Z')",
-        params![id, json, at],
-    )?;
+    conn.execute("INSERT INTO memory_inbox (proposal_id, changes_json, created_at) VALUES (?1, ?2, ?3)", params![id, json, time_text(said_at)])?;
     Ok(id)
+}
+
+fn time_text(at: DateTime<FixedOffset>) -> String {
+    at.with_timezone(&Utc).to_rfc3339_opts(SecondsFormat::Millis, true)
+}
+
+/// The time of something said now: `now`, but always after what was said on this device before,
+/// also within one millisecond or when the clock was set back. A latest time more than a day ahead
+/// comes from a clock that was wrong then and is not followed.
+fn said_now(conn: &Connection, now: DateTime<FixedOffset>) -> rusqlite::Result<DateTime<FixedOffset>> {
+    // one statement, so two connections of this device cannot take the same time
+    let ms: i64 = conn.query_row(
+        "INSERT INTO sync_state (key, value) VALUES ('memory_said_ms', CAST(?1 AS TEXT))
+         ON CONFLICT (key) DO UPDATE SET value =
+           CAST(CASE WHEN CAST(value AS INTEGER) BETWEEN ?1 AND ?1 + ?2 THEN CAST(value AS INTEGER) + 1 ELSE ?1 END AS TEXT)
+         RETURNING CAST(value AS INTEGER)",
+        params![now.timestamp_millis(), TimeDelta::days(1).num_milliseconds()],
+        |r| r.get(0),
+    )?;
+    Ok(DateTime::from_timestamp_millis(ms).map_or(now, |t| t.with_timezone(now.offset())))
 }
 
 fn cut(change: &Change) -> Change {
@@ -59,12 +87,20 @@ fn cut_text(text: &str) -> String {
     head.rfind(char::is_whitespace).map_or(head, |space| &head[..space]).trim_end().to_owned()
 }
 
-/// The proposals that wait for the writer, the earliest first, by id.
-pub fn waiting(conn: &Connection) -> rusqlite::Result<Vec<(String, Vec<Change>)>> {
-    let mut found: Vec<(DateTime<FixedOffset>, String, Vec<Change>)> =
-        rows(conn)?.into_iter().filter_map(|(id, changes)| changes.map(|(at, changes)| (at, id, changes))).collect();
-    found.sort_by(|a, b| (a.0, &a.1).cmp(&(b.0, &b.1)));
-    Ok(found.into_iter().map(|(_, id, changes)| (id, changes)).collect())
+/// A proposal that waits for the writer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Waiting {
+    pub id: String,
+    /// When the user said it, by the clock of the device it was said on.
+    pub said_at: DateTime<FixedOffset>,
+    pub changes: Vec<Change>,
+}
+
+/// The proposals that wait for the writer, the earliest said first.
+pub fn waiting(conn: &Connection) -> rusqlite::Result<Vec<Waiting>> {
+    let mut found: Vec<Waiting> = rows(conn)?.into_iter().filter_map(|(id, read)| read.map(|(said_at, changes)| Waiting { id, said_at, changes })).collect();
+    found.sort_by(|a, b| (a.said_at, &a.id).cmp(&(b.said_at, &b.id)));
+    Ok(found)
 }
 
 /// The ids of the proposals that break the rules (`read`): `drain` deletes them unapplied.
@@ -102,7 +138,8 @@ pub fn is_empty(conn: &Connection) -> rusqlite::Result<bool> {
 }
 
 /// Writes the waiting proposals into the memory files, the earliest first, and deletes them; for
-/// the writer device only. Returns the lines written that are still active. A line the user deleted
+/// the writer device only. What was said later on a topic wins, also over a proposal that arrives
+/// after it (`apply_said`). Returns the lines written that are still active. A line the user deleted
 /// or turned down is not brought back. When a file cannot be written the proposals from there on
 /// stay for the next call; it is an error only when nothing was written before.
 ///
@@ -118,14 +155,18 @@ pub fn drain(vault: &Vault, conn: &Connection, now: DateTime<FixedOffset>, lang:
     }
     reconcile(vault, conn)?;
     let mut written: Vec<Entry> = Vec::new();
-    for (id, changes) in waiting {
-        // read again each time: an earlier proposal may have been a forget
-        let changes = not_rejected(changes, &rejected(conn));
-        let step = apply(vault, conn, &changes, now, lang, wrote).and_then(|lines| {
-            written.extend(lines);
+    for Waiting { id, said_at, changes } in waiting {
+        let step = || {
+            // A sync round runs beside this: another device may have written and deleted it meanwhile.
+            if !is_waiting(conn, &id)? {
+                return Ok(());
+            }
+            // read again each time: an earlier proposal may have been a forget
+            let changes = not_rejected(changes, &rejected(conn));
+            written.extend(apply_said(vault, conn, &changes, said_at, now, lang, wrote)?);
             Ok(delete(conn, &id)?)
-        });
-        match step {
+        };
+        match step() {
             Ok(()) => {}
             Err(e) if written.is_empty() => return Err(e),
             Err(_) => break, // what was written is still announced; the next call meets the error again
@@ -140,6 +181,10 @@ fn delete(conn: &Connection, id: &str) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM memory_inbox WHERE proposal_id = ?1", [id]).map(drop)
 }
 
+fn is_waiting(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS (SELECT 1 FROM memory_inbox WHERE proposal_id = ?1)", [id], |r| r.get(0))
+}
+
 fn is_active(conn: &Connection, id: &str) -> rusqlite::Result<bool> {
     conn.query_row("SELECT EXISTS (SELECT 1 FROM memory_entry WHERE id = ?1 AND state = 'active')", [id], |r| r.get(0))
 }
@@ -151,14 +196,18 @@ pub struct WaitingTurn {
     pub turn_id: String,
     pub message: String,
     pub previous: Option<String>,
+    /// When the user said it.
+    pub said_at: DateTime<FixedOffset>,
 }
 
-/// Queues a saved turn (`qa::save_turn`) for the memory step; beyond `REMEMBER_BACKLOG` the oldest go.
+/// Queues a saved turn (`qa::save_turn`), said `now`, for the memory step; beyond
+/// `REMEMBER_BACKLOG` the oldest go.
 pub fn queue_turn(conn: &Connection, turn_id: &str, previous_id: Option<&str>, now: DateTime<FixedOffset>) -> rusqlite::Result<()> {
     crate::db::atomically(conn, "memory_turn_queue", || {
+        let said_at = said_now(conn, now)?;
         conn.execute(
             "INSERT OR IGNORE INTO memory_turn (turn_id, previous_id, queued_at) VALUES (?1, ?2, ?3)",
-            params![turn_id, previous_id, now.to_rfc3339()],
+            params![turn_id, previous_id, time_text(said_at)],
         )?;
         conn.execute("DELETE FROM memory_turn WHERE rowid NOT IN (SELECT rowid FROM memory_turn ORDER BY rowid DESC LIMIT ?1)", [REMEMBER_BACKLOG as i64])?;
         Ok(())
@@ -172,10 +221,14 @@ pub fn next_turn(conn: &Connection) -> rusqlite::Result<Option<WaitingTurn>> {
         conn.execute(&format!("DELETE {gone}"), [])?;
     }
     conn.query_row(
-        "SELECT m.turn_id, q.question, p.question FROM memory_turn m JOIN qa_turn q ON q.turn_id = m.turn_id
+        "SELECT m.turn_id, q.question, p.question, m.queued_at FROM memory_turn m JOIN qa_turn q ON q.turn_id = m.turn_id
          LEFT JOIN qa_turn p ON p.turn_id = m.previous_id ORDER BY m.rowid LIMIT 1",
         [],
-        |r| Ok(WaitingTurn { turn_id: r.get(0)?, message: r.get(1)?, previous: r.get(2)? }),
+        |r| {
+            // written by `queue_turn`; an unreadable one counts as said before everything else
+            let said_at = DateTime::parse_from_rfc3339(&r.get::<_, String>(3)?).unwrap_or_default();
+            Ok(WaitingTurn { turn_id: r.get(0)?, message: r.get(1)?, previous: r.get(2)?, said_at })
+        },
     )
     .optional()
 }
@@ -185,12 +238,21 @@ pub fn turn_done(conn: &Connection, turn_id: &str) -> rusqlite::Result<()> {
     conn.execute("DELETE FROM memory_turn WHERE turn_id = ?1", [turn_id]).map(drop)
 }
 
-/// Proposes what was learned from `turn_id` and ends its memory step, as one: a crash leaves both
+/// The memory step of `turn_id` failed; it stays first in line for `MAX_ATTEMPTS` tries in all, so
+/// it never blocks the turns behind it for good. Returns whether it was let go.
+pub fn turn_failed(conn: &Connection, turn_id: &str) -> rusqlite::Result<bool> {
+    crate::db::atomically(conn, "memory_turn_failed", || {
+        conn.execute("UPDATE memory_turn SET attempts = attempts + 1 WHERE turn_id = ?1", [turn_id])?;
+        Ok(conn.execute("DELETE FROM memory_turn WHERE turn_id = ?1 AND attempts >= ?2", params![turn_id, MAX_ATTEMPTS])? > 0)
+    })
+}
+
+/// Proposes what was learned from `turn` and ends its memory step, as one: a crash leaves both
 /// or neither, so a turn is never proposed twice.
-pub fn propose_turn(conn: &Connection, turn_id: &str, changes: &[Change], now: DateTime<FixedOffset>) -> rusqlite::Result<String> {
+pub fn propose_turn(conn: &Connection, turn: &WaitingTurn, changes: &[Change]) -> rusqlite::Result<String> {
     crate::db::atomically(conn, "memory_turn_propose", || {
-        let id = propose(conn, changes, now)?;
-        turn_done(conn, turn_id)?;
+        let id = insert(conn, changes, turn.said_at)?;
+        turn_done(conn, &turn.turn_id)?;
         Ok(id)
     })
 }
@@ -201,11 +263,10 @@ mod tests {
     use crate::db::open_databases;
     use crate::device::{write_heartbeat, Device};
     use crate::qa::{clear_history, save_turn, Turn};
-    use crate::recall::{parse, Proposal, Role};
+    use crate::recall::{apply, parse, Proposal, Role};
     use crate::sync::cycle::run_once;
     use crate::sync::{join, writer};
     use crate::vault::open_vault;
-    use chrono::TimeDelta;
 
     fn now() -> DateTime<FixedOffset> {
         DateTime::parse_from_rfc3339("2026-12-23T10:00:00+03:00").unwrap()
@@ -314,8 +375,8 @@ mod tests {
         // PLA died after the file was written, before the row was deleted
         let p = pair();
         propose(&p.desk, &[said("kahve", "Kahveyi sütsüz içer."), forget("tez")], now()).unwrap();
-        let (_, changes) = waiting(&p.desk).unwrap().remove(0);
-        let first = apply(&p.vault, &p.desk, &changes, now(), Lang::Tr, &|_| {}).unwrap();
+        let w = waiting(&p.desk).unwrap().remove(0);
+        let first = apply_said(&p.vault, &p.desk, &w.changes, w.said_at, now(), Lang::Tr, &|_| {}).unwrap();
         assert!(p.drain(&p.desk, 24 * 60).is_empty(), "nothing new to announce");
         assert_eq!(p.lines(Role::About), ["Kahveyi sütsüz içer."]);
         assert!(p.lines(Role::Archive).is_empty(), "nor a copy in the archive");
@@ -373,7 +434,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let conn = db(tmp.path());
         let ids: Vec<String> = (0..1100).map(|n| propose(&conn, &[said("t", &format!("{n}"))], now()).unwrap()).collect();
-        assert_eq!(waiting(&conn).unwrap().into_iter().map(|w| w.0).collect::<Vec<_>>(), ids, "across a full second");
+        assert_eq!(waiting(&conn).unwrap().into_iter().map(|w| w.id).collect::<Vec<_>>(), ids, "across a full second");
         let distinct: i64 = conn.query_row("SELECT count(DISTINCT created_at) FROM memory_inbox", [], |r| r.get(0)).unwrap();
         assert_eq!(distinct, 1100);
     }
@@ -420,7 +481,7 @@ mod tests {
         let long = "Sabahları uzun uzun koşar ".repeat(20);
         propose(&p.phone, &[said("spor", &long), Change::Forget { topic: "tez".into(), reason: long.clone() }], now()).unwrap();
         assert!(invalid(&p.phone).unwrap().is_empty());
-        let (_, changes) = waiting(&p.phone).unwrap().remove(0);
+        let changes = waiting(&p.phone).unwrap().remove(0).changes;
         let Change::Add(a) = &changes[0] else { panic!("{changes:?}") };
         assert!(a.text.chars().count() <= MAX_CHARS && long.starts_with(&a.text) && a.text.ends_with(char::is_alphabetic), "{}", a.text);
         assert_eq!(cut_text(&"ç".repeat(MAX_CHARS + 5)), "ç".repeat(MAX_CHARS), "one long word");
@@ -506,7 +567,7 @@ mod tests {
             queue_turn(&conn, &format!("t{n}"), previous.as_deref(), now()).unwrap();
         }
         let next = next_turn(&conn).unwrap().unwrap();
-        assert_eq!(next, WaitingTurn { turn_id: "t2".into(), message: "soru 2".into(), previous: Some("soru 1".into()) });
+        assert_eq!(next, WaitingTurn { turn_id: "t2".into(), message: "soru 2".into(), previous: Some("soru 1".into()), said_at: next.said_at });
         turn_done(&conn, "t2").unwrap();
         assert_eq!(next_turn(&conn).unwrap().unwrap().turn_id, "t3");
     }
@@ -520,7 +581,8 @@ mod tests {
         clear_history(&conn).unwrap();
         turn(&conn, "t2", "Sabahları koşarım.");
         queue_turn(&conn, "t2", Some("t1"), now()).unwrap();
-        assert_eq!(next_turn(&conn).unwrap().unwrap(), WaitingTurn { turn_id: "t2".into(), message: "Sabahları koşarım.".into(), previous: None });
+        let next = next_turn(&conn).unwrap().unwrap();
+        assert_eq!((next.turn_id.as_str(), next.message.as_str(), next.previous), ("t2", "Sabahları koşarım.", None));
         let left: i64 = conn.query_row("SELECT count(*) FROM memory_turn", [], |r| r.get(0)).unwrap();
         assert_eq!(left, 1, "dropped, not tried for ever");
     }
@@ -531,12 +593,109 @@ mod tests {
         let conn = db(tmp.path());
         turn(&conn, "t1", "Kahveyi sütsüz içerim.");
         queue_turn(&conn, "t1", None, now()).unwrap();
+        let t1 = next_turn(&conn).unwrap().unwrap();
         // the second half fails: the first is undone too
         conn.execute_batch("CREATE TEMP TRIGGER stop BEFORE DELETE ON memory_turn BEGIN SELECT RAISE(ABORT, 'stop'); END").unwrap();
-        assert!(propose_turn(&conn, "t1", &[said("kahve", "Kahveyi sütsüz içer.")], now()).is_err());
+        assert!(propose_turn(&conn, &t1, &[said("kahve", "Kahveyi sütsüz içer.")]).is_err());
         assert_eq!(count(&conn), 0);
         conn.execute_batch("DROP TRIGGER stop").unwrap();
-        propose_turn(&conn, "t1", &[said("kahve", "Kahveyi sütsüz içer.")], now()).unwrap();
+        propose_turn(&conn, &t1, &[said("kahve", "Kahveyi sütsüz içer.")]).unwrap();
         assert_eq!((count(&conn), next_turn(&conn).unwrap()), (1, None));
+    }
+
+    #[test]
+    fn what_was_said_later_wins_when_the_log_arrives_late() {
+        let p = pair();
+        propose(&p.phone, &[said("kahve", "Kahveyi sütsüz içer.")], at(0)).unwrap();
+        propose(&p.phone, &[forget("spor")], at(1)).unwrap();
+        // a day later on the desktop, before the phone's log is there
+        let day = 24 * 60;
+        for (topic, text) in [("kahve", "Kahveyi sütlü içer."), ("spor", "Sabahları koşar.")] {
+            apply_said(&p.vault, &p.desk, &[said(topic, text)], at(day), at(day), Lang::Tr, &|_| {}).unwrap();
+        }
+        p.phone_to_desk(2 * day);
+        assert!(p.drain(&p.desk, 2 * day).is_empty());
+        assert_eq!(p.lines(Role::About), ["Kahveyi sütlü içer.", "Sabahları koşar."]);
+        assert_eq!(p.lines(Role::Archive), ["Kahveyi sütsüz içer."]);
+        assert!(rejected(&p.desk).is_empty());
+        assert_eq!(count(&p.desk), 0);
+    }
+
+    #[test]
+    fn two_late_proposals_on_one_topic_end_with_the_later_one_and_its_day() {
+        let p = pair();
+        propose(&p.phone, &[said("kahve", "Kahveyi sütlü içer.")], at(0)).unwrap();
+        propose(&p.phone, &[said("kahve", "Kahveyi sütsüz içer.")], at(24 * 60)).unwrap();
+        p.phone_to_desk(5 * 24 * 60);
+        assert_eq!(p.drain(&p.desk, 5 * 24 * 60).len(), 1);
+        assert_eq!(p.lines(Role::About), ["Kahveyi sütsüz içer."]);
+        let text = std::fs::read_to_string(p.path(Role::About)).unwrap();
+        assert!(text.contains("tarih=2026-12-24"), "{text}");
+    }
+
+    #[test]
+    fn another_devices_clock_does_not_move_a_proposals_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = db(tmp.path());
+        let json = serde_json::to_string(&[said("x", "x")]).unwrap();
+        for (id, when) in [("far", "2036-01-01T00:00:00.000Z"), ("near", "2026-12-23T09:00:00.000Z")] {
+            put(&conn, id, &json, when);
+        }
+        let id = propose(&conn, &[said("kahve", "Sütsüz.")], now()).unwrap();
+        let said_at = |id: &str| waiting(&conn).unwrap().into_iter().find(|w| w.id == id).unwrap().said_at;
+        assert_eq!(said_at(&id), now());
+        // this device's own clock was two days ahead for a while
+        propose(&conn, &[said("kahve", "Sütlü.")], at(2 * 24 * 60)).unwrap();
+        let id = propose(&conn, &[said("kahve", "Bıraktı.")], at(1)).unwrap();
+        assert_eq!(said_at(&id), at(1));
+    }
+
+    #[test]
+    fn a_turn_keeps_the_time_it_was_said() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = db(tmp.path());
+        for id in ["t1", "t2"] {
+            turn(&conn, id, "Kahveyi sütsüz içerim.");
+            queue_turn(&conn, id, None, now()).unwrap();
+        }
+        let first = next_turn(&conn).unwrap().unwrap();
+        assert_eq!(first.said_at, now());
+        // the user turned something down before the turn's memory step ran
+        let undo = propose(&conn, &[forget("kahve")], at(5)).unwrap();
+        let turn1 = propose_turn(&conn, &first, &[said("kahve", "Kahveyi sütsüz içer.")]).unwrap();
+        let second = next_turn(&conn).unwrap().unwrap();
+        assert!(second.said_at > first.said_at, "in the same instant, still the later one");
+        let turn2 = propose_turn(&conn, &second, &[said("kahve", "Kahveyi sütlü içer.")]).unwrap();
+        assert_eq!(waiting(&conn).unwrap().into_iter().map(|w| w.id).collect::<Vec<_>>(), [turn1, turn2, undo]);
+        assert_eq!(waiting(&conn).unwrap()[0].said_at, now());
+    }
+
+    #[test]
+    fn a_turn_that_keeps_failing_is_let_go_after_three_tries() {
+        let tmp = tempfile::tempdir().unwrap();
+        let conn = db(tmp.path());
+        for id in ["t1", "t2"] {
+            turn(&conn, id, "Kahveyi sütsüz içerim.");
+            queue_turn(&conn, id, None, now()).unwrap();
+        }
+        assert_eq!([turn_failed(&conn, "t1").unwrap(), turn_failed(&conn, "t1").unwrap()], [false, false]);
+        assert_eq!(next_turn(&conn).unwrap().unwrap().turn_id, "t1", "still first");
+        assert!(turn_failed(&conn, "t1").unwrap());
+        assert_eq!(next_turn(&conn).unwrap().unwrap().turn_id, "t2", "it no longer blocks the queue");
+    }
+
+    #[test]
+    fn a_proposal_another_device_deleted_meanwhile_is_not_written() {
+        // a sync round on another connection, while this device writes the first proposal
+        let p = pair();
+        let other = crate::db::connect(std::path::Path::new(p.desk.path().unwrap())).unwrap();
+        propose(&p.desk, &[said("kahve", "Kahveyi sütsüz içer.")], at(0)).unwrap();
+        let gone = propose(&p.desk, &[said("spor", "Sabahları koşar.")], at(1)).unwrap();
+        let round = |_: &str| {
+            other.execute("DELETE FROM memory_inbox WHERE proposal_id = ?1", [&gone]).unwrap();
+        };
+        let lines = drain(&p.vault, &p.desk, at(2), Lang::Tr, &round).unwrap();
+        assert_eq!(lines.len(), 1);
+        assert_eq!(p.lines(Role::About), ["Kahveyi sütsüz içer."]);
     }
 }

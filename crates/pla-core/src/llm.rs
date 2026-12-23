@@ -624,7 +624,13 @@ impl ModelHost {
         self.start_attempts
     }
 
+    /// Also forgets a server that is gone (Android ended it for its memory), so nobody takes it for
+    /// running and starts it again for work that only wanted a model that is up.
     pub fn stop_if_idle(&mut self) -> bool {
+        if self.server.as_mut().is_some_and(|s| !s.is_alive()) {
+            self.server = None;
+            return true;
+        }
         if self.server.is_some() && self.last_used.elapsed() >= self.idle_after {
             self.server = None;
             return true;
@@ -965,6 +971,31 @@ mod tests {
             assert!(Instant::now() < deadline, "child {pid} outlived its parent");
             std::thread::sleep(Duration::from_millis(200));
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "android"))]
+    #[test]
+    fn a_server_killed_from_outside_no_longer_counts_as_running() {
+        // Android ends the biggest process first: nothing may take the model for one that is up
+        let (_tmp, cfg) = dying_config();
+        let mut host = ModelHost::new(cfg, Duration::from_secs(60));
+        host.server = Some(LlamaServer {
+            child: sleeper(),
+            base_url: "http://127.0.0.1:9".into(),
+            api_key: String::new(),
+            agent: http_agent(),
+            stderr_tail: Arc::default(),
+            stderr_reader: None,
+            in_flight: Mutex::new(None),
+            pid_file: None,
+        });
+        Extractor::tick(&mut host);
+        assert!(host.is_running());
+        let child = &mut host.server.as_mut().unwrap().child;
+        child.kill().unwrap();
+        child.wait().unwrap();
+        Extractor::tick(&mut host);
+        assert!(!host.is_running());
     }
 
     #[cfg(any(target_os = "linux", target_os = "android"))]

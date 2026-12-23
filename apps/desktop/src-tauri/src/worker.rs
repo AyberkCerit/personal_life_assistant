@@ -35,6 +35,8 @@ const EXTERNAL_DELAY: Duration = Duration::from_secs(45);
 pub(crate) const MODEL_IDLE_AFTER: Duration = if cfg!(target_os = "android") { PHONE_MODEL_IDLE_AFTER } else { Duration::from_secs(60) };
 /// Longer than `PHONE_CONVERSATION_QUIET`: the memory step starts while the model is still up.
 const PHONE_MODEL_IDLE_AFTER: Duration = Duration::from_secs(90);
+/// How long the memory step waits after its result could not be kept: each try costs a model call.
+const MEMORY_RETRY_AFTER: Duration = Duration::from_secs(60);
 /// How often this device looks for memory another device learned (MOB-MEM-001).
 const DRAIN_EVERY: Duration = Duration::from_secs(60);
 
@@ -430,8 +432,14 @@ pub struct Worker {
     /// new topic, so a note written meanwhile does not change the prompt the server has cached.
     /// The vault is fixed for a worker: a vault switch starts a new one, with no snapshot.
     recall: Option<pla_core::recall::Recall>,
+    /// The memory step waits this long after pla.db or a memory file failed (`MEMORY_RETRY_AFTER`).
+    memory_retry: Duration,
+    /// No memory step before this, after pla.db or a memory file failed.
+    memory_paused: Option<Instant>,
     /// When the memory other devices learned was last looked for (`DRAIN_EVERY`).
     last_drain: Option<Instant>,
+    /// The last sync round when this worker was made: a round of an earlier run (`others_read`).
+    round_before: Option<u64>,
     /// Background work waits this long after the last answer (`CONVERSATION_QUIET`).
     conversation_quiet: Duration,
     /// When the last question ended, or the panel opened and read ahead for the next one.
@@ -458,6 +466,7 @@ impl Worker {
         if let Some(x) = extractor.as_mut() {
             x.set_interrupt(Arc::clone(&interrupt));
         }
+        let round_before = pla_core::sync::cycle::status(&conn).ok().and_then(|s| s.last_sync_ms);
         Self {
             vault,
             conn,
@@ -475,7 +484,10 @@ impl Worker {
             on_report: None,
             reader,
             recall: None,
+            memory_retry: MEMORY_RETRY_AFTER,
+            memory_paused: None,
             last_drain: None,
+            round_before,
             conversation_quiet: CONVERSATION_QUIET,
             last_answer: None,
             resume_after_quiet: false,
@@ -498,6 +510,13 @@ impl Worker {
     /// Whether a conversation may go on: an answer came less than `conversation_quiet` ago.
     fn in_conversation(&self) -> bool {
         self.last_answer.is_some_and(|t| t.elapsed() < self.conversation_quiet)
+    }
+
+    /// `MEMORY_RETRY_AFTER` for tests.
+    #[cfg(test)]
+    fn with_memory_retry(mut self, after: Duration) -> Self {
+        self.memory_retry = after;
+        self
     }
 
     pub fn with_added_listener(mut self, listener: AddedListener) -> Self {
@@ -705,7 +724,7 @@ impl Worker {
         if self.deferred && self.deferred_may_go_on() {
             self.process();
         }
-        if self.last_drain.is_none_or(|t| t.elapsed() >= DRAIN_EVERY) {
+        if self.last_drain.is_none_or(|t| t.elapsed() >= DRAIN_EVERY) && self.others_read() {
             self.last_drain = Some(Instant::now());
             self.drain_inbox();
         }
@@ -1173,7 +1192,7 @@ impl Worker {
         let _ = qa::save_turn(&self.conn, &saved); // FR-QA-014, also a stopped or failed one
         self.last_answer = Some(Instant::now());
         if saved.status == "done" {
-            self.queue_remember(&turn_id, previous.as_deref());
+            self.queue_remember(&turn_id, previous.as_deref(), now);
         }
         match failure {
             Some((code, detail)) => fail(code, detail),
@@ -1185,17 +1204,18 @@ impl Worker {
     }
 
     /// The turn waits in pla.db for its memory step, so it is not lost when PLA closes first.
-    fn queue_remember(&mut self, turn_id: &str, previous_id: Option<&str>) {
-        if let Err(e) = inbox::queue_turn(&self.conn, turn_id, previous_id, (self.clock)()) {
+    fn queue_remember(&mut self, turn_id: &str, previous_id: Option<&str>, said_at: DateTime<FixedOffset>) {
+        if let Err(e) = inbox::queue_turn(&self.conn, turn_id, previous_id, said_at) {
             crate::applog::error(&format!("queueing a turn for the memory failed: {e}"));
         }
     }
 
     /// Assistant memory: the turns waiting to be remembered, one model call each, only while the
     /// model is up and nothing else wants it (a question, a read-ahead, a pause, closing). A call a
-    /// question stops keeps its turn first in line, to run again from the start; any other failure
-    /// lets the turn go. The files are reconciled before each turn, so a line the user deleted
-    /// meanwhile counts as turned down.
+    /// question stops keeps its turn first in line, to run again from the start. So does a model
+    /// that went away or a result that could not be kept, three times at most (`turn_failed`); an
+    /// answer that is no use lets the turn go. The files are reconciled before each turn, so a line
+    /// the user deleted meanwhile counts as turned down.
     fn remember_queued(&mut self) {
         loop {
             let running = self.extractor.as_ref().is_some_and(|x| x.is_running());
@@ -1204,6 +1224,9 @@ impl Worker {
             }
             if self.in_conversation() {
                 return; // the conversation may go on: its prompt stays in the model's cache
+            }
+            if self.memory_paused.is_some_and(|until| Instant::now() < until) {
+                return;
             }
             let Ok(Some(job)) = inbox::next_turn(&self.conn) else { return };
             if self.memory_route() == MemoryRoute::Wait {
@@ -1224,37 +1247,64 @@ impl Worker {
             if matches!(answer, Err(LlmError::Cancelled)) {
                 return; // stopped for a question: first in line, from the start
             }
+            if let Err(e @ (LlmError::Http(_) | LlmError::Io(_) | LlmError::Exited(_) | LlmError::StartupTimeout(_))) = &answer {
+                // The server is gone (Android ends the biggest process first), not the turn at fault.
+                // It waits until the model is up again; the model is not started for it.
+                self.memory_failed(&job.turn_id, &e.to_string());
+                return;
+            }
             let raw = answer.ok().and_then(|a| extract::parse(&a).ok()).unwrap_or_default();
             let changes = extract::guard(raw, &job.message, job.previous.as_deref(), &topics, &rejected);
             // The turn leaves the queue after its lines are kept: a crash in between runs it again
             // (`apply` finds the same line), instead of losing what the user said.
             let mut written = Vec::new();
-            let done = if changes.is_empty() {
-                inbox::turn_done(&self.conn, &job.turn_id)
+            let done: Result<(), String> = if changes.is_empty() {
+                inbox::turn_done(&self.conn, &job.turn_id).map_err(|e| e.to_string())
             } else {
                 // asked again: the model took a while, and the devices may have changed meanwhile
                 match self.memory_route() {
                     MemoryRoute::Wait => return,
-                    MemoryRoute::Propose => inbox::propose_turn(&self.conn, &job.turn_id, &changes, (self.clock)()).map(drop),
-                    MemoryRoute::Write => {
-                        written = recall::apply(&self.vault, &self.conn, &changes, (self.clock)(), lang, &self.own_write()).unwrap_or_default();
-                        inbox::turn_done(&self.conn, &job.turn_id)
-                    }
+                    MemoryRoute::Propose => inbox::propose_turn(&self.conn, &job, &changes).map(drop).map_err(|e| e.to_string()),
+                    MemoryRoute::Write => match recall::apply_said(&self.vault, &self.conn, &changes, job.said_at, (self.clock)(), lang, &self.own_write()) {
+                        Ok(lines) => {
+                            written = lines;
+                            inbox::turn_done(&self.conn, &job.turn_id).map_err(|e| e.to_string())
+                        }
+                        Err(e) => Err(e.to_string()),
+                    },
                 }
             };
             self.announce(written);
             if let Err(e) = done {
-                crate::applog::error(&format!("ending a memory step failed: {e}"));
-                return; // still queued
+                self.memory_paused = Some(Instant::now() + self.memory_retry); // the next try asks the model again
+                self.memory_failed(&job.turn_id, &e);
+                return;
             }
         }
     }
 
+    fn memory_failed(&self, turn_id: &str, why: &str) {
+        let left = match inbox::turn_failed(&self.conn, turn_id) {
+            Ok(true) => "let go".to_owned(),
+            Ok(false) => "tried again later".to_owned(),
+            Err(e) => format!("not counted: {e}"),
+        };
+        crate::applog::error(&format!("a memory step failed ({left}): {why}"));
+    }
+
+    /// Whether the other devices' logs were read since this worker started. A proposal still here
+    /// may have been written and deleted by the device that was the writer meanwhile. Always so
+    /// with sync off.
+    fn others_read(&self) -> bool {
+        use pla_core::sync::{cycle, join};
+        let Ok(status) = cycle::status(&self.conn) else { return false };
+        !status.enabled || (status.last_sync_ms != self.round_before && join::is_bootstrapped(&self.conn).unwrap_or(false))
+    }
+
     /// MOB-MEM-001: the writer device writes what the other devices learned into the memory files.
-    /// Needs no model. Not before this device read the others' logs once: a proposal may already
-    /// have been written and deleted there.
+    /// Needs no model.
     fn drain_inbox(&mut self) {
-        if inbox::is_empty(&self.conn).unwrap_or(true) || pla_core::sync::join::extraction_waits(&self.conn).unwrap_or(true) || !self.writes_memory() {
+        if inbox::is_empty(&self.conn).unwrap_or(true) || !self.writes_memory() {
             return;
         }
         match inbox::drain(&self.vault, &self.conn, (self.clock)(), crate::notify::ui_language(), &self.own_write()) {
@@ -2645,7 +2695,7 @@ mod tests {
         Device { id: id.into(), name: platform.into(), platform: platform.into() }
     }
 
-    /// The phone's worker on a vault a desktop writes; sync is on and its first round ran.
+    /// A worker on a vault a phone and a desktop share; `synced`: a sync round ran since it started.
     struct Shared {
         tmp: tempfile::TempDir,
         data: std::path::PathBuf,
@@ -2665,9 +2715,8 @@ mod tests {
         for d in [device(PHONE, "android"), device(DESK, "linux")] {
             pla_core::device::write_heartbeat(&vault.root, &d, Local::now().fixed_offset()).unwrap();
         }
-        if synced {
-            pla_core::sync::cycle::run_once(&conn, &vault.root, own, 1_766_300_000_000).unwrap();
-        }
+        // a round of an earlier run of PLA
+        pla_core::sync::cycle::run_once(&conn, &vault.root, own, 1_766_300_000_000).unwrap();
         let bodies = Arc::new(Mutex::new(Vec::new()));
         let model = Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::clone(&bodies) };
         let extractor = with_model.then(|| Box::new(model) as Box<dyn Extractor + Send>);
@@ -2680,6 +2729,9 @@ mod tests {
             }))
             .spawn();
         let db = pla_core::db::connect(&data.join("pla.db")).unwrap();
+        if synced {
+            pla_core::sync::cycle::run_once(&db, tmp.path(), own, 1_766_300_060_000).unwrap();
+        }
         Shared { tmp, data, handle, db, bodies, added }
     }
 
@@ -2697,7 +2749,7 @@ mod tests {
         assert_eq!((rows(&s.db, "memory_inbox"), rows(&s.db, "memory_turn")), (1, 0));
         assert_eq!(memory_file(&s.tmp), "", "no file is written here");
         assert!(s.added.try_recv().is_err(), "nothing to undo here");
-        let (_, changes) = inbox::waiting(&s.db).unwrap().remove(0);
+        let changes = inbox::waiting(&s.db).unwrap().remove(0).changes;
         assert!(matches!(&changes[..], [pla_core::recall::Change::Add(p)] if p.text == "Kahveyi sütsüz içer."), "{changes:?}");
     }
 
@@ -2757,10 +2809,13 @@ mod tests {
 
     #[test]
     fn the_writer_reads_the_other_logs_before_it_writes_a_proposal() {
+        // the round of an earlier run is not enough: another device may have been the writer since
         let s = shared(DESK, "linux", false, false);
         coffee_proposal(&s.db);
         std::thread::sleep(Duration::from_millis(2500));
         assert_eq!((rows(&s.db, "memory_inbox"), memory_file(&s.tmp).as_str()), (1, ""));
+        pla_core::sync::cycle::run_once(&s.db, s.tmp.path(), DESK, 1_766_300_060_000).unwrap();
+        wait_until("the line", || memory_file(&s.tmp).contains("Kahveyi sütsüz içer."));
     }
 
     #[test]
@@ -2867,5 +2922,171 @@ mod tests {
         std::thread::sleep(Duration::from_millis(1500));
         assert!(!bodies.lock().unwrap().iter().any(is_memory_request), "not right after the read-ahead");
         wait_until("the memory step", || bodies.lock().unwrap().iter().any(is_memory_request));
+    }
+
+    /// A turn from an earlier run of PLA, said `ago`.
+    fn left_over(conn: &Connection, id: &str, ago: chrono::TimeDelta) {
+        let said = Local::now().fixed_offset() - ago;
+        let turn = Turn {
+            turn_id: id.into(),
+            question: COFFEE.into(),
+            answer: "Tamam.".into(),
+            tools: Vec::new(),
+            created_at: said.to_rfc3339(),
+            status: "done".into(),
+            new_topic: true,
+        };
+        qa::save_turn(conn, &turn).unwrap();
+        inbox::queue_turn(conn, id, None, said).unwrap();
+    }
+
+    #[test]
+    fn a_turn_left_over_for_days_does_not_replace_what_was_said_since() {
+        let tmp = tempfile::tempdir().unwrap();
+        let vault = open_vault(tmp.path()).unwrap();
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        left_over(&conn, "t0", chrono::TimeDelta::days(2));
+        let since = pla_core::recall::Change::Add(pla_core::recall::Proposal {
+            text: "Kahveyi sütlü içer.".into(),
+            topic: "kahve".into(),
+            role: pla_core::recall::Role::About,
+            person: None,
+            kind: pla_core::recall::Kind::Said,
+            source: None,
+        });
+        let (now, lang) = (Local::now().fixed_offset(), crate::notify::ui_language());
+        pla_core::recall::apply_said(&vault, &conn, &[since], now - chrono::TimeDelta::days(1), now, lang, &|_| {}).unwrap();
+        let model = Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::default() };
+        let (tx, added) = std::sync::mpsc::channel();
+        let tx = Mutex::new(tx);
+        let handle = Worker::new(vault, conn, Some(Box::new(model)), Box::new(|_| {}))
+            .with_added_listener(Box::new(move |items| {
+                let _ = tx.lock().unwrap().send(items.to_vec());
+            }))
+            .spawn();
+        let db = pla_core::db::connect(&data.join("pla.db")).unwrap();
+        wait_until("the memory step", || rows(&db, "memory_turn") == 0);
+        handle.shutdown();
+        let about = memory_file(&tmp);
+        assert!(about.contains("Kahveyi sütlü içer.") && !about.contains("sütsüz"), "{about}");
+        assert!(added.try_recv().is_err(), "nothing was added");
+    }
+
+    #[test]
+    fn a_proposed_turn_travels_with_the_time_it_was_said() {
+        let s = shared(PHONE, "android", true, true);
+        left_over(&s.db, "t0", chrono::TimeDelta::days(2));
+        wait_until("the proposal", || rows(&s.db, "memory_inbox") == 1);
+        let age = Local::now().fixed_offset() - inbox::waiting(&s.db).unwrap()[0].said_at;
+        assert_eq!(age.num_hours(), 48);
+    }
+
+    /// A `Rememberer` whose memory requests fail `failures` times; `dies`: the server goes with
+    /// them and comes back with the next question.
+    struct Failing {
+        inner: Rememberer,
+        failures: usize,
+        dies: bool,
+        up: bool,
+    }
+    impl Extractor for Failing {
+        fn extract_raw(&mut self, _: NaiveDate, _: &str) -> Result<String, LlmError> {
+            Ok(r#"{"items":[]}"#.to_owned())
+        }
+        fn is_running(&self) -> bool {
+            self.up
+        }
+        fn chat_model(&mut self) -> Option<&mut dyn pla_core::qa::ChatModel> {
+            Some(self)
+        }
+    }
+    impl pla_core::qa::ChatModel for Failing {
+        fn complete(&mut self, body: &serde_json::Value, cancel: &AtomicBool) -> Result<String, LlmError> {
+            self.up = true;
+            let answer = self.inner.complete(body, cancel);
+            if is_memory_request(body) && self.failures > 0 {
+                self.failures -= 1;
+                self.up = !self.dies;
+                return Err(LlmError::Http("connection reset by peer".into()));
+            }
+            answer
+        }
+        fn stream(&mut self, body: &serde_json::Value, cancel: &AtomicBool, on: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
+            self.inner.stream(body, cancel, on)
+        }
+    }
+
+    fn failing(
+        failures: usize,
+        dies: bool,
+        prepare: impl Fn(&Connection),
+    ) -> (tempfile::TempDir, std::path::PathBuf, Worker, Arc<Mutex<Vec<serde_json::Value>>>) {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join(".data");
+        let conn = open_databases(&data).unwrap().pla;
+        prepare(&conn);
+        let bodies = Arc::new(Mutex::new(Vec::new()));
+        let inner = Rememberer { hold: Arc::new(AtomicUsize::new(0)), bodies: Arc::clone(&bodies) };
+        let model = Failing { inner, failures, dies, up: true };
+        let worker = Worker::new(open_vault(tmp.path()).unwrap(), conn, Some(Box::new(model)), Box::new(|_| {}));
+        (tmp, data, worker, bodies)
+    }
+
+    fn memory_calls(bodies: &Arc<Mutex<Vec<serde_json::Value>>>) -> usize {
+        bodies.lock().unwrap().iter().filter(|b| is_memory_request(b)).count()
+    }
+
+    #[test]
+    fn a_turn_whose_model_was_killed_is_tried_when_the_model_is_up_again() {
+        let (tmp, data, worker, bodies) = failing(1, true, |_| {});
+        let handle = worker.spawn();
+        let db = pla_core::db::connect(&data.join("pla.db")).unwrap();
+        ask_topic(&handle, &data, "t1", COFFEE, true);
+        wait_until("the first try", || memory_calls(&bodies) == 1);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert_eq!((memory_calls(&bodies), rows(&db, "memory_turn")), (1, 1), "it waits; the model is not started for it");
+        ask_topic(&handle, &data, "t2", "Bugün ne var?", false);
+        wait_until("the memory line", || memory_file(&tmp).contains("Kahveyi sütsüz içer."));
+        wait_until("an empty queue", || rows(&db, "memory_turn") == 0);
+    }
+
+    #[test]
+    fn a_turn_the_model_always_fails_on_is_let_go() {
+        let (_tmp, data, worker, bodies) = failing(usize::MAX, false, |c| left_over(c, "t0", chrono::TimeDelta::zero()));
+        let _handle = worker.spawn();
+        let db = pla_core::db::connect(&data.join("pla.db")).unwrap();
+        wait_until("the end of the turn", || rows(&db, "memory_turn") == 0);
+        assert_eq!(memory_calls(&bodies), 3);
+    }
+
+    #[test]
+    fn a_database_error_after_the_model_does_not_ask_it_again_at_once() {
+        // the phone's proposal cannot be written
+        let (_tmp, data, worker, bodies) = failing(0, false, |c| {
+            left_over(c, "t0", chrono::TimeDelta::zero());
+            c.execute_batch("CREATE TEMP TRIGGER full BEFORE INSERT ON main.memory_inbox BEGIN SELECT RAISE(ABORT, 'disk full'); END").unwrap();
+        });
+        let _handle = worker.with_memory_writer(Box::new(|_| false)).with_memory_retry(Duration::from_millis(2500)).spawn();
+        let db = pla_core::db::connect(&data.join("pla.db")).unwrap();
+        wait_until("the first try", || memory_calls(&bodies) == 1);
+        std::thread::sleep(Duration::from_millis(1800));
+        assert_eq!((memory_calls(&bodies), rows(&db, "memory_turn")), (1, 1), "kept, and not again within the pause");
+        wait_until("the end of the turn", || rows(&db, "memory_turn") == 0);
+        assert_eq!(memory_calls(&bodies), 3, "three tries in all");
+    }
+
+    #[test]
+    fn a_turn_is_kept_while_a_memory_file_cannot_be_written() {
+        let (tmp, data, worker, bodies) = failing(0, false, |c| left_over(c, "t0", chrono::TimeDelta::zero()));
+        let rules = tmp.path().join("memory").join(pla_core::recall::Role::Rules.file_name(crate::notify::ui_language()));
+        std::fs::create_dir_all(rules.parent().unwrap()).unwrap();
+        std::fs::write(&rules, [0xff, 0xfe]).unwrap();
+        let _handle = worker.with_memory_retry(Duration::from_millis(500)).spawn();
+        let db = pla_core::db::connect(&data.join("pla.db")).unwrap();
+        wait_until("the first try", || memory_calls(&bodies) == 1);
+        std::fs::remove_file(&rules).unwrap();
+        wait_until("the memory line", || memory_file(&tmp).contains("Kahveyi sütsüz içer."));
+        wait_until("an empty queue", || rows(&db, "memory_turn") == 0);
     }
 }

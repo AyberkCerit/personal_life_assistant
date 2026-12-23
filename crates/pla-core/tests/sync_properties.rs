@@ -3,7 +3,10 @@
 //! every log, all devices hold the same synced data, and no update is lost: every field holds the
 //! value of the log entry with the greatest clock that wrote it, and a deleted row is gone everywhere.
 //! Any device also proposes memory lines and the first one, the writer, puts them into its memory
-//! files (MOB-MEM-001): in the end no proposal waits anywhere and every line is there once.
+//! files (MOB-MEM-001), as it does with its own turns, some of them late. In the end no proposal
+//! waits anywhere, every line is there once, and each topic's active line is the one said last,
+//! whatever order the logs arrived in. (Said by one true clock: with skewed clocks "last" itself is
+//! only as exact as the skew.)
 //!
 //! `PLA_SYNC_PROP_ITERS` (default 10 000 operations) and `PLA_SYNC_PROP_SEED` reproduce a run; the
 //! seed is printed first, so a failure can be run again.
@@ -14,7 +17,7 @@ use std::path::{Path, PathBuf};
 use chrono::{DateTime, FixedOffset, TimeZone};
 use pla_core::db::open_databases;
 use pla_core::lang::Lang;
-use pla_core::recall::{inbox, parse, Change, Kind, Proposal, Role};
+use pla_core::recall::{apply_said, inbox, parse, topic_key, Change, Kind, Proposal, Role};
 use pla_core::sync::cycle::run_once;
 use pla_core::sync::hlc::Hlc;
 use pla_core::sync::log::{sync_dir, Entry};
@@ -102,6 +105,12 @@ fn proposals(conn: &Connection) -> i64 {
     conn.query_row("SELECT COUNT(*) FROM memory_inbox", [], |r| r.get(0)).unwrap()
 }
 
+/// The active line of each topic in the writer's memory.
+fn active_lines(vault: &Vault) -> BTreeMap<String, String> {
+    let file = vault.root.join(&vault.config.folders.memory).join(Role::About.file_name(Lang::Tr));
+    parse(Role::About, &std::fs::read_to_string(file).unwrap_or_default()).into_iter().map(|e| (e.topic, e.text)).collect()
+}
+
 /// How often each line stands in the writer's memory files, replaced ones in the archive included.
 fn memory_lines(vault: &Vault) -> HashMap<String, usize> {
     let mut found = HashMap::new();
@@ -142,8 +151,17 @@ fn run(seed: u64, devices: usize, iters: u64) {
         })
         .collect();
     let writer = open_vault(&devs[0].vault).unwrap();
-    let drain = |d: &Device, now| inbox::drain(&writer, &d.conn, now, Lang::Tr, &|_| {}).unwrap();
+    let true_time = |global: u64| FixedOffset::east_opt(3 * 3600).unwrap().timestamp_millis_opt(global as i64).unwrap();
+    // The writer's memory work: the proposals that reached it, then its own turns.
+    let remember = |d: &Device, turns: &mut Vec<(Change, u64)>, global: u64| {
+        inbox::drain(&writer, &d.conn, true_time(global), Lang::Tr, &|_| {}).unwrap();
+        for (change, said) in turns.drain(..) {
+            apply_said(&writer, &d.conn, &[change], true_time(said), true_time(global), Lang::Tr, &|_| {}).unwrap();
+        }
+    };
+    let mut own_turns: Vec<(Change, u64)> = Vec::new();
     let mut proposed: Vec<String> = Vec::new();
+    let mut last_said: BTreeMap<String, String> = BTreeMap::new();
     let mut global: u64 = 1_766_300_000_000;
     let mut counter = 0u64;
     for _ in 0..iters {
@@ -196,12 +214,17 @@ fn run(seed: u64, devices: usize, iters: u64) {
             97..=99 => devs[d].offline_until = global + rng.below(6 * 3_600_000), // offline for up to 6 hours
             100..=104 => {
                 let text = format!("öneri {counter}");
-                let line =
-                    Proposal { text: text.clone(), topic: format!("konu {}", rng.below(8)), role: Role::About, person: None, kind: Kind::Said, source: None };
-                inbox::propose(&devs[d].conn, &[Change::Add(line)], now).unwrap();
+                let topic = format!("konu {}", rng.below(8));
+                last_said.insert(topic_key(&topic), text.clone());
+                let line = Proposal { text: text.clone(), topic, role: Role::About, person: None, kind: Kind::Said, source: None };
+                if d == 0 {
+                    own_turns.push((Change::Add(line), global));
+                } else {
+                    inbox::propose(&devs[d].conn, &[Change::Add(line)], true_time(global)).unwrap();
+                }
                 proposed.push(text);
             }
-            _ => drop(drain(&devs[0], devs[0].now(global))),
+            _ => remember(&devs[0], &mut own_turns, global),
         }
     }
     // Everyone back online: rounds until every device has seen every log.
@@ -211,7 +234,7 @@ fn run(seed: u64, devices: usize, iters: u64) {
     for round in 0..4 {
         global += 60_000;
         if round == 2 {
-            drain(&devs[0], devs[0].now(global)); // the writer has every proposal now
+            remember(&devs[0], &mut own_turns, global); // the writer has every proposal now
         }
         for d in &devs {
             d.sync(global);
@@ -256,6 +279,7 @@ fn run(seed: u64, devices: usize, iters: u64) {
     }
     assert_eq!(lines.len(), proposed.len(), "seed {seed}: and nothing else is there");
     assert!(!proposed.is_empty() || iters < 200, "seed {seed}: nothing was proposed");
+    assert_eq!(active_lines(&writer), last_said, "seed {seed}: what was said last is not what is remembered");
     // 2. No lost update: each plain field holds what the entry with the greatest clock wrote; a
     // deleted row is gone. (status and completed_at follow the earliest-completion rule, not the clock.)
     let entries = all_entries(&devs[0].vault);
