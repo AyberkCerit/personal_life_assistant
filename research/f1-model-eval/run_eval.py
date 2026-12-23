@@ -169,8 +169,9 @@ def resolve_date(item, ref):
         if "day_offset" in w:
             return ref + timedelta(days=w["day_offset"])
         if "weekday" in w:
-            ahead = (WEEKDAYS.index(w["weekday"]) - ref.weekday()) % 7
-            return ref + timedelta(days=ahead + (7 if w.get("which") == "next" else 0))
+            ahead = WEEKDAYS.index(w["weekday"]) - ref.weekday()
+            # "next": that weekday in the next calendar week (Monday first), as in dates.rs
+            return ref + timedelta(days=ahead + 7 if w.get("which") == "next" else ahead % 7)
     except ValueError:
         return "invalid"
     if item.get("type") == "metric" or (PROMPT in ("v2", "v3", "v4") and "time" in w):
