@@ -193,16 +193,17 @@ sınırı artışı azaltabilir. Ama temiz bir sınır zor görünüyor: `none` 
 0,56–0,77, başka sözle vakalarında doğru notunki 0,45–0,71; aralıklar çakışıyor. Fazla metnin yanlış cevaba
 yol açıp açmadığı ölçülmedi.
 
-**Nasıl ilerleniyor (2026-12-22):** ikinci okumayla. Anlamsal arama şimdi elenmez; telefonda hız ve bellek ölçümü
-(b), senkron denemesi (5.12) bitince yapılır. Bu, Ayberk'in onayladığı "önce ölçülsün" önerisine dayanan bir
-çalışma kararıdır, Ayberk değiştirebilir. O zamana kadar telefonda kapalı kalır (`SEMANTIC_ON_PHONE = false`).
+**Karar (Ayberk, 2026-12-23):** telefonda anlamsal arama olacak; bu satırın sonucu "kaldır" değildir. Hız ve
+bellek ölçümü (b), senkron denemesi (5.12) bitince yine yapılır, çünkü Task 6.7 bellek sınırını oradan alır.
+Telefon (b)'nin sınırlarını kaldıramazsa konu Ayberk'e geri döner. 6.7'ye kadar arama telefonda kapalı kalır
+(`SEMANTIC_ON_PHONE = false`).
 
-(b)'ye ve son karara taşınan iki iş:
+(b)'ye ve 6.7'ye taşınan iki iş:
 
 - Fazla okuma: cevabı olmayan sorularda ~800 fazla token'ın telefonda okunma süresi ve cevapları bozup bozmadığı
   ölçülmeli.
 - Kelimeyi 5 harfe kesme: koda girmeden önce, bu sonuçları görmeden yazılmış yeni sorularla doğrulanmalı. Doğrulanırsa
-  modelin tek katkısı başka sözle sorulan sorular olur ve kapı o tabana göre okunmalıdır.
+  modelin tek katkısı başka sözle sorulan sorular olur; kesme modelin yanında ayrı bir iyileştirme olarak ele alınır.
 
 ## Sınırlar
 
