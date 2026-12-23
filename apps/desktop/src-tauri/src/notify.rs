@@ -77,7 +77,7 @@ const TR: Strings = Strings {
     tray_open: "Aç",
     tray_new_note: "Yeni not",
     tray_pause: "Arka plan YZ'yi duraklat",
-    tray_autostart: "Windows ile başlat",
+    tray_autostart: if cfg!(windows) { "Windows ile başlat" } else { "Oturum açılınca başlat" },
     tray_settings: "Ayarlar",
     tray_quick_metric: "Hızlı ölçüm",
     tray_quit: "Çık",
@@ -113,7 +113,7 @@ const EN: Strings = Strings {
     tray_open: "Open",
     tray_new_note: "New note",
     tray_pause: "Pause background AI",
-    tray_autostart: "Start with Windows",
+    tray_autostart: if cfg!(windows) { "Start with Windows" } else { "Start when I sign in" },
     tray_settings: "Settings",
     tray_quick_metric: "Quick measurement",
     tray_quit: "Quit",
@@ -131,7 +131,7 @@ const EN: Strings = Strings {
     widget_overdue: "Overdue",
 };
 
-/// The language chosen in PLA: 0 = follow Windows, 1 = Turkish, 2 = English (FR-SET-003/012).
+/// The language chosen in PLA: 0 = follow the system, 1 = Turkish, 2 = English (FR-SET-003/012).
 static UI_LANG: AtomicU8 = AtomicU8::new(0);
 
 /// Called at startup and whenever the language setting changes.
@@ -146,7 +146,7 @@ pub fn set_ui_language(lang: Option<&str>) {
     );
 }
 
-/// The saved language wins; without one, Turkish when Windows is Turkish, otherwise English.
+/// The saved language wins; without one, Turkish when the system is Turkish, otherwise English.
 fn lang_code(saved: u8, os_turkish: bool) -> &'static str {
     match saved {
         1 => "tr",
@@ -171,10 +171,20 @@ fn os_turkish() -> bool {
         let lang = unsafe { windows_sys::Win32::Globalization::GetUserDefaultUILanguage() };
         lang & 0x3ff == 0x1f
     }
-    #[cfg(not(windows))]
+    #[cfg(target_os = "linux")]
+    {
+        turkish_locale(["LC_ALL", "LC_MESSAGES", "LANG"].map(|name| std::env::var(name).ok()))
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     {
         false
     }
+}
+
+/// Whether messages are in Turkish: the first of `LC_ALL`, `LC_MESSAGES` and `LANG` that is set says so.
+#[cfg(target_os = "linux")]
+fn turkish_locale(values: [Option<String>; 3]) -> bool {
+    values.into_iter().flatten().find(|v| !v.is_empty()).is_some_and(|v| v.starts_with("tr"))
 }
 
 /// FR-SCH-015: a background job failed twice today. The toast says so in PLA's language (no page is
@@ -420,6 +430,23 @@ mod tests {
         assert_eq!(pick(2, true).done, "Done");
         assert_eq!(pick(0, true).done, "Tamamlandı");
         assert_eq!(pick(0, false).done, "Done");
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_locale_of_a_linux_desktop_is_the_default_language() {
+        let set = |values: [&str; 3]| turkish_locale(values.map(|v| (v != "-").then(|| v.to_owned())));
+        assert!(set(["-", "-", "tr_TR.UTF-8"]));
+        assert!(set(["", "tr_TR.UTF-8", "en_US.UTF-8"]), "an empty one counts as not set");
+        assert!(!set(["C.UTF-8", "tr_TR.UTF-8", "tr_TR.UTF-8"]), "LC_ALL wins");
+        assert!(!set(["-", "-", "-"]));
+    }
+
+    #[test]
+    fn the_tray_names_windows_on_windows_only() {
+        for s in [&TR, &EN] {
+            assert_eq!(s.tray_autostart.contains("Windows"), cfg!(windows), "{}", s.tray_autostart);
+        }
     }
 
     #[test]

@@ -1,3 +1,5 @@
+import { system, type System } from "./platform";
+
 const dict = {
   tr: {
     "welcome.title": "PLA'ya hoş geldin",
@@ -1348,6 +1350,77 @@ const dict = {
 
 export type Key = keyof typeof dict.tr;
 export type Lang = "tr" | "en";
+
+/** The texts that name the system: `dict` has Windows' words, these replace them elsewhere. */
+const variants: Record<Exclude<System, "windows">, Record<Lang, Partial<Record<Key, string>>>> = {
+  linux: {
+    tr: {
+      "error.permission": "Dosyaya erişim izni yok ({detail}). Dosyaya ve klasörüne yazma iznin olduğundan emin ol.",
+      "error.recycle_bin": "Çöp kutusuna taşınamadı ({detail}).",
+      "tree.delete.note": "“{name}” çöp kutusuna taşınsın mı? Görevleri ve ölçümleri kalır; kaynakları silinmiş olarak görünür.",
+      "tree.delete.folder": "“{name}” klasörü ve içindekiler çöp kutusuna taşınsın mı?",
+      "tree.delete.confirm": "Çöp kutusuna taşı",
+      "settings.autostart": "Oturum açılınca başlat",
+      "settings.notify.on": "Bildirimler açık; hatırlatıcılar saatinde bildirim olarak gelir.",
+      "settings.notify.off": "Masaüstünün bildirim hizmetine ulaşılamıyor. Hatırlatıcılar yalnız uygulama içinde, bant olarak görünür.",
+      "settings.notify.openWindows": "Bildirim ayarlarını aç",
+      "settings.notify.sent": "Gönderildi. Görmediysen masaüstünün bildirim ayarlarına bak.",
+    },
+    en: {
+      "error.permission": "Access denied ({detail}). Make sure you can write to the file and its folder.",
+      "error.recycle_bin": "Could not move it to the trash ({detail}).",
+      "tree.delete.note": "Move “{name}” to the trash? Its tasks and measurements stay; their source shows as deleted.",
+      "tree.delete.folder": "Move the folder “{name}” and everything in it to the trash?",
+      "tree.delete.confirm": "Move to trash",
+      "settings.autostart": "Start when I sign in",
+      "settings.notify.on": "Notifications are on; reminders arrive as notifications on time.",
+      "settings.notify.off": "The desktop's notification service cannot be reached. Reminders only show inside the app, as a banner.",
+      "settings.notify.openWindows": "Open notification settings",
+      "settings.notify.sent": "Sent. If you did not see it, check your desktop's notification settings.",
+    },
+  },
+  phone: {
+    tr: {
+      "error.permission": "Telefon erişime izin vermedi ({detail}). PLA'nın dosyalara erişim izninin açık olduğundan emin ol.",
+      "error.recycle_bin": "PLA'nın çöp klasörüne (.pla/trash) taşınamadı ({detail}).",
+      "restore.missing": "Bu kasanın görevleri ve ölçümleri bu telefonda yok. Kasanın {day} tarihli yedeğinden geri yüklensin mi?",
+      "tree.delete.note": "“{name}” PLA'nın çöp klasörüne (.pla/trash) taşınsın mı? Görevleri ve ölçümleri kalır; kaynakları silinmiş olarak görünür.",
+      "tree.delete.folder": "“{name}” klasörü ve içindekiler PLA'nın çöp klasörüne (.pla/trash) taşınsın mı?",
+      "tree.delete.confirm": "Çöp klasörüne taşı",
+      "image.error.clipboard": "Panoda metin ya da okunabilen bir resim yok.",
+      "settings.autostart": "Telefon açılınca başlat",
+      "settings.ai.confirmUnlink": "PLA bu dosyayı kullanmayı bırakacak; dosya telefonunda kalır. Yapay zekâ özellikleri kapanacak.",
+      "settings.backup.hint": "PLA her gün bir kez, telefon boştayken ve şarjdayken veritabanını kasadaki .pla/backup klasörüne yedekler; son 7 yedek tutulur.",
+      "settings.notify.on": "Bildirimler açık; hatırlatıcılar saatinde bildirim olarak gelir.",
+      "settings.notify.off": "PLA'nın bildirim izni kapalı. Hatırlatıcılar yalnız uygulama içinde, bant olarak görünür.",
+      "settings.notify.openWindows": "Bildirimlere izin ver",
+      "settings.notify.sent": "Gönderildi. Görmediysen telefonun bildirim ayarlarına bak.",
+    },
+    en: {
+      "error.permission": "The phone denied access ({detail}). Make sure PLA is allowed to access files.",
+      "error.recycle_bin": "Could not move it to PLA's trash folder (.pla/trash) ({detail}).",
+      "restore.missing": "This vault's tasks and measurements are not on this phone. Restore them from the vault's backup of {day}?",
+      "tree.delete.note": "Move “{name}” to PLA's trash folder (.pla/trash)? Its tasks and measurements stay; their source shows as deleted.",
+      "tree.delete.folder": "Move the folder “{name}” and everything in it to PLA's trash folder (.pla/trash)?",
+      "tree.delete.confirm": "Move to trash folder",
+      "image.error.clipboard": "The clipboard has no text and no image PLA can read.",
+      "settings.autostart": "Start with the phone",
+      "settings.ai.confirmUnlink": "PLA will stop using this file; it stays on your phone. AI features will turn off.",
+      "settings.backup.hint": "Once a day, while the phone is idle and charging, PLA backs up its database to the vault's .pla/backup folder; the last 7 backups are kept.",
+      "settings.notify.on": "Notifications are on; reminders arrive as notifications on time.",
+      "settings.notify.off": "PLA is not allowed to show notifications. Reminders only show inside the app, as a banner.",
+      "settings.notify.openWindows": "Allow notifications",
+      "settings.notify.sent": "Sent. If you did not see it, check the phone's notification settings.",
+    },
+  },
+};
+
+/** Every text as `on` says it. */
+export function textsFor(on: System, language: Lang): Record<Key, string> {
+  return on === "windows" ? dict[language] : { ...dict[language], ...variants[on][language] };
+}
+
+const texts: Record<Lang, Record<Key, string>> = { tr: textsFor(system, "tr"), en: textsFor(system, "en") };
 /** The OS language (FR-SET-003 pre-selection). */
 export const osLang: Lang = langOf(navigator.language.toLowerCase());
 /** The UI language; a live binding, so the app re-renders (keyed on it) after `setLang`. */
@@ -1359,7 +1432,7 @@ export function setLang(next: Lang) {
 }
 
 export function t(key: Key): string {
-  return dict[lang][key];
+  return texts[lang][key];
 }
 
 /** The UI language a locale tag stands for (`tr-TR` is Turkish, anything else English). */
@@ -1369,15 +1442,15 @@ export function langOf(locale: string): Lang {
 
 /** `t` in a given language (for text that is rendered for a language other than the live one). */
 export function tIn(language: Lang, key: Key): string {
-  return dict[language][key];
+  return texts[language][key];
 }
 
 /** A key built at run time (an error code): the chosen language, else English (FR-I18N-007, the
  *  miss is logged), else `null`. */
 export function lookup(key: string): string | null {
-  const here = (dict[lang] as Record<string, string>)[key];
+  const here = (texts[lang] as Record<string, string>)[key];
   if (here !== undefined) return here;
-  const english = (dict.en as Record<string, string>)[key];
+  const english = (texts.en as Record<string, string>)[key];
   console.warn(english === undefined ? `PLA: no text for ${key}` : `PLA: no ${lang} text for ${key}, English shown`);
   return english ?? null;
 }
@@ -1417,7 +1490,7 @@ export function splitError(raw: string): { code: string; detail: string; reason:
  *  reason, or the whole text when it is not a code, is only for "Copy details". */
 export function errorText(raw: string, area?: string): Failure {
   const { code, detail, reason } = splitError(raw);
-  const has = (key: string) => (dict[lang] as Record<string, string>)[key] !== undefined || (dict.en as Record<string, string>)[key] !== undefined;
+  const has = (key: string) => (texts[lang] as Record<string, string>)[key] !== undefined || (texts.en as Record<string, string>)[key] !== undefined;
   const key = [area && `${area}.error.${code}`, `error.${code}`].find((k): k is string => !!k && /^[a-z_.]+$/.test(k) && has(k));
   // a plain sentence (or an unknown code) is not ours to say: shown as unexpected, copied whole
   if (!key) return { text: t("error.unexpected"), details: raw, raw, area };

@@ -11,3 +11,14 @@ export function shellFor(platform: string | undefined, search: string): Shell {
   if (asked === "mobile" || asked === "desktop") return asked;
   return platform === "android" || platform === "ios" ? "mobile" : "desktop";
 }
+
+/** Whose words the texts use (`variants` in i18n.ts); a plain browser reads as Windows. */
+export type System = "windows" | "linux" | "phone";
+
+export function systemFor(platform: string | undefined, search: string): System {
+  if (shellFor(platform, search) === "mobile") return "phone";
+  return platform === "linux" ? "linux" : "windows";
+}
+
+/** The system this page runs on. */
+export const system: System = systemFor(import.meta.env.TAURI_ENV_PLATFORM, globalThis.location?.search ?? "");
