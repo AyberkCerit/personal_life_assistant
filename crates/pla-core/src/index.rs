@@ -378,22 +378,63 @@ pub struct SearchHit {
     pub snippet: String,
     /// The first line holding a searched word, to select when the note opens.
     pub line_text: Option<String>,
+    /// Nothing matched what was typed: this is a near word's result, and the list says so.
+    pub similar: bool,
 }
 
 /// User text as an FTS5 query: every word quoted (so no operator survives), the last one a prefix.
 fn fts_query(text: &str) -> Option<String> {
-    let words: Vec<String> = text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(fold).collect();
-    let last = words.len().checked_sub(1)?;
-    let groups: Vec<String> = words
+    all_of(&typed_words(text).into_iter().map(|w| vec![w]).collect::<Vec<_>>())
+}
+
+fn typed_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(fold).collect()
+}
+
+/// Every group must match, by any of its words; the words of the last group are prefixes.
+fn all_of(groups: &[Vec<String>]) -> Option<String> {
+    let last = groups.len().checked_sub(1)?;
+    let groups: Vec<String> = groups
         .iter()
         .enumerate()
-        .map(|(n, w)| {
+        .map(|(n, words)| {
             let star = if n == last { "*" } else { "" };
-            let variants: Vec<String> = i_variants(w).into_iter().map(|v| format!("\"{}\"{star}", v.replace('"', "\"\""))).collect();
+            let variants: Vec<String> = words.iter().flat_map(|w| i_variants(w)).map(|v| format!("\"{}\"{star}", v.replace('"', "\"\""))).collect();
             format!("({})", variants.join(" OR "))
         })
         .collect();
     Some(groups.join(" AND "))
+}
+
+/// B-16: the typed words with, beside each of five letters or more, the title words one typo from
+/// it; `None` when there is none. Titles only, so it stays quick in a large vault. The near words
+/// come back loosely folded too, for finding the line to select.
+fn near_query(conn: &Connection, text: &str) -> rusqlite::Result<Option<(String, Vec<String>)>> {
+    let typed = typed_words(text);
+    let long: Vec<(usize, Vec<char>)> =
+        typed.iter().enumerate().map(|(n, w)| (n, loose(w).chars().collect::<Vec<_>>())).filter(|(_, w)| forgives_a_typo(w)).collect();
+    if long.is_empty() {
+        return Ok(None);
+    }
+    let mut titles = std::collections::BTreeSet::new();
+    let mut st = conn.prepare("SELECT title FROM note_index")?;
+    let mut rows = st.query([])?;
+    while let Some(r) = rows.next()? {
+        titles.extend(typed_words(&r.get::<_, String>(0)?));
+    }
+    let mut groups: Vec<Vec<String>> = typed.iter().map(|w| vec![w.clone()]).collect();
+    let mut near = Vec::new();
+    for title in titles {
+        let letters: Vec<char> = loose(&title).chars().collect();
+        for (n, word) in &long {
+            // a handful is plenty, and keeps the query short
+            if groups[*n].len() <= 8 && one_typo(word, &letters) {
+                groups[*n].push(title.clone());
+                near.push(letters.iter().collect());
+            }
+        }
+    }
+    Ok(if near.is_empty() { None } else { all_of(&groups).map(|q| (q, near)) })
 }
 
 /// The spellings of `word` with each `i` or `ı` either way: FTS5 keeps `ı` apart from `i`, but a
@@ -493,17 +534,31 @@ pub fn recent(conn: &Connection, since_ms: i64, limit: usize) -> rusqlite::Resul
 pub fn search(conn: &Connection, text: &str, folder: Option<&str>, tag: Option<&str>, limit: usize) -> rusqlite::Result<Vec<SearchHit>> {
     let folder = folder.map(|f| f.trim_matches('/').to_owned()).filter(|f| !f.is_empty());
     let tag = tag.map(|t| key(t.trim().trim_start_matches('#'))).filter(|t| !t.is_empty());
-    let words: Vec<String> = text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(loose).collect();
-    let rows: Vec<(String, String, String, String)> = match fts_query(text) {
-        Some(query) => conn
-            .prepare(&format!(
-                "SELECT f.note_path, n.title, snippet(note_fts, 2, char(2), char(3), '…', 12), f.body
+    let mut words: Vec<String> = text.split(|c: char| !(c.is_alphanumeric() || c == '_')).filter(|w| !w.is_empty()).map(loose).collect();
+    let matching = |query: &str| -> rusqlite::Result<Vec<(String, String, String, String)>> {
+        conn.prepare(&format!(
+            "SELECT f.note_path, n.title, snippet(note_fts, 2, char(2), char(3), '…', 12), f.body
                  FROM note_fts f JOIN note_index n ON n.note_path = f.note_path
                  WHERE note_fts MATCH ?1 AND {IN_FOLDER} AND {HAS_TAG}
                  ORDER BY bm25(note_fts, 0.0, 8.0, 1.0) LIMIT ?4"
-            ))?
-            .query_map(params![query, folder, tag, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
-            .collect::<Result<_, _>>()?,
+        ))?
+        .query_map(params![query, folder, tag, limit as i64], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?
+        .collect()
+    };
+    let mut similar = false;
+    let rows: Vec<(String, String, String, String)> = match fts_query(text) {
+        Some(query) => {
+            let mut rows = matching(&query)?;
+            // The index already drops the Turkish dots; what is left to forgive is a typo.
+            if rows.is_empty() {
+                if let Some((query, near)) = near_query(conn, text)? {
+                    rows = matching(&query)?;
+                    similar = !rows.is_empty();
+                    words.extend(near);
+                }
+            }
+            rows
+        }
         None if tag.is_some() || folder.is_some() => conn
             .prepare(&format!(
                 "SELECT n.note_path, n.title, substr(f.body, 1, 120), f.body
@@ -522,7 +577,7 @@ pub fn search(conn: &Connection, text: &str, folder: Option<&str>, tag: Option<&
         .into_iter()
         .map(|(note_path, title, snippet, body)| {
             let line_text = body.lines().find(|l| matches_line(l)).map(str::to_owned);
-            SearchHit { note_path, title, snippet, line_text }
+            SearchHit { note_path, title, snippet, line_text, similar }
         })
         .collect())
 }
@@ -734,11 +789,30 @@ pub struct QuickHit {
     pub title: String,
     /// The alias that matched, when it was an alias.
     pub alias: Option<String>,
+    /// Matched only with Turkish letters folded or with a typo forgiven.
+    pub similar: bool,
+}
+
+/// Whether `a` is `b` with at most one typo: a letter added, left out, changed, or two swapped.
+fn one_typo(a: &[char], b: &[char]) -> bool {
+    let (long, short) = if a.len() >= b.len() { (a, b) } else { (b, a) };
+    if long.len() - short.len() > 1 {
+        return false;
+    }
+    let Some(i) = (0..short.len()).find(|&i| long[i] != short[i]) else { return true };
+    if long.len() > short.len() {
+        return long[i + 1..] == short[i..];
+    }
+    long[i + 1..] == short[i + 1..] || (i + 1 < long.len() && long[i] == short[i + 1] && long[i + 1] == short[i] && long[i + 2..] == short[i + 2..])
+}
+
+/// A word long enough that one wrong letter still says which word was meant (five letters or more).
+fn forgives_a_typo(word: &[char]) -> bool {
+    word.iter().filter(|c| c.is_alphabetic()).count() >= 5
 }
 
 /// How well `query` matches `name`: starts with it, contains it, or has its letters in order.
 fn fuzzy(query: &str, name: &str) -> Option<f64> {
-    let name = fold(name);
     if name.starts_with(query) {
         return Some(3.0 + query.len() as f64 / name.len().max(1) as f64);
     }
@@ -755,20 +829,46 @@ pub fn quick_open(conn: &Connection, text: &str, limit: usize) -> rusqlite::Resu
     let mut all = names(conn)?;
     if query.is_empty() {
         all.sort_by(|a, b| b.3.cmp(&a.3).then(a.0.cmp(&b.0)));
-        return Ok(all.into_iter().take(limit).map(|(note_path, title, _, _)| QuickHit { note_path, title, alias: None }).collect());
+        return Ok(all.into_iter().take(limit).map(|(note_path, title, _, _)| QuickHit { note_path, title, alias: None, similar: false }).collect());
     }
-    let mut scored: Vec<(f64, QuickHit)> = all
-        .into_iter()
-        .filter_map(|(note_path, title, aliases, _)| {
-            let by_title = fuzzy(&query, &title).map(|s| (s, None));
-            let by_alias = aliases.iter().filter_map(|a| fuzzy(&query, a).map(|s| (s * 0.95, Some(a.clone())))).max_by(|a, b| a.0.total_cmp(&b.0));
-            let by_path = fuzzy(&query, &note_path).map(|s| (s * 0.8, None));
-            let (score, alias) = [by_title, by_alias, by_path].into_iter().flatten().max_by(|a, b| a.0.total_cmp(&b.0))?;
-            Some((score, QuickHit { note_path, title, alias }))
-        })
-        .collect();
+    let mut scored = by_name(&all, |name| fuzzy(&query, &fold(name)));
+    let similar = scored.is_empty();
+    if similar {
+        let folded = loose(&query);
+        scored = by_name(&all, |name| fuzzy(&folded, &loose(name)));
+    }
+    if scored.is_empty() {
+        scored = by_name(&all, typo_score(&query));
+    }
     scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.note_path.len().cmp(&b.1.note_path.len())).then(a.1.note_path.cmp(&b.1.note_path)));
-    Ok(scored.into_iter().take(limit).map(|(_, h)| h).collect())
+    Ok(scored.into_iter().take(limit).map(|(_, h)| QuickHit { similar, ..h }).collect())
+}
+
+/// Each note's best score by its title, an alias or its path.
+fn by_name(all: &[Name], score: impl Fn(&str) -> Option<f64>) -> Vec<(f64, QuickHit)> {
+    all.iter()
+        .filter_map(|(note_path, title, aliases, _)| {
+            let by_title = score(title).map(|s| (s, None));
+            let by_alias = aliases.iter().filter_map(|a| score(a).map(|s| (s * 0.95, Some(a.clone())))).max_by(|a, b| a.0.total_cmp(&b.0));
+            let by_path = score(note_path).map(|s| (s * 0.8, None));
+            let (score, alias) = [by_title, by_alias, by_path].into_iter().flatten().max_by(|a, b| a.0.total_cmp(&b.0))?;
+            Some((score, QuickHit { note_path: note_path.clone(), title: title.clone(), alias, similar: false }))
+        })
+        .collect()
+}
+
+/// A name holding every typed word, allowing each word of five letters or more one typo.
+fn typo_score(query: &str) -> impl Fn(&str) -> Option<f64> {
+    let typed: Vec<Vec<char>> = loose_words(query).iter().map(|w| w.chars().collect()).collect();
+    let usable = typed.iter().any(|w| forgives_a_typo(w));
+    move |name| {
+        if !usable {
+            return None;
+        }
+        let name = loose(name);
+        let words: Vec<Vec<char>> = split_words(&name).iter().map(|w| w.chars().collect()).collect();
+        typed.iter().all(|q| name.contains(&q.iter().collect::<String>()) || forgives_a_typo(q) && words.iter().any(|w| one_typo(q, w))).then_some(1.0)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -869,6 +969,80 @@ mod tests {
         assert_eq!(search(&conn, "randev", None, None, 20).unwrap().len(), 2, "the last word is a prefix");
         assert_eq!(search(&conn, "dişçi kitap", None, None, 20).unwrap().len(), 1, "all words must match");
         assert!(search(&conn, "   ", None, None, 20).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_search_that_finds_nothing_shows_what_is_close() {
+        // User test finding B-16: "butce", "amac" and "toplanrı"
+        let (_t, conn) = db();
+        put(&conn, "notes/Bütçe planı.md", "Aylık harcama.");
+        put(&conn, "notes/Toplantı notu.md", "Amaç belli. toplantı yarın.");
+        put(&conn, "notes/Kedi.md", "Kedi maması.");
+        let paths = |hits: &[SearchHit]| hits.iter().map(|h| h.note_path.clone()).collect::<Vec<_>>();
+        // the full-text index drops the Turkish dots itself
+        for q in ["butce", "amac"] {
+            let hits = search(&conn, q, None, None, 20).unwrap();
+            assert!(hits.len() == 1 && !hits[0].similar, "{q}: {:?}", paths(&hits));
+        }
+        let hits = search(&conn, "toplanrı", None, None, 20).unwrap();
+        assert_eq!(paths(&hits), ["notes/Toplantı notu.md"]);
+        assert!(hits[0].similar);
+        assert_eq!(hits[0].line_text.as_deref(), Some("Amaç belli. toplantı yarın."), "the line holding the near word");
+        for q in ["butxe planı", "bütce plnı notu", "toplantıı", "tolpantı"] {
+            let found = search(&conn, q, None, None, 20).unwrap();
+            assert_eq!(found.is_empty(), q == "bütce plnı notu", "{q}: a short word takes no typo, {:?}", paths(&found));
+        }
+        assert!(search(&conn, "kedy", None, None, 20).unwrap().is_empty(), "under five letters");
+        assert!(search(&conn, "toplxnrı", None, None, 20).unwrap().is_empty(), "two typos");
+        assert!(search(&conn, "toplanrı", Some("daily"), None, 20).unwrap().is_empty(), "the filters hold");
+    }
+
+    #[test]
+    fn quick_open_folds_turkish_letters_and_forgives_one_typo() {
+        // User test finding B-16: the switcher did not find "Bütçe" for "butce"
+        let (_t, conn) = db();
+        put(&conn, "notes/Yıllık Bütçe.md", "x");
+        put(&conn, "notes/Toplantı.md", "---\naliases: [Amaç listesi]\n---\nx");
+        let found = |q: &str| quick_open(&conn, q, 10).unwrap().into_iter().map(|h| (h.title, h.similar)).collect::<Vec<_>>();
+        assert_eq!(found("bütçe"), [("Yıllık Bütçe".to_owned(), false)]);
+        assert_eq!(found("butce"), [("Yıllık Bütçe".to_owned(), true)]);
+        assert_eq!(found("yilik butce"), [("Yıllık Bütçe".to_owned(), true)], "one typo in a word of five letters");
+        assert_eq!(found("amac"), [("Toplantı".to_owned(), true)]);
+        assert_eq!(found("toplanrı"), [("Toplantı".to_owned(), true)]);
+        assert!(found("zzzzzz").is_empty());
+    }
+
+    /// NFR: the second and third try must stay quick in a large vault.
+    #[test]
+    fn a_typo_in_ten_thousand_notes_answers_quickly() {
+        let (_t, conn) = db();
+        let tx = conn.unchecked_transaction().unwrap();
+        for i in 0..10_000 {
+            let title = format!("Kayıt {i} konu{i} toplantısı");
+            tx.execute(
+                "INSERT INTO note_index (note_path, title, aliases, tags, mtime, size, content_hash, tag_keys) VALUES (?1, ?2, '[]', '[]', 1, 1, '', '[]')",
+                params![format!("notes/{title}.md"), title],
+            )
+            .unwrap();
+            tx.execute(
+                "INSERT INTO note_fts (note_path, title, body) VALUES (?1, ?2, ?3)",
+                params![format!("notes/{title}.md"), title, "Bugün bütçe ve amaç konuşuldu, yarın devam. ".repeat(20)],
+            )
+            .unwrap();
+        }
+        tx.commit().unwrap();
+        let time = |what: &str, run: &dyn Fn() -> usize| {
+            let start = std::time::Instant::now();
+            let found = run();
+            println!("{what}: {found} hits in {:?}", start.elapsed());
+            (found, start.elapsed())
+        };
+        for q in ["toplanrısı", "bulunmayanbirsey"] {
+            let (_, took) = time(&format!("search {q}"), &|| search(&conn, q, None, None, 50).unwrap().len());
+            assert!(took.as_millis() < 300 || cfg!(debug_assertions) && took.as_millis() < 3000, "{took:?}");
+            let (_, took) = time(&format!("quick_open {q}"), &|| quick_open(&conn, q, 20).unwrap().len());
+            assert!(took.as_millis() < 300 || cfg!(debug_assertions) && took.as_millis() < 3000, "{took:?}");
+        }
     }
 
     #[test]

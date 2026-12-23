@@ -119,6 +119,7 @@
 
   {#if searching}
     <p class="count" role="status">{hits.length ? tf("search.count", { n: hits.length }) : loading ? "" : t("search.none")}</p>
+    {#if hits.some((h) => h.similar)}<p class="count" role="status">{t("search.similar")}</p>{/if}
     <ul class="hits">
       {#each hits as h (h.note_path)}
         <li>

@@ -128,8 +128,8 @@ export interface MetricInput {
   reps: number | null;
   confirmed: boolean;
 }
-export interface SearchHit { note_path: string; title: string; snippet: string; line_text: string | null }
-export interface QuickHit { note_path: string; title: string; alias: string | null }
+export interface SearchHit { note_path: string; title: string; snippet: string; line_text: string | null; similar?: boolean }
+export interface QuickHit { note_path: string; title: string; alias: string | null; similar?: boolean }
 export interface Backlink { source_path: string; source_title: string; line: number; line_text: string }
 /** Every note and the links between them; an edge is a pair of indexes into `nodes`. */
 export interface NoteGraph { nodes: { path: string; title: string }[]; edges: [number, number][] }
