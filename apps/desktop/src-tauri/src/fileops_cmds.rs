@@ -1,8 +1,6 @@
 //! Tree actions (FR-EDT-004/013, FR-VLT-009/010/015/018): create, rename, move, delete to the
 //! trash, today's note and notes from templates. Errors are `<code>|<detail>|`.
 
-use std::path::Path;
-
 use chrono::Local;
 use pla_core::fileops::{self, check_name};
 use pla_core::files::{self, FileError};
@@ -174,12 +172,11 @@ pub fn deletable(vault: &Vault, rel: &str) -> Result<std::path::PathBuf, String>
     Ok(path)
 }
 
-/// FR-VLT-015: to the system's trash, never deleted for good.
+/// FR-VLT-015: to the trash, never deleted for good.
 #[tauri::command]
 pub fn delete_entry(app: AppHandle, state: State<AppState>, path: String) -> Result<(), String> {
     with_session(&state, |s| {
-        let abs = deletable(&s.vault, &path)?;
-        to_recycle_bin(&abs)?;
+        to_trash(&s.vault, &path)?;
         s.indexer.send(IndexCommand::Rescan);
         Ok(())
     })?;
@@ -187,8 +184,21 @@ pub fn delete_entry(app: AppHandle, state: State<AppState>, path: String) -> Res
     Ok(())
 }
 
+/// Moves the note or folder `rel` to the system's trash, or to the vault's own (`.pla/trash`) where
+/// the system has none (Android, user test finding Y2).
+pub(crate) fn to_trash(vault: &Vault, rel: &str) -> Result<(), String> {
+    let path = deletable(vault, rel)?;
+    #[cfg(any(windows, target_os = "linux"))]
+    let moved = to_recycle_bin(&path);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let moved = fileops::move_to_vault_trash(vault, rel, Local::now().fixed_offset())
+        .map(drop)
+        .map_err(|e| ue(UserError::new("recycle_bin", path.display().to_string()).because(e)));
+    moved
+}
+
 #[cfg(windows)]
-pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
+fn to_recycle_bin(path: &std::path::Path) -> Result<(), String> {
     use windows_sys::Win32::UI::Shell::{
         SHFileOperationW, FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_NOERRORUI, FOF_SILENT, FOF_WANTNUKEWARNING, FO_DELETE, SHFILEOPSTRUCTW,
     };
@@ -217,14 +227,9 @@ pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
 /// The desktop's own trash (user test finding B-06), from where its file manager puts things back.
 /// Where there is none (some network and system mounts) the file stays and the user is told.
 #[cfg(target_os = "linux")]
-pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
+fn to_recycle_bin(path: &std::path::Path) -> Result<(), String> {
     use gio::prelude::FileExt;
     gio::File::for_path(path).trash(gio::Cancellable::NONE).map_err(|e| ue(UserError::new("recycle_bin", path.display().to_string()).because(e)))
-}
-
-#[cfg(not(any(windows, target_os = "linux")))]
-pub(crate) fn to_recycle_bin(path: &Path) -> Result<(), String> {
-    Err(ue(UserError::new("recycle_bin", path.display().to_string())))
 }
 
 #[tauri::command]
@@ -408,7 +413,7 @@ mod tests {
     #[ignore = "run by a_note_goes_to_the_linux_trash"]
     fn trashing_in_a_home_of_its_own() {
         let Some(path) = std::env::var_os(TRASHED) else { return };
-        to_recycle_bin(Path::new(&path)).unwrap();
+        to_recycle_bin(std::path::Path::new(&path)).unwrap();
     }
 
     #[test]
