@@ -369,6 +369,20 @@ pub(super) fn claims(answer: &str, heard: &str, data: bool) -> Vec<Claim> {
         .collect()
 }
 
+/// Whether an answer asks the user for a task's id ("görevin ID'sini belirtin", "what is the task_id?").
+pub(super) fn asks_for_an_id(answer: &str) -> bool {
+    const ASKS: [&str; 11] = ["belirt", "paylas", "ver", "yaz", "gir", "gerek", "ihtiyac", "need", "provide", "give", "please"];
+    answer.split_inclusive(['.', '!', '?', '\n']).any(|sentence| {
+        let w = loose_words(sentence);
+        let id = w
+            .windows(2)
+            .any(|p| (p[0].starts_with("gorev") || p[0].starts_with("task")) && (one_of(&p[1], &["id", "idsi", "idsini", "ids"]) || p[1].starts_with("kimli")));
+        // "(Task ID: 9b97441744ee4aea…)" tells one
+        let tells = w.iter().any(|w| w.len() >= 16 && w.chars().all(|c| c.is_ascii_hexdigit()));
+        id && !tells && (sentence.trim_end().ends_with('?') || w.iter().any(|w| ASKS.iter().any(|a| w.starts_with(a))))
+    })
+}
+
 /// `text` without what stands in quotes or in a [[link]]: titles are the user's words, not claims.
 fn without_quotes(text: &str) -> String {
     let mut out = String::new();

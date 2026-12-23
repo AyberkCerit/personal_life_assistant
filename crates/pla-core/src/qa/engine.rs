@@ -862,10 +862,19 @@ fn cannot_complete_all(lang: &str, persona: &Persona) -> String {
 }
 
 /// B-03: what is said instead of an answer that claims a change no tool made ("tamamladım", "I have
-/// added it" with nothing written); `None`: the answer stands. `notes`: what the model read of them.
+/// added it" with nothing written) or asks for a task's id; `None`: the answer stands. `notes`: what the model read of them.
 fn honest(text: &str, q: &Question<'_>, notes: &str, shown: &[ToolRecord], lang: &str) -> Option<String> {
     let Question { text: question, turns, persona, .. } = *q;
     let wrote = shown.iter().any(|r| r.ok && WRITES.contains(&r.tool.as_str()));
+    let formal = persona.formality == Formality::Formal;
+    // the user knows no ids: the model asked for one when it found no task to complete
+    if !wrote && intent::asks_for_an_id(text) {
+        return Some(match lang {
+            "en" => "I could not tell which task you mean. Could you write its name?".into(),
+            _ if formal => "Hangi görevi kastettiğinizi anlayamadım. Görevin adını yazar mısınız?".into(),
+            _ => "Hangi görevi kastettiğini anlayamadım. Görevin adını yazar mısın?".into(),
+        });
+    }
     // a question is answered from the data, unless it asks PLA to do something or whether it did
     let favour = intent::asks_a_favour(question);
     let looked_up = shown.iter().any(|r| r.ok && READS.contains(&r.tool.as_str())) && intent::only_names(question);
@@ -890,7 +899,6 @@ fn honest(text: &str, q: &Question<'_>, notes: &str, shown: &[ToolRecord], lang:
     };
     // when something was written the rest of the answer is about that; a deletion is never true
     let claim = intent::claims(text, &heard, data).into_iter().find(|c| if wrote { *c == Claim::Deleted } else { !done_before(*c) })?;
-    let formal = persona.formality == Formality::Formal;
     let offered = shown.iter().any(|r| r.ok && r.tool == "suggest_note");
     let text = match (claim, lang) {
         (Claim::Deleted, _) => return Some(cannot_delete(lang, persona, wrote)),
@@ -982,6 +990,33 @@ fn planned_tasks(model: &mut dyn ChatModel, question: &str, now: DateTime<FixedO
         })
         .collect();
     Ok((tasks.len() >= 2).then_some(tasks))
+}
+
+/// The answer without links to PLA's own tools: the model cites "[[query_metrics]]" as if it were a
+/// note. What only led to the link goes with it: "(…)", "Kaynak:", the comma before the next one.
+fn without_tool_links(text: &str) -> String {
+    let mut out = String::new();
+    let mut at = 0;
+    for link in crate::markdown::wikilinks(text).filter(|l| tools::TOOLS.contains(&l.inner.split('|').next().unwrap_or_default().trim())) {
+        out.push_str(&text[at..link.start]);
+        at = link.end;
+        let rest = &text[at..];
+        if let Some(next) = rest.strip_prefix(',') {
+            at = text.len() - next.trim_start_matches(' ').len();
+            continue;
+        }
+        let kept = out.trim_end_matches([' ', ',']);
+        let kept = ["Kaynaklar:", "Kaynak:", "Sources:", "Source:"].iter().find_map(|label| kept.strip_suffix(label)).unwrap_or(kept).trim_end();
+        let (kept, in_brackets) = kept.strip_suffix('(').filter(|_| rest.starts_with(')')).map_or((kept, 0), |k| (k.trim_end(), 1));
+        out.truncate(kept.len());
+        at += in_brackets;
+    }
+    out.push_str(&text[at..]);
+    if at == 0 {
+        out
+    } else {
+        out.trim().to_owned()
+    }
 }
 
 /// `[[…]]` targets in `text`, in order, once each.
@@ -1208,6 +1243,7 @@ fn answer_as(
         Ok(whole) if text.is_empty() => text = whole,
         Ok(_) => {}
     }
+    let text = without_tool_links(&text);
     if let Some(text) = corrected(&text) {
         return Ok(Answer { text, tools: shown, sources: Vec::new() });
     }
@@ -2437,6 +2473,35 @@ Deniz:
         assert_eq!((a.tools[0].result["from"].as_str(), a.tools[0].args.get("from")), (Some("2026-09-30"), None));
         let a = ask(&e, &mut scripted(&[], "Notlarında yok."), "peki geçen hafta toplantıda ne konuştuk?", &[earlier], &plain);
         assert!(a.tools.is_empty(), "{:?}", a.tools);
+    }
+
+    #[test]
+    fn a_tools_name_or_a_task_id_never_reaches_the_user() {
+        // user test 2026-12-23: "[[query_metrics]]" stood in the answer as a link to a note
+        let e = env();
+        crate::index::index_note(&e.cache, "notes/PLA.md", "# PLA\n\nKarar: Tauri.", 0, 1).unwrap();
+        for (model_says, shown) in [
+            ("Bu hafta 7 saat uyudun [[query_metrics]].", "Bu hafta 7 saat uyudun."),
+            ("Bugün iki görevin var ([[query_tasks]]).", "Bugün iki görevin var."),
+            ("Bugün iki görevin var.\n\nKaynak: [[query_tasks]]", "Bugün iki görevin var."),
+            ("Karar Tauri. Kaynaklar: [[PLA]], [[search_notes]]", "Karar Tauri. Kaynaklar: [[PLA]]"),
+            ("Karar Tauri. Kaynaklar: [[search_notes]], [[PLA]]", "Karar Tauri. Kaynaklar: [[PLA]]"),
+            ("[[query_tasks]] Bugün boşsun.", "Bugün boşsun."),
+            ("Karar Tauri [[PLA]], ayrıntı [[PLA Kararları|burada]].", "Karar Tauri [[PLA]], ayrıntı [[PLA Kararları|burada]]."),
+        ] {
+            assert_eq!(ask(&e, &mut scripted(&[], model_says), "neler var?", &[], &Persona::default()).text, shown);
+        }
+        let which = "Hangi görevi kastettiğini anlayamadım. Görevin adını yazar mısın?";
+        for model_says in ["Lütfen tamamlamak istediğiniz görevin ID'sini belirtin.", "Hangi task_id?", "Görev kimliğini paylaşır mısınız?"] {
+            assert_eq!(ask(&e, &mut scripted(&[], model_says), "görevi tamamla", &[], &Persona::default()).text, which, "{model_says}");
+        }
+        for model_says in ["Which task is it? Please give me the task ID.", "I need the task_id."] {
+            let a = ask(&e, &mut scripted(&[], model_says), "please finish my task", &[], &Persona::default());
+            assert_eq!(a.text, "I could not tell which task you mean. Could you write its name?");
+        }
+        for model_says in ["Hangi görev? Adını yazar mısın?", "Kimlik kartını yenilemen gerekiyor."] {
+            assert_eq!(ask(&e, &mut scripted(&[], model_says), "görevi tamamla", &[], &Persona::default()).text, model_says);
+        }
     }
 
     #[test]
