@@ -485,7 +485,7 @@ fn asks_to_send(c: &[String], i: usize) -> bool {
     let turkish = |stems: &str| stems.split(' ').any(|s| in_turkish(c, i, s, Act::Add) == Some(Form::Asks));
     turkish("gonder yolla ilet")
         || i > 0 && is_a_text(&c[i - 1]) && turkish("at cek")
-        || one_of(&c[i], "send forward email text message") && (asked_in_english(c, i, true) || c[0] == "did")
+        || one_of(&c[i], "send forward email text message") && (asked_in_english(c, i, true) || c.starts_with(&["did".to_owned(), "you".to_owned()]))
         || one_of(&c[i], "gonderdin gonderdiniz yolladin yolladiniz ilettin ilettiniz")
 }
 

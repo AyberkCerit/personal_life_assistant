@@ -3212,6 +3212,10 @@ Deniz:
             let (text, _) = answered("Write a message to Ali that the meeting is cancelled", answer);
             assert!(text.starts_with("I can't send messages or emails from here, so nothing was sent."), "{answer} → {text}");
         }
+        // whether the user sent it is a question about the notes
+        for q in ["did I send the report to Ali?", "raporu Ali'ye gönderdim mi?"] {
+            assert_eq!(answered(q, "The report was sent to Ali on Friday.").0, "The report was sent to Ali on Friday.", "{q}");
+        }
         // what stands beside the text is read as ever
         for (q, done) in [
             ("Raporu bitirdim, hocama bir mail yaz", "Rapor yaz"),
