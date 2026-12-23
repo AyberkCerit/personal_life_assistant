@@ -65,8 +65,13 @@ export function mobileStep(step: MobileStep, by: 1 | -1): MobileStep {
   return MOBILE_STEPS[i];
 }
 
-/** The step before `step` when the wizard offers one: not from the end, the vault is made by then. */
-export function wizardBack(step: MobileStep): MobileStep | null {
+/** The step before `step` when the wizard offers one: not from the end, the vault is made by then.
+ *  Opened from the settings (`fromSettings`) it starts at the storage step, and Back from there is
+ *  `cancel`: the vault that is open stays. */
+export function wizardBack(step: MobileStep, fromSettings: true): MobileStep | "cancel" | null;
+export function wizardBack(step: MobileStep, fromSettings?: false): MobileStep | null;
+export function wizardBack(step: MobileStep, fromSettings = false): MobileStep | "cancel" | null {
+  if (fromSettings && step === "storage") return "cancel";
   return step === "language" || step === "done" ? null : mobileStep(step, -1);
 }
 

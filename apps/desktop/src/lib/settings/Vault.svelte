@@ -19,7 +19,8 @@
 
   // FR-SET-014: one vault at a time; switching closes this one and opens the chosen folder with
   // the same checks as the wizard.
-  let { onSwitchVault }: { onSwitchVault: (path: string) => Promise<void> } = $props();
+  // A phone's dialog cannot choose a folder: `onChooseVault` is its own way there (Y7).
+  let { onSwitchVault, onChooseVault }: { onSwitchVault: (path: string) => Promise<void>; onChooseVault?: () => Promise<void> } = $props();
 
   let current = $state<string | null>(null);
   let picked = $state<string | null>(null);
@@ -29,10 +30,15 @@
 
   async function choose() {
     error = null;
-    const path = inTauri ? await open({ directory: true }) : "C:/Notlar";
-    if (typeof path !== "string") return;
-    picked = path;
-    advice = folderAdvice(await api.inspectVaultFolder(path));
+    try {
+      if (onChooseVault) return await onChooseVault();
+      const path = inTauri ? await open({ directory: true }) : "C:/Notlar";
+      if (typeof path !== "string") return;
+      picked = path;
+      advice = folderAdvice(await api.inspectVaultFolder(path));
+    } catch (e) {
+      error = describeError(e);
+    }
   }
 
   async function switchTo() {

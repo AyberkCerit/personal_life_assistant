@@ -122,3 +122,12 @@ describe("onResume", () => {
     expect(calls).toEqual(["rescan"]);
   });
 });
+
+describe("the wizard opened from the settings (user test Y7)", () => {
+  it("goes back to the open vault from its first step, not to the language", () => {
+    expect(wizardBack("storage", true)).toBe("cancel");
+    expect(wizardBack("vault", true)).toBe("storage");
+    expect(wizardBack("done", true)).toBeNull(); // the other vault is open by then
+    expect(wizardBack("storage")).toBe("language");
+  });
+});

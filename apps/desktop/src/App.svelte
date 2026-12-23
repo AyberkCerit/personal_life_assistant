@@ -258,9 +258,9 @@
   }
 
   async function chooseVault() {
-    const picked = inTauri ? await open({ directory: true }) : "C:/Deneme Kasası";
-    if (typeof picked !== "string") return;
     try {
+      const picked = inTauri ? await open({ directory: true }) : "C:/Deneme Kasası";
+      if (typeof picked !== "string") return;
       await vaultOpened(await api.openVault(picked));
     } catch (e) {
       error = describeError(e); // `app_data|<path>` in a sentence, as in the settings (architecture review A2)

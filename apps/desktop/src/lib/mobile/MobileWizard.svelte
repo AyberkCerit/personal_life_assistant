@@ -19,7 +19,13 @@
   import ErrorBanner from "../ui/ErrorBanner.svelte";
   import Logo from "../ui/Logo.svelte";
 
-  let { progress = $bindable(), onLang, onFinish }: { progress: MobileProgress; onLang: (l: Lang) => void; onFinish: (v: VaultInfo) => void } = $props();
+  let { progress = $bindable(), onLang, onFinish, onCancel }: {
+    progress: MobileProgress;
+    onLang: (l: Lang) => void;
+    onFinish: (v: VaultInfo) => void;
+    /** Opened from the settings: Back from the first step returns to the open vault (Y7). */
+    onCancel?: () => void;
+  } = $props();
 
   let heading: HTMLHeadingElement | undefined = $state();
   let page: HTMLElement | undefined = $state();
@@ -45,8 +51,10 @@
 
   /** The Back button, and the phone's back; none while the folder is being set up. */
   export function back() {
-    const previous = wizardBack(progress.step);
-    if (previous && !busy) void go(previous);
+    if (busy) return;
+    const previous = onCancel ? wizardBack(progress.step, true) : wizardBack(progress.step);
+    if (previous === "cancel") onCancel?.();
+    else if (previous) void go(previous);
   }
 
   async function refreshStatus() {

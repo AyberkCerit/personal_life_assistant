@@ -36,8 +36,8 @@ describe("systemFor", () => {
 
 describe("systemButtons", () => {
   it("leaves out what the system cannot open", () => {
-    expect(systemButtons("windows")).toEqual({ folders: true, notificationSettings: true, autostart: true });
-    expect(systemButtons("linux")).toEqual({ folders: true, notificationSettings: false, autostart: true });
-    expect(systemButtons("phone")).toEqual({ folders: false, notificationSettings: false, autostart: false });
+    expect(systemButtons("windows")).toEqual({ folders: true, pickFolder: true, notificationSettings: true, autostart: true });
+    expect(systemButtons("linux")).toEqual({ folders: true, pickFolder: true, notificationSettings: false, autostart: true });
+    expect(systemButtons("phone")).toEqual({ folders: false, pickFolder: false, notificationSettings: false, autostart: false });
   });
 });

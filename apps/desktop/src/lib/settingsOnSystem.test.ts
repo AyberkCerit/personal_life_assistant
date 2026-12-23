@@ -12,6 +12,18 @@ async function section(platform: string, name: "Notifications" | "Privacy" | "Va
   return { html: render(Section as never, { props } as never).body, t };
 }
 
+describe("exporting (user test Y7)", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is said to be on the computer where a phone cannot choose a folder", async () => {
+    for (const [platform, there] of [["windows", true], ["linux", true], ["android", false]] as const) {
+      const { html, t } = await section(platform, "Privacy");
+      expect(/<button.*<\/button>/s.test(html), platform).toBe(there);
+      expect(html.includes(t("settings.privacy.exportOnComputer")), platform).toBe(!there);
+    }
+  });
+});
+
 describe("the settings on each system (user test O9, Y6, Y7)", () => {
   afterEach(() => vi.unstubAllEnvs());
 

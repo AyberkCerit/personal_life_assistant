@@ -36,8 +36,12 @@
 
   async function chooseFile() {
     localError = null;
-    const picked = inTauri ? await open({ filters: [{ name: "GGUF", extensions: ["gguf"] }] }) : "C:/Modeller/gemma.gguf";
-    if (typeof picked === "string") await useFile(picked);
+    try {
+      const picked = inTauri ? await open({ filters: [{ name: "GGUF", extensions: ["gguf"] }] }) : "C:/Modeller/gemma.gguf";
+      if (typeof picked === "string") await useFile(picked);
+    } catch (e) {
+      localError = say(failure(e)); // the dialog itself did not open
+    }
   }
 
   async function useFile(picked: string) {

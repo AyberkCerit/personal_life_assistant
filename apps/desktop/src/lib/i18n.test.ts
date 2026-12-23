@@ -118,7 +118,8 @@ describe("the system's words (user test, small findings B, O9, Y6)", () => {
   it("the phone's settings do not call it a computer", () => {
     for (const language of LANGS) {
       const texts = textsFor("phone", language);
-      const wrong = Object.entries(texts).filter(([key, text]) => /^(settings|restore|tree|mobile)\./.test(key) && /bilgisayar|\bPC\b|this computer/.test(text));
+      // this one does mean the computer: it says where exporting is
+      const wrong = Object.entries(texts).filter(([key, text]) => key !== "settings.privacy.exportOnComputer" && /^(settings|restore|tree|mobile)\./.test(key) && /bilgisayar|\bPC\b|this computer/.test(text));
       expect(wrong.map(([key]) => key)).toEqual([]);
     }
   });

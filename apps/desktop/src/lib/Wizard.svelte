@@ -67,8 +67,12 @@
   }
 
   async function browse() {
-    const picked = inTauri ? await open({ directory: true, defaultPath: progress.path || undefined }) : "C:/Notlar";
-    if (typeof picked === "string") progress.path = picked;
+    try {
+      const picked = inTauri ? await open({ directory: true, defaultPath: progress.path || undefined }) : "C:/Notlar";
+      if (typeof picked === "string") progress.path = picked;
+    } catch (e) {
+      error = failure(e); // the dialog itself did not open; the path can still be typed
+    }
   }
 
   async function useFolder() {

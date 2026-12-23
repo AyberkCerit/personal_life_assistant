@@ -22,10 +22,10 @@
   // NFR-SEC-008: tasks and measurements as CSV files the user keeps.
   async function exportData() {
     error = null;
-    const dir = inTauri ? await open({ directory: true }) : "C:/Belgeler";
-    if (typeof dir !== "string") return;
     busy = true;
     try {
+      const dir = inTauri ? await open({ directory: true }) : "C:/Belgeler";
+      if (typeof dir !== "string") return;
       saved = await api.exportData(dir, lang);
     } catch (e) {
       error = describeError(e);
@@ -68,8 +68,8 @@
 </script>
 
 <p class="statement">{t("settings.privacy.statement")}</p>
-<Row label={t("settings.privacy.export")} hint={t("settings.privacy.export.hint")}>
-  <Button icon={Download} disabled={busy} onclick={() => void exportData()}>{t("settings.privacy.exportButton")}</Button>
+<Row label={t("settings.privacy.export")} hint={t(buttons.pickFolder ? "settings.privacy.export.hint" : "settings.privacy.exportOnComputer")}>
+  {#if buttons.pickFolder}<Button icon={Download} disabled={busy} onclick={() => void exportData()}>{t("settings.privacy.exportButton")}</Button>{/if}
 </Row>
 {#if saved.length > 0}
   <div role="status" class="saved">

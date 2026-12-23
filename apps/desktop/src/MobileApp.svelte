@@ -52,6 +52,8 @@
 
   let loaded = $state(false);
   let wizard = $state(false);
+  /** The wizard was opened from the settings, over a vault that is open. */
+  let changingVault = $state(false);
   // MOB-UI-003: while the keyboard is up, the tab bar and the capture button make way for the
   // Markdown strip, which then sits right on top of the keyboard.
   let keyboard = $state(false);
@@ -473,6 +475,28 @@
     wizard = true;
   }
 
+  // Settings > Vault > Browse (user test finding Y7): the same way, with the open vault to go back to.
+  async function chooseOtherVault() {
+    await editor?.close(); // a note that cannot be saved keeps the settings open, with the reason
+    closeSettings();
+    changingVault = true;
+    chooseVault();
+  }
+
+  function wizardDone(info: VaultInfo) {
+    wizard = false;
+    changingVault = false;
+    nav.rollback({ tab: "today", stacks: [] }); // every tab's notes may be of the vault before
+    apply(nav.current());
+    void vaultOpened(info).then(() => tasksVersion++, (e) => (error = failure(e)));
+  }
+
+  function wizardCancelled() {
+    wizard = false;
+    changingVault = false;
+    void takeCaptures(); // a share that came meanwhile
+  }
+
   function switchLanguage(l: Lang) {
     setLang(l);
     uiLang = l;
@@ -687,7 +711,13 @@
 {:else if lostVault !== null && !wizard}
   <StorageLost path={lostVault} asking={regranting} denied={regrantDenied} onGrant={() => void regrant()} onAppStorage={switchToAppStorage} />
 {:else if wizard}
-  <MobileWizard bind:this={wizardPage} bind:progress={wizardProgress} onLang={switchLanguage} onFinish={(v) => { wizard = false; void vaultOpened(v); }} />
+  <MobileWizard
+    bind:this={wizardPage}
+    bind:progress={wizardProgress}
+    onLang={switchLanguage}
+    onFinish={wizardDone}
+    onCancel={changingVault ? wizardCancelled : undefined}
+  />
 {:else if vaultPath === null}
   <main class="welcome">
     <Logo size={64} />
@@ -813,6 +843,7 @@
     onLanguage={settingsLanguage}
     onTheme={settingsTheme}
     onSwitchVault={settingsSwitchVault}
+    onChooseVault={chooseOtherVault}
     onBeforeRestore={async () => void (await editor?.close())}
   />
 {/if}

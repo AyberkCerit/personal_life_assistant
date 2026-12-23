@@ -25,6 +25,8 @@ export function systemButtons(on: System) {
   return {
     /** "Show in folder": a phone has no file manager to open one of PLA's folders in. */
     folders: on !== "phone",
+    /** A phone's dialog cannot choose a folder (`FolderPickerNotImplemented`, user test finding Y7). */
+    pickFolder: on !== "phone",
     /** Linux desktops share no address for their notification settings. */
     notificationSettings: on === "windows",
     /** Start at sign-in is a desktop's. */
