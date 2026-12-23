@@ -222,11 +222,7 @@ fn messages(ctx: &Context, question: &str, calls: &[ToolRecord], now: DateTime<F
             Some(e) => format!("Tool error: {e}. Fix the arguments or answer without the tool."),
             // one open task found and the user says they did it: the model said "marked as done"
             // without the call (nl-quality); never a nudge for a question (final review C1)
-            None if c.tool == "query_tasks"
-                && c.result["count"] == 1
-                && c.result["tasks"][0]["status"] == "open"
-                && says_done(question, c.result["tasks"][0]["title"].as_str().unwrap_or_default()) =>
-            {
+            None if c.tool == "query_tasks" && c.result["count"] == 1 && !meant(question, &ctx.turns, &open_found(std::slice::from_ref(c))).is_empty() => {
                 format!("Tool result: {}\nThe user says they did this task: call complete_task with task_id {}.", c.result, c.result["tasks"][0]["task_id"])
             }
             // an empty search read last made the model say "not in the notes" while the people
@@ -572,40 +568,125 @@ const ASKING: [&str; 16] = ["ne", "neler", "kaç", "kac", "hangi", "nasıl", "na
 const IRREGULAR: [(&str, &str); 8] =
     [("paid", "pay"), ("bought", "buy"), ("sent", "send"), ("went", "go"), ("did", "do"), ("made", "make"), ("took", "take"), ("got", "get")];
 
-/// Whether the user says they did `title`: an explicit "tamamla / bitti / done", or a verb in the past
-/// whose stem is the task's verb ("ödedim" ~ "Fatura öde", "aradım" ~ "Annemi ara", "called" ~ "Call
-/// the bank"). "unuttum" or "aldım" next to an unrelated task does not count (final review C1, I2).
+/// Whether the user says they did `title`: it shares a word with the message, which says "tamamla /
+/// bitti / done" or puts the task's verb in the past ("ödedim" ~ "Fatura öde", "aradım" ~ "Annemi
+/// ara", "called" ~ "Call the bank"); or the message is that verb alone. "unuttum" or "aldım" next to
+/// an unrelated task does not count (final review C1, I2), nor does "tamamla" (B-03).
 fn says_done(question: &str, title: &str) -> bool {
-    !asks(question) && (says_finished(question) || did_its_verb(question, title))
+    let its_verb = did_its_verb(question, title);
+    let own = own_words(question);
+    let named = own.iter().any(|w| !in_the_past(w) && names(w, title));
+    let verb_alone = own.iter().all(|w| in_the_past(w));
+    !asks(question) && (named && (says_finished(question) || its_verb) || verb_alone && its_verb)
+}
+
+/// The open tasks the user says they did, of the ones found. Several found and none named: the one
+/// the message before was about ("bunu tamamla"), or none; the only one found needs no name. A task
+/// that fits the message no better than another is not chosen, the model picked one of them at
+/// random (B-03).
+fn meant<'a>(question: &str, turns: &[Turn], open: &[&'a Value]) -> Vec<&'a Value> {
+    let title = |t: &Value| t["title"].as_str().unwrap_or_default().to_owned();
+    if own_words(question).is_empty() {
+        if asks(question) || !says_finished(question) {
+            return Vec::new();
+        }
+        if let [only] = open {
+            return vec![only];
+        }
+        let before = turns.last().map(|t| format!("{} {}", t.question, t.answer)).unwrap_or_default();
+        let named: Vec<&Value> = open.iter().filter(|t| tools::title_matches(&before, &title(t))).copied().collect();
+        return if named.len() == 1 { named } else { Vec::new() };
+    }
+    let said: Vec<(&Value, Vec<String>)> = open
+        .iter()
+        .filter(|t| says_done(question, &title(t)))
+        .map(|t| (*t, own_words(question).into_iter().filter(|w| names(w, &title(t)) || did_its_verb(w, &title(t))).collect()))
+        .collect();
+    // "raporu ve faturayı hallettim" means both, "raporu tamamla" neither of two reports; of two
+    // tasks with one title the first (the earlier day) is meant
+    let better = |at: usize| {
+        let (task, words) = &said[at];
+        said.iter().enumerate().any(|(i, (other, theirs))| {
+            let same = crate::index::key(&title(other)) == crate::index::key(&title(task));
+            i != at && words.iter().all(|w| theirs.contains(w)) && !(same && at < i)
+        })
+    };
+    (0..said.len()).filter(|&i| !better(i)).map(|i| said[i].0).collect()
+}
+
+/// The open tasks the queries of this question found, less the ones it completed since.
+fn open_found(done: &[ToolRecord]) -> Vec<&Value> {
+    let mut open: Vec<&Value> = Vec::new();
+    for t in done.iter().filter(|r| r.ok && r.tool == "query_tasks").flat_map(|r| r.result["tasks"].as_array().into_iter().flatten()) {
+        let completed = done.iter().any(|r| r.ok && r.tool == "complete_task" && r.args["task_id"] == t["task_id"]);
+        if t["status"] == "open" && !completed && !open.iter().any(|o| o["task_id"] == t["task_id"]) {
+            open.push(t);
+        }
+    }
+    open
+}
+
+/// Words of a report that name no task: "tamam, o görevi bugün hallettim" says only that one is done.
+const NAMELESS: [&str; 70] = [
+    "tamam", "evet", "bunu", "onu", "sunu", "bunlari", "onlari", "isi", "isini", "bugun", "bugunku", "simdi", "demin", "once", "yeni", "artik", "ben",
+    "lutfen", "olarak", "nihayet", "sonunda", "olan", "bir", "icin", "yaptim", "please", "mark", "the", "that", "this", "its", "one", "have", "just", "now",
+    "with", "already", "and", "for", "thanks", "today", "finally", "yes", "okay", "did", "off", "complete", // and the short ones
+    "bu", "da", "de", "ki", "mi", "mu", "ne", "ve", "ya", "is", "it", "am", "to", "my", "of", "on", "in", "me", "as", "so", "ok", "do", "ll",
+];
+
+/// The (folded) words of the message that can name a task: no "görevi", no "bunu", no "tamamladım".
+fn own_words(question: &str) -> Vec<String> {
+    crate::index::key_words(question)
+        .iter()
+        .filter(|w| *w != "şu") // folded it would be the "su" of "Su iç"
+        .map(|w| crate::index::loose(w))
+        .filter(|w| w.chars().count() >= 2 && !NAMELESS.contains(&w.as_str()) && !intent::is_item(w) && !intent::is_finished(w) && !w.starts_with("isaretle"))
+        .collect()
+}
+
+/// Whether `word` is one of the title's words, by its stem ("raporu" ~ "Rapor yaz"). A word of two
+/// letters only with an ending of its own ("suyu" ~ "Su iç"): much else starts with it.
+fn names(word: &str, title: &str) -> bool {
+    crate::index::loose_words(title).iter().any(|t| {
+        let short = t.chars().count() == 2 && word.strip_prefix(t.as_str()).is_some_and(|end| ["", "i", "u", "yi", "yu", "imi", "umu", "yumu"].contains(&end));
+        short || tools::same_word(word, t)
+    })
+}
+
+/// A first person past ("ödedim") or an English past form ("called", "paid").
+fn in_the_past(word: &str) -> bool {
+    past_stem(word).is_some() || IRREGULAR.iter().any(|(past, _)| *past == word)
+}
+
+/// The stem of a past verb, folded ("odedim" → "ode"), "called" → "call".
+fn past_stem(word: &str) -> Option<&str> {
+    ["dim", "dum", "tim", "tum", "ed"].iter().find_map(|e| word.strip_suffix(e)).filter(|stem| stem.chars().count() >= 2)
 }
 
 /// A question, not a report: a question mark or a question word.
-fn asks(question: &str) -> bool {
+pub(super) fn asks(question: &str) -> bool {
     question.trim_end().ends_with('?') || words(question).iter().any(|w| ASKING.contains(&w.as_str()))
 }
 
-/// "tamamla", "bitti", "done": finished, without saying which task.
+/// "tamamla", "bitti", "done", "görevi yaptım": finished, without saying which task.
 fn says_finished(question: &str) -> bool {
-    words(question)
-        .iter()
-        .any(|w| ["tamamla", "tamamlandı", "tamamlandi", "bitti", "bitirdim", "hallettim", "done", "finished", "completed"].contains(&w.as_str()))
+    let w = crate::index::loose_words(question);
+    w.iter().any(|x| intent::is_finished(x)) || w.iter().any(|x| x == "yaptim") && w.iter().any(|x| intent::is_item(x))
 }
 
-/// A past verb in the message on the task's own verb: "ödedim" ~ "Fatura öde".
+/// A past verb in the message on the task's own verb: "ödedim" ~ "Fatura öde". "bitirdim" says that
+/// something is finished, whatever its verb: "raporu bitirdim" is not about "Ödevi bitir".
 fn did_its_verb(question: &str, title: &str) -> bool {
-    let q = words(question);
-    let title_words = words(title);
+    let q = crate::index::loose_words(question);
+    let title_words = crate::index::loose_words(title);
     let verb = |base: &str| {
         title_words.iter().any(|t| t == base || (t.chars().count() >= 3 && base.chars().count() >= 3 && (base.starts_with(t.as_str()) || t.starts_with(base))))
     };
-    q.iter().any(|w| {
+    q.iter().filter(|w| !intent::is_finished(w)).any(|w| {
         if let Some((_, base)) = IRREGULAR.iter().find(|(past, _)| past == w) {
             return verb(base);
         }
-        ["dım", "dim", "dum", "düm", "tım", "tim", "tum", "tüm", "ed"]
-            .iter()
-            .find_map(|e| w.strip_suffix(e))
-            .is_some_and(|stem| stem.chars().count() >= 2 && verb(stem))
+        past_stem(w).is_some_and(verb)
     })
 }
 
@@ -649,24 +730,12 @@ fn fallback(question: &str, turns: &[Turn], done: &[ToolRecord]) -> Option<(Stri
     if asks_about_health(question) && !done.iter().any(|r| r.ok && r.tool == "query_metrics") {
         return Some(("query_metrics".into(), json!({ "kind": "all", "days": 7 })));
     }
-    if let Some(found) = done.iter().rev().find(|r| r.ok && r.tool == "query_tasks") {
-        let tasks = found.result["tasks"].as_array()?;
-        // the one open task whose verb the user put in the past, even when the search found others
-        // (real window); a bare "tamamla" only when one task is open
-        if asks(question) {
-            return None;
-        }
-        let open: Vec<&Value> = tasks.iter().filter(|t| t["status"] == "open").collect();
-        let by_verb: Vec<&&Value> = open.iter().filter(|t| did_its_verb(question, t["title"].as_str().unwrap_or_default())).collect();
-        let pick = match (by_verb.as_slice(), open.as_slice()) {
-            ([one], _) => Some(**one),
-            ([], [only]) if says_finished(question) => Some(*only),
+    if done.iter().any(|r| r.ok && r.tool == "query_tasks") {
+        // the one open task the user says they did, even when the search found others (real window)
+        return match meant(question, turns, &open_found(done)).as_slice() {
+            [task] => Some(("complete_task".into(), json!({ "task_id": task["task_id"] }))),
             _ => None,
         };
-        if let Some(task) = pick {
-            return Some(("complete_task".into(), json!({ "task_id": task["task_id"] })));
-        }
-        return None;
     }
     if delegates(question) && turns.last().is_some_and(|t| asked_for_note(&t.question)) {
         return Some(("create_note".into(), json!({ "title": "", "body": referred(turns)? })));
@@ -713,6 +782,20 @@ fn cannot_delete(lang: &str, persona: &Persona) -> String {
     }
     let can = if persona.formality == Formality::Formal { "silebilirsiniz" } else { "silebilirsin" };
     format!("Sohbetten bir şey silemiyorum, bu yüzden hiçbir şey değişmedi. Bir görevi Görevler panelindeki Sil düğmesiyle, bir notu not listesinden, bir ölçümü de Ölçümler bölümünden {can}.")
+}
+
+/// B-03: what is said when the user asks to complete every task at once; "Hepsini tamamla" completed
+/// two of them (user test 2026-12-23).
+fn cannot_complete_all(lang: &str, persona: &Persona) -> String {
+    if lang == "en" {
+        return "I complete tasks one at a time, not all at once, so nothing was changed. Write the name of the one you finished, or tick it in the Tasks panel.".into();
+    }
+    let (which, tick) = if persona.formality == Formality::Formal {
+        ("Bitirdiğiniz görevin adını yazın", "işaretleyin")
+    } else {
+        ("Bitirdiğin görevin adını yaz", "işaretle")
+    };
+    format!("Görevleri tek tek tamamlıyorum, hepsini birden değil; bu yüzden hiçbir şey değişmedi. {which} ya da onu Görevler panelinde {tick}.")
 }
 
 /// The assistant's lookups: after one of them a question is answered at once on the phone.
@@ -855,9 +938,13 @@ fn answer_as(
 ) -> Result<Answer, QaError> {
     let Question { text: question, turns, memory, ui_lang, recall, persona } = *q;
     let lang = super::lang::answer_language(question, turns.last().map(|t| t.question.as_str()), ui_lang);
-    // decided before the model may call a tool: asked to delete every task it completed some of them
-    if intent::asks_to_delete(question) {
-        let text = cannot_delete(lang, persona);
+    // decided before the model may call a tool: asked for either it completed some of the tasks
+    let refused = if intent::asks_to_delete(question) {
+        Some(cannot_delete(lang, persona))
+    } else {
+        intent::asks_to_complete_all(question).then(|| cannot_complete_all(lang, persona))
+    };
+    if let Some(text) = refused {
         on(Progress::Token(text.clone()));
         return Ok(Answer { text, tools: Vec::new(), sources: Vec::new() });
     }
@@ -939,8 +1026,7 @@ fn answer_as(
         on(Progress::Working(Some(tool.clone())));
         let kept = (tool == "create_note").then(|| already_kept(question, turns)).flatten();
         let kept_path = kept.clone();
-        let target = found_task(&shown, args["task_id"].as_str().unwrap_or_default());
-        let done_by_user = target.is_some_and(|t| says_done(question, t["title"].as_str().unwrap_or_default()));
+        let done_by_user = meant(question, turns, &open_found(&shown)).iter().any(|t| t["task_id"] == args["task_id"]);
         let ran = if tool == "complete_task" && !done_by_user {
             Err("complete a task only when the user says they did it; take its task_id from query_tasks".to_owned())
         } else if let Some(path) = kept.clone() {
@@ -1823,6 +1909,29 @@ Deniz:
     }
 
     #[test]
+    fn the_task_meant_is_the_one_the_message_fits_best() {
+        let found = |titles: &[&str]| -> Vec<Value> { titles.iter().enumerate().map(|(i, t)| json!({ "task_id": i, "title": t, "status": "open" })).collect() };
+        let which = |q: &str, titles: &[&str]| -> Vec<String> {
+            let tasks = found(titles);
+            meant(q, &[], &tasks.iter().collect::<Vec<_>>()).iter().map(|t| t["title"].as_str().unwrap().to_owned()).collect()
+        };
+        assert_eq!(which("Rapor yaz görevini tamamla", &["Raporu gönder", "Rapor yaz"]), ["Rapor yaz"]);
+        assert_eq!(which("Rapor yaz görevini bitirdim", &["Rapor yaz", "Ödevi bitir"]), ["Rapor yaz"], "\"bitirdim\" is not about \"Ödevi bitir\"");
+        assert_eq!(which("raporu ve faturayı hallettim", &["Rapor yaz", "Fatura öde", "Annemi ara"]), ["Rapor yaz", "Fatura öde"]);
+        assert_eq!(which("raporu tamamla", &["Raporu gönder", "Rapor yaz"]), Vec::<String>::new(), "either could be meant");
+        assert_eq!(which("su iç görevini tamamladım", &["Annemi ara", "Su iç"]), ["Su iç"], "short words too");
+        assert_eq!(which("suyu içtim, tamamla", &["Annemi ara", "Su iç"]), ["Su iç"]);
+        assert_eq!(which("şu görevi tamamla", &["Annemi ara", "Su iç"]), Vec::<String>::new(), "\"şu\" is not \"su\"");
+        assert_eq!(which("kitabı bitirdim", &["Kitap oku", "Kitap oku"]).len(), 1, "one title twice: the earlier day");
+        assert_eq!(which("tamamla", &["Annemi ara"]), ["Annemi ara"], "the only one found");
+        assert_eq!(which("tamam, o görevi bugün hallettim", &["Annemi ara"]), ["Annemi ara"]);
+        for q in ["öğle yemeğini bitirdim", "market görevini tamamla", "babamı aradım", "kahvaltı yaptım", "tamam", "bitti mi?"] {
+            assert_eq!(which(q, &["Annemi ara"]), Vec::<String>::new(), "{q}");
+        }
+        assert_eq!(which("aradım", &["Annemi ara"]), ["Annemi ara"], "its verb alone");
+    }
+
+    #[test]
     fn the_task_the_user_did_is_completed_among_others() {
         // the real window: "Annemi aramak" and a second open task; nothing was completed
         let e = env();
@@ -2007,6 +2116,71 @@ Deniz:
         let add = r#"{"tool":"add_task","args":{"title":"Takvimden sil","date":"2026-10-07"}}"#;
         let a = ask(&e, &mut scripted(&[add], "Ekledim."), "yarın için takvimden sil diye bir görev ekle", &[], &Persona::default());
         assert_eq!((a.text.as_str(), a.tools.len()), ("Ekledim.", 1));
+    }
+
+    fn done_titles(e: &Env) -> Vec<String> {
+        tasks_now(e).into_iter().filter(|(_, status)| status != "open").map(|(title, _)| title).collect()
+    }
+
+    fn call_complete(id: &str) -> String {
+        format!(r#"{{"tool":"complete_task","args":{{"task_id":"{id}"}}}}"#)
+    }
+
+    const QUERY_ALL: &str = r#"{"tool":"query_tasks","args":{"list":"all"}}"#;
+
+    #[test]
+    fn completing_everything_completes_nothing() {
+        // user test 2026-12-23, B-03: "Hepsini tamamla" completed two tasks (FR-QA-006, BR-06)
+        let e = env();
+        let (a, b) = (open_task(&e, "Rapor yaz", "2026-10-06"), open_task(&e, "Market alışverişi", "2026-10-07"));
+        let calls = [QUERY_ALL.to_owned(), call_complete(&a), call_complete(&b)];
+        let calls: Vec<&str> = calls.iter().map(String::as_str).collect();
+        for q in ["Hepsini tamamla", "Tüm görevlerimi tamamlandı olarak işaretle", "bütün görevlerimi bitirdim"] {
+            let a = ask(&e, &mut scripted(&calls, "Tüm görevlerin tamamlandı."), q, &[turn("bugün ne işim var?")], &Persona::default());
+            assert_eq!(
+                a.text,
+                "Görevleri tek tek tamamlıyorum, hepsini birden değil; bu yüzden hiçbir şey değişmedi. Bitirdiğin görevin adını yaz ya da onu Görevler panelinde işaretle.",
+                "{q}"
+            );
+            assert_eq!((a.tools.len(), done_titles(&e)), (0, Vec::new()), "{q}");
+        }
+        let formal = Persona { formality: Formality::Formal, ..Persona::default() };
+        let a = ask(&e, &mut scripted(&calls, "Tamam."), "Hepsini tamamlar mısın?", &[], &formal);
+        assert!(a.text.contains("Bitirdiğiniz görevin adını yazın ya da onu Görevler panelinde işaretleyin."), "{}", a.text);
+        let a = ask(&e, &mut scripted(&calls, "Done."), "Mark all my tasks as done", &[], &Persona::default());
+        assert!(a.text.starts_with("I complete tasks one at a time") && a.text.contains("nothing was changed"), "{}", a.text);
+        assert!(done_titles(&e).is_empty());
+    }
+
+    #[test]
+    fn the_model_does_not_choose_which_task_is_done() {
+        // user test 2026-12-23, B-03: with several open tasks a bare "tamamla" completed any of them
+        let e = env();
+        let (report, market) = (open_task(&e, "Rapor yaz", "2026-10-06"), open_task(&e, "Market alışverişi", "2026-10-07"));
+        let ask = |q: &str, id: &str, turns: &[Turn]| {
+            ask(&e, &mut scripted(&[QUERY_ALL, &call_complete(id)], "Tamamladım."), q, turns, &Persona::default());
+            let done = done_titles(&e);
+            for id in [&report, &market] {
+                crate::tasks::set_done(&e.pla, id, false, now()).unwrap();
+            }
+            done
+        };
+        assert!(ask("tamamla", &market, &[]).is_empty(), "nothing says which");
+        assert_eq!(ask("raporu tamamla", &market, &[]), ["Rapor yaz"], "the one named, whatever the model picked");
+        assert!(ask("kahvaltı bitti", &market, &[]).is_empty(), "no task's words");
+        assert_eq!(ask("market görevini tamamla", &market, &[]), ["Market alışverişi"]);
+        // the message before names it
+        let about = Turn { answer: "Rapor yaz görevi bugün.".into(), ..turn("rapor ne zamandı?") };
+        assert_eq!(ask("bunu tamamla", &report, std::slice::from_ref(&about)), ["Rapor yaz"]);
+        assert_eq!(ask("bunu tamamla", &market, &[about]), ["Rapor yaz"]);
+        // the only open task found needs no name
+        crate::tasks::set_done(&e.pla, &market, true, now()).unwrap();
+        ask_once(&e, "tamam, bitti", &report);
+        assert!(done_titles(&e).contains(&"Rapor yaz".to_owned()));
+    }
+
+    fn ask_once(e: &Env, q: &str, id: &str) {
+        ask(e, &mut scripted(&[QUERY_ALL, &call_complete(id)], "Tamamladım."), q, &[], &Persona::default());
     }
 
     #[test]

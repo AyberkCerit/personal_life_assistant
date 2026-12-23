@@ -2,6 +2,7 @@
 //! it from saying or doing what nobody asked (user test 2026-12-23). They are narrow on purpose, in
 //! Turkish and English: when a sentence is not clearly one of these, the model decides as before.
 
+use super::engine::asks;
 use crate::index::loose_words;
 
 /// The words of each clause, folded without Turkish letters ("Görevlerimi, sil" typed any way). The
@@ -21,7 +22,7 @@ fn one_of(w: &str, list: &[&str]) -> bool {
 
 /// Whether a (folded) word names something PLA keeps: a task, a reminder, a note, a record, a
 /// measurement or a list of them. A bare "not" is left out: it is also "not al".
-fn is_item(w: &str) -> bool {
+pub(super) fn is_item(w: &str) -> bool {
     let starts = |stems: &[&str]| stems.iter().any(|s| w.starts_with(s));
     (starts(&["gorev", "hatirlatici", "hatirlatma", "alarm", "olcum", "notlar", "kayit", "liste"]) && !starts(&["gorevli", "gorevlen", "kayitli", "listele"]))
         || one_of(w, &["notu", "notum", "notumu", "notun", "notunu", "kaydi", "kaydimi", "kaydini"])
@@ -130,7 +131,7 @@ fn asks_to_keep(text: &str) -> bool {
 /// "hepsini sil", "cancel the reminder"). The assistant has no tool for that (FR-QA-006), so the
 /// answer is not left to the model. The thing must be named, or be a pronoun: "aboneliği iptal et" is
 /// something to do, not something to delete.
-pub fn asks_to_delete(text: &str) -> bool {
+pub(super) fn asks_to_delete(text: &str) -> bool {
     const THEM: [&str; 9] = ["hepsini", "tumunu", "tamamini", "bunu", "onu", "sunu", "bunlari", "onlari", "sunlari"];
     const THEM_EN: [&str; 9] = ["it", "them", "all", "everything", "both", "that", "this", "these", "those"];
     let object = |c: &[String]| c.iter().any(|w| is_item(w) || one_of(w, &THEM));
@@ -145,6 +146,89 @@ pub fn asks_to_delete(text: &str) -> bool {
                 turkish && (object(&c[..i]) || object(after)) || english && (after.iter().any(|w| is_item(w)) || them)
             })
         })
+}
+
+const COMPLETE: [Verb; 3] = [
+    Verb {
+        now: &["tamamla", "tamamlayin", "tamamlasana", "tamamlayalim", "tamamlansin"],
+        could: &["tamamlar", "tamamlayabilir"],
+        wish: &["tamamlamani", "tamamlamanizi"],
+    },
+    Verb { now: &["bitir", "bitirin", "bitirelim", "bitsin"], could: &["bitirir", "bitirebilir"], wish: &["bitirmeni", "bitirmenizi"] },
+    MARK,
+];
+
+const MARK: Verb = Verb {
+    now: &["isaretle", "isaretleyin", "isaretlesene", "isaretleyelim", "isaretlensin"],
+    could: &["isaretler", "isaretleyebilir"],
+    wish: &["isaretlemeni", "isaretlemenizi"],
+};
+
+/// Finished, in the past: the report of something done.
+const FINISHED: [&str; 8] = ["tamamladim", "tamamladik", "tamamlandi", "bitti", "bitirdim", "bitirdik", "hallettim", "hallettik"];
+const FINISHED_EN: [&str; 3] = ["done", "finished", "completed"];
+
+/// Whether a (folded) word says that something is finished, or asks to complete it.
+pub(super) fn is_finished(w: &str) -> bool {
+    one_of(w, COMPLETE[0].now) || one_of(w, &FINISHED) || one_of(w, &FINISHED_EN)
+}
+
+/// Whether a clause speaks of all tasks at once: "hepsini", "bütün görevlerimi", "her şeyi", "all my
+/// tasks", "everything". "ödevlerin hepsini" is all of something else.
+fn whole(c: &[String]) -> bool {
+    let near = |i: usize, n: usize, f: &dyn Fn(&str) -> bool| c.iter().skip(i + 1).take(n).any(|w| f(w));
+    let task = |w: &str| {
+        ["gorev", "hatirlatici", "task", "reminder", "todo"].iter().any(|s| w.starts_with(s)) || one_of(w, &["isler", "isleri", "islerim", "islerimi"])
+    };
+    c.iter().enumerate().any(|(i, w)| match w.as_str() {
+        "hepsini" | "hepsi" | "tumunu" | "tumu" | "tamamini" => i.checked_sub(1).is_none_or(|p| {
+            let owner = c[p].as_str();
+            let genitive = (owner.ends_with("in") || owner.ends_with("un")) && !one_of(owner, &["bugun", "dun", "yarin"]);
+            !genitive || task(owner) || one_of(owner, &["bunlarin", "onlarin", "sunlarin", "islerin", "islerimin"])
+        }),
+        "butun" | "tum" => near(i, 3, &task),
+        "her" => near(i, 1, &|w| task(w) || w.starts_with("sey")),
+        "herseyi" | "everything" => true,
+        "every" => near(i, 2, &task),
+        "all" => {
+            i > 0 && one_of(&c[i - 1], &["them", "these", "those"])
+                || near(i, 4, &|w| task(w) || one_of(w, &["them", "these", "those"]))
+                || c.get(i + 1).is_none_or(|w| one_of(w, &["as", "off", "done", "complete", "completed", "now", "please"]))
+        }
+        _ => false,
+    })
+}
+
+/// B-03: whether the user asks to complete every task ("hepsini tamamla", "mark all my tasks as
+/// done") or says they finished them all. Tasks are completed one at a time (FR-QA-006, BR-06), so
+/// none is, and the answer is not left to the model. What the user means to do ("hepsini bitirmek
+/// istiyorum", "I want to finish everything") and how last week went are neither.
+pub(super) fn asks_to_complete_all(text: &str) -> bool {
+    let words = loose_words(text);
+    let past = words.iter().any(|w| one_of(w, &["dun", "gecen", "gectigimiz", "yesterday", "last"]));
+    let report = !asks(text) && !past;
+    let done =
+        |c: &[String]| c.iter().any(|w| one_of(w, &["done", "complete", "completed", "finished", "yapildi"]) || w.starts_with("tamamlan") || w == "bitti");
+    let request = |c: &[String], i: usize| {
+        let turkish = COMPLETE.iter().any(|v| v.asked(c, i));
+        // "hepsini önemli olarak işaretle" is not about finishing
+        let marks_else = MARK.asked(c, i) && c.iter().any(|w| w == "olarak") && !done(c);
+        let english = match c[i].as_str() {
+            "complete" | "finish" | "tick" => true,
+            "mark" => done(c),
+            "check" => c.iter().any(|w| w == "off"),
+            _ => false,
+        };
+        turkish && !marks_else || english && asked_in_english(c, i, false)
+    };
+    let finished = |c: &[String], i: usize| {
+        let item = c.iter().any(|w| is_item(w));
+        let turkish = one_of(&c[i], &FINISHED) || c[i] == "yaptim";
+        let as_is = c.get(i + 1).is_none_or(|w| w != "olarak" && !is_item(w));
+        let english = one_of(&c[i], &FINISHED_EN) && i > 0 && one_of(&c[i - 1], &["i", "ve", "have", "just", "are", "is", "were"]);
+        turkish && as_is && (item || words.len() <= 3) || english && (item || words.len() <= 5)
+    };
+    !asks_to_keep(text) && clauses(text).iter().any(|c| whole(c) && (0..c.len()).any(|i| request(c, i) || report && finished(c, i)))
 }
 
 #[cfg(test)]
@@ -215,6 +299,58 @@ mod tests {
             "merhaba",
         ] {
             assert!(!asks_to_delete(q), "{q}");
+        }
+    }
+
+    #[test]
+    fn completing_everything_is_told_from_completing_one() {
+        for q in [
+            "Hepsini tamamla",
+            "Tüm görevlerimi tamamlandı olarak işaretle",
+            "bütün görevlerimi tamamla",
+            "butun gorevleri bitir",
+            "tümünü tamamlar mısın?",
+            "bunların hepsini tamamla",
+            "bugün hepsini tamamla",
+            "tamam, hepsini işaretle",
+            "her şeyi tamamla",
+            "hepsini hallettim",
+            "bütün görevlerimi bitirdim",
+            "Complete all of them",
+            "complete everything",
+            "mark all my tasks as done",
+            "can you mark every task as done?",
+            "please tick them all",
+            "I finished all my tasks",
+            "everything is done",
+        ] {
+            assert!(asks_to_complete_all(q), "{q}");
+        }
+        for q in [
+            "raporu tamamla",
+            "Rapor yaz görevini tamamladım",
+            "ikisini de tamamla",
+            "hepsini tamamlamam lazım",
+            "bütün görevleri bitirmek istiyorum",
+            "bütün görevlerim bitti mi?",
+            "tamamlanan tüm görevleri göster",
+            "tüm görevlerimi listele",
+            "hepsini önemli olarak işaretle",
+            "derslerin hepsini bitirdim",
+            "yarın bütün ödevleri tamamla",
+            "bugün Suç ve Ceza'yı bitirdim, hepsini okudum",
+            "bugün derste hepsini bitirdim ve çok yoruldum",
+            "geçen hafta bütün görevlerimi tamamladım",
+            "bütün görevleri tamamla diye bir görev ekle",
+            "did I finish all my tasks?",
+            "show all completed tasks",
+            "check all my tasks",
+            "I want to finish everything today",
+            "I finished the report, that's all",
+            "remind me to finish all my tasks",
+            "teşekkürler, hepsi bu",
+        ] {
+            assert!(!asks_to_complete_all(q), "{q}");
         }
     }
 }

@@ -144,7 +144,7 @@ pub fn write_note(vault: &Vault, title: &str, body: &str) -> Result<String, Stri
 
 /// Whether a task title fits the words the model searched with. Turkish endings vary ("faturayı
 /// ödedim" for the task "Fatura öde"), so a word matches by its first four letters.
-fn title_matches(title: &str, text: &str) -> bool {
+pub(super) fn title_matches(title: &str, text: &str) -> bool {
     let words = crate::index::key_words;
     let title_words = words(title);
     if crate::index::key(title).contains(&crate::index::key(text)) {
@@ -152,22 +152,20 @@ fn title_matches(title: &str, text: &str) -> bool {
     }
     // most of the words must fit: "annemin hediyesi" is not "Annemi ara" (final review I2)
     let asked: Vec<String> = words(text).into_iter().filter(|w| w.chars().count() >= 3).collect();
-    let fits = asked
-        .iter()
-        .filter(|w| {
-            let stem: String = w.chars().take(4).collect();
-            // either way round, and by verb stem: "aradım" finds "Annemi aramak", "ödedim" finds
-            // "Fatura öde" (real window)
-            let root = verb_root(w);
-            title_words.iter().any(|t| {
-                (w.chars().count() >= 4 && t.starts_with(&stem))
-                    || (t.chars().count() >= 3 && w.starts_with(t.as_str()))
-                    || (w.chars().count() >= 3 && t.starts_with(w.as_str()))
-                    || (root.chars().count() >= 3 && verb_root(t) == root)
-            })
-        })
-        .count();
+    let fits = asked.iter().filter(|w| title_words.iter().any(|t| same_word(w, t))).count();
     !asked.is_empty() && fits * 2 > asked.len()
+}
+
+/// Whether a word of a message is the title's word `t` with another ending: by its first four
+/// letters, either way round, and by verb stem: "aradım" finds "Annemi aramak", "ödedim" finds
+/// "Fatura öde" (real window).
+pub(super) fn same_word(w: &str, t: &str) -> bool {
+    let stem: String = w.chars().take(4).collect();
+    let root = verb_root(w);
+    (w.chars().count() >= 4 && t.starts_with(&stem))
+        || (t.chars().count() >= 3 && w.starts_with(t))
+        || (w.chars().count() >= 3 && t.starts_with(w))
+        || (root.chars().count() >= 3 && verb_root(t) == root)
 }
 
 /// A Turkish verb without its past or infinitive ending: "aradım", "aramak" → "ara"; "ödedim" → "öde".
