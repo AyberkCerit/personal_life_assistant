@@ -229,8 +229,9 @@ fn hours_in_words(w: &[String]) -> Vec<u32> {
         match turkish(x) {
             Some(1) if !clock && !next.starts_with("bucuk") => {}
             Some(10) => {
-                out.extend(turkish(next).filter(|n| x == "on" && *n <= 2).map(|n| 10 + n)); // "on birde"
-                                                                                            // not "onu", "ona": him, to him
+                // "on birde" is 11
+                out.extend(turkish(next).filter(|n| x == "on" && *n <= 2).map(|n| 10 + n));
+                // "onu" and "ona" are him and to him
                 if (x == "on" || x == "onda") && (clock || next.starts_with("bucuk")) {
                     out.push(10);
                 }

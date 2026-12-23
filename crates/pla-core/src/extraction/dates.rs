@@ -115,6 +115,17 @@ mod tests {
     }
 
     #[test]
+    fn a_date_more_than_180_days_back_is_the_coming_one() {
+        let coming = |date: &str, reference: &str| coming_date(d(date), d(reference));
+        assert_eq!(coming("2026-06-25", "2026-12-23"), Some(d("2027-06-25")), "181 days");
+        assert_eq!(coming("2026-06-26", "2026-12-23"), None, "180 days");
+        assert_eq!(coming("2025-02-20", "2025-03-01"), None, "an old note's own days");
+        assert_eq!(coming("2027-02-15", "2026-12-23"), None, "still to come");
+        assert_eq!(coming("2024-02-15", "2026-12-23"), None, "a year later is past too: another year was meant");
+        assert_eq!(coming("2028-02-29", "2028-12-23"), None, "no such day in 2029");
+    }
+
+    #[test]
     fn weekday_wraps_over_sunday_and_year_end() {
         let mon = r#"{"type":"task","title":"x","when":{"weekday":"mon"}}"#;
         assert_eq!(resolve_date(&item(mon), d("2026-12-31")), Ok(Some(d("2027-01-04"))));
