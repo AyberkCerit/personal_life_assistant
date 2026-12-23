@@ -40,14 +40,15 @@ pub fn vault_dir(mode: StorageMode, documents_dir: &Path, app_dir: &Path, name: 
     }
 }
 
-/// A folder name as typed: trimmed, and refused when it would leave the chosen folder or hide
-/// itself (`a/b`, `..`, `.notes`). Empty means the default.
+/// A folder name as typed: trimmed, and refused when it would leave the chosen folder, hide itself
+/// (`a/b`, `..`, `.notes`) or could not be a folder on a Windows computer the vault is synced to
+/// (`CON`, `a:b`): the rule of note and folder names (FR-VLT-005). Empty means the default.
 pub fn vault_name(input: &str) -> Option<String> {
     let name = input.trim();
     if name.is_empty() {
         return Some(DEFAULT_VAULT_NAME.into());
     }
-    if name.starts_with('.') || name.contains(['/', '\\', '\0']) {
+    if name.contains('\0') || pla_core::files::check_name(name).is_err() {
         return None;
     }
     Some(name.into())
@@ -275,6 +276,10 @@ mod tests {
         assert_eq!(vault_name("  ").as_deref(), Some(DEFAULT_VAULT_NAME));
         assert_eq!(vault_name(" Notlarım ").as_deref(), Some("Notlarım"));
         for bad in ["..", "../x", "a/b", r"a\b", ".gizli"] {
+            assert_eq!(vault_name(bad), None, "{bad}");
+        }
+        // user test: a vault that syncs to Windows needs a name Windows can have
+        for bad in ["CON:?*", "con", "Notlar?", "a\"b", "notlar."] {
             assert_eq!(vault_name(bad), None, "{bad}");
         }
     }

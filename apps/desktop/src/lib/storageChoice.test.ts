@@ -34,6 +34,10 @@ describe("validName", () => {
     for (const ok of ["", "PLA Vault", "ığşçöü İ"]) expect(validName(ok)).toBe(true);
     for (const bad of ["..", "a/b", "a\\b", ".gizli"]) expect(validName(bad)).toBe(false);
   });
+  it("refuses names a synced Windows computer cannot have, as the core does", () => {
+    for (const bad of ["CON:?*", "con", "LPT1.eski", "Notlar?", 'a"b', "notlar."]) expect(validName(bad), bad).toBe(false);
+    for (const ok of ["Konum", "Common", "2026.10", "com10"]) expect(validName(ok), ok).toBe(true);
+  });
 });
 
 describe("storageModeOf", () => {

@@ -21,10 +21,12 @@ export function vaultPathFor(mode: StorageMode, status: StorageStatus, name: str
   return `${base.replace(/\/+$/, "")}/${name.trim() || DEFAULT_VAULT_NAME}`;
 }
 
-/** Same rule as `vault_name` in Rust: no separators, not hidden. */
+/** Same rule as `vault_name` in Rust: no separators, not hidden, and a name Windows can have too. */
 export function validName(name: string): boolean {
   const n = name.trim();
-  return n === "" || (!n.startsWith(".") && !/[/\\\0]/.test(n));
+  if (n === "") return true;
+  const device = n.split(".")[0].trim();
+  return !n.startsWith(".") && !n.endsWith(".") && !/[[\]#^|\\/:*"?<>\0]/.test(n) && !/^(con|prn|aux|nul|(com|lpt)[0-9])$/i.test(device);
 }
 
 /** Which mode an open vault is in; null when it is in neither folder (opened some other way). */
