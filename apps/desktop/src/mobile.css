@@ -1,7 +1,24 @@
 /* The phone shell only (MobileApp.svelte imports it; the desktop never loads it). Mobile spec § 11.2. */
 
-/* touch targets of at least 48 dp, by token (MOB-UI-004) */
+/* touch targets of at least 48 dp, by token (MOB-UI-004, user test O10): every control of the shared
+   components, so a new one is covered too */
 html[data-shell="mobile"] .icon-btn { width: var(--size-touch); height: var(--size-touch); }
+html[data-shell="mobile"] :is(button, summary, select, textarea, [role="menuitem"], input:not([type="checkbox"], [type="radio"])) {
+  min-height: var(--size-touch);
+}
+html[data-shell="mobile"] .btn { justify-content: center; }
+html[data-shell="mobile"] .tree-menu button { align-items: center; }
+/* a checkbox or radio is touched by its label */
+html[data-shell="mobile"] label:has(> input:is([type="checkbox"], [type="radio"])) {
+  align-items: center; min-height: var(--size-touch); min-width: var(--size-touch);
+}
+/* weak on purpose: a bare label needs a box for the height, a component's own layout wins */
+:where(html[data-shell="mobile"]) label:has(> input:is([type="checkbox"], [type="radio"])) { display: inline-flex; }
+html[data-shell="mobile"] .cb:not(:has(.text)) { justify-content: center; }
+html[data-shell="mobile"] a[href] { display: inline-flex; align-items: center; min-height: var(--size-touch); }
+/* the line's type handle stays small beside the text; its hit area grows up, down and outwards */
+html[data-shell="mobile"] .cm-blockHandle { min-height: 0; }
+html[data-shell="mobile"] .cm-blockHandle::after { content: ""; position: absolute; inset: calc(-1 * var(--space-3)) calc(-1 * var(--space-1)) calc(-1 * var(--space-3)) calc(-1 * var(--space-2)); }
 html[data-shell="mobile"] body { font-size: var(--text-lg); }
 
 /* the desktop's centred windows fill the phone screen, inside the system bars; what does not fit
@@ -27,14 +44,10 @@ html[data-shell="mobile"] .phone.cramped :is(.topbar, .banners, .sheet, .note > 
 html[data-shell="mobile"] .phone.cramped .today-tasks:not(:focus-within) { display: none; }
 html[data-shell="mobile"] .phone.cramped .cm-content { padding-block: var(--space-1); }
 
-/* the shared lists, sized for a finger; the rest of MOB-UI-004 comes with the editor work (M2a-4) */
-html[data-shell="mobile"] [role="treeitem"] { min-height: var(--size-touch); }
-html[data-shell="mobile"] .content .panel [role="tablist"] [role="tab"] { min-height: var(--size-touch); }
-
 /* text links in the shared lists (an AI item's source line, MOB-UI-005), sized for a finger */
 html[data-shell="mobile"] button.link,
 html[data-shell="mobile"] .toast button.report {
-  min-height: var(--size-touch); display: inline-flex; align-items: center; padding: 0 var(--space-2);
+  display: inline-flex; align-items: center; padding: 0 var(--space-2);
 }
 
 /* the "AI added" toast with its Undo (MOB-UI-005): across the screen, above the tab bar and the capture button */
@@ -43,4 +56,3 @@ html[data-shell="mobile"] .toasts {
   bottom: calc(var(--safe-bottom) + var(--size-tabbar) + var(--size-touch) + var(--space-2) + 2 * var(--space-4));
 }
 html[data-shell="mobile"] .toast .text { flex: 1; }
-html[data-shell="mobile"] .toast .btn { min-height: var(--size-touch); }

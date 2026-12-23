@@ -84,7 +84,8 @@
 {#if report}
   {@const last = reportLine(report.job)}
   <Row label={t("settings.report.enabled")} forId="report-on">
-    <input id="report-on" type="checkbox" disabled={savingReport} checked={report.schedule.enabled} onchange={(e) => void saveReport({ enabled: e.currentTarget.checked })} />
+    <!-- the label around the box is what a finger hits on the phone -->
+    <label><input id="report-on" type="checkbox" disabled={savingReport} checked={report.schedule.enabled} onchange={(e) => void saveReport({ enabled: e.currentTarget.checked })} /></label>
   </Row>
   {#if report.schedule.enabled}
     <Row label={t("settings.report.day")} forId="report-day">
