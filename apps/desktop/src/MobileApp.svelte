@@ -630,7 +630,7 @@
         inbox = info.inbox ?? "inbox";
         folders = info.folders;
         // asked before `vaultPath` is set: coming to the front meanwhile would read the vault
-        lostVault = await lostAtStart(info.vault_path, api.mobileStorageLost);
+        lostVault = await lostAtStart(info.vault_path, api.mobileStorageLost, info.error);
         vaultPath = info.vault_path;
         if (vaultPath) {
           void readStorageMode();

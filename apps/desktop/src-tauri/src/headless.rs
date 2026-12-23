@@ -370,8 +370,10 @@ mod jni_gates {
     use jni::JNIEnv;
 
     /// Without the window `setup` never ran: PLA's folders go to the app's data folder, exactly
-    /// where `setup` puts them (Tauri's `app_data_dir` is `Context.getDataDir()`).
+    /// where `setup` puts them (Tauri's `app_data_dir` is `Context.getDataDir()`). The session asks
+    /// Android about the storage access through this call's runtime (`mobile_storage::phone_now`).
     fn ensure_app_data(env: &mut JNIEnv, data_dir: &JString) {
+        crate::mobile_storage::remember_jvm(env);
         if std::env::var_os("APPDATA").is_some() {
             return;
         }

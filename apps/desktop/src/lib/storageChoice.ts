@@ -95,11 +95,15 @@ export function storageLostSuspect(raw: string | undefined, vaultPath: string | 
 
 /**
  * MOB-VLT-007 at start: without the all-files access Android still lists the vault's folder, but
- * only part of its files and without an error, so the phone asks before it trusts the tree.
+ * only part of its files and without an error. The core then opens no vault and says why in
+ * `startError`; a vault that is open is asked about before the page trusts its tree.
  * Returns the vault that lost its storage; a question that fails stops nothing.
  */
-export async function lostAtStart(vaultPath: string | null, ask: (path: string) => Promise<string | null>): Promise<string | null> {
-  if (!vaultPath) return null;
+export async function lostAtStart(vaultPath: string | null, ask: (path: string) => Promise<string | null>, startError: string | null = null): Promise<string | null> {
+  if (!vaultPath) {
+    const { code, detail } = splitError(startError ?? "");
+    return code === "storage_lost" ? detail || null : null;
+  }
   const lost = await ask(vaultPath).catch(() => null);
   return lost === null ? null : vaultPath;
 }

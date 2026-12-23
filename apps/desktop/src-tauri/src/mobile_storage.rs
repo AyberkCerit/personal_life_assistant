@@ -6,7 +6,8 @@
 //!
 //! Access can go away while PLA runs (MOB-VLT-007): the user turns all-files access off in the
 //! system settings. A Device vault then answers `storage_lost`, and the page shows what happened
-//! and the way back; `pla.db` is never touched. Coming back to the front rescans the vault
+//! and the way back; `pla.db` is never touched. A start without the access opens no session at all
+//! (`may_open`), with or without the window. Coming back to the front rescans the vault
 //! (MOB-VLT-003, -008): Android may have frozen PLA long enough for the watcher to miss changes.
 
 use std::path::{Path, PathBuf};
@@ -76,6 +77,75 @@ pub fn storage_lost(root: &Path, status: &StorageStatus) -> Option<String> {
     }
     let e = std::fs::read_dir(root).err()?;
     classify_io_error(&e, mode).map(|code| own_code(code, root.display(), e))
+}
+
+/// Whether a session may start on the vault at `root` (MOB-VLT-007, user test finding Y4). `phone`
+/// is what the phone allows at this moment (`phone_now`), `None` on a computer.
+///
+/// Without all-files access Android still lists a Documents folder, but leaves out the files PLA did
+/// not make, and reports no error. A session would take the notes left out for deleted ones: the
+/// worker queues every known note it cannot see, which marks its blocks missing and leaves its tasks
+/// without a source, and the index drops it. A phone that does not answer is refused too: PLA then
+/// cannot know what it sees.
+pub fn may_open(root: &Path, phone: Option<Result<StorageStatus, String>>) -> Result<(), String> {
+    match phone {
+        None => Ok(()),
+        Some(Err(e)) => Err(own_code("storage_plugin", root.display(), e)),
+        Some(Ok(status)) => storage_lost(root, &status).map_or(Ok(()), Err),
+    }
+}
+
+/// What the phone allows now, for `may_open`. Ask before taking the session lock: the plugin answers
+/// on the main thread, which may be waiting for that lock itself (`headless::gate_trim_memory`).
+pub fn phone_now() -> Option<Result<StorageStatus, String>> {
+    #[cfg(target_os = "android")]
+    return Some(ask_phone());
+    #[cfg(not(target_os = "android"))]
+    None
+}
+
+/// Android's runtime, handed over by the calls that need no window (headless.rs).
+#[cfg(target_os = "android")]
+static JVM: std::sync::OnceLock<jni::JavaVM> = std::sync::OnceLock::new();
+
+#[cfg(target_os = "android")]
+pub(crate) fn remember_jvm(env: &jni::JNIEnv) {
+    if JVM.get().is_none() {
+        if let Ok(vm) = env.get_java_vm() {
+            let _ = JVM.set(vm);
+        }
+    }
+}
+
+/// Asks Android itself when a background component started this process, as the plugin needs an
+/// activity; else the plugin.
+#[cfg(target_os = "android")]
+fn ask_phone() -> Result<StorageStatus, String> {
+    match (JVM.get(), crate::session::ui()) {
+        (Some(vm), _) => ask_android(vm).map_err(|e| e.to_string()),
+        (None, Some(app)) => storage(app)?.status(),
+        (None, None) => Err("no way to ask".into()),
+    }
+}
+
+/// The two facts `may_open` needs, read as `StoragePlugin.status` reads them.
+#[cfg(target_os = "android")]
+fn ask_android(vm: &jni::JavaVM) -> jni::errors::Result<StorageStatus> {
+    use jni::objects::JString;
+    const ENVIRONMENT: &str = "android/os/Environment";
+    let mut env = vm.attach_current_thread()?;
+    let status = env.with_local_frame(8, |env| {
+        let all_files = env.call_static_method(ENVIRONMENT, "isExternalStorageManager", "()Z", &[])?.z()?;
+        let kind = env.new_string("Documents")?;
+        let dir = env.call_static_method(ENVIRONMENT, "getExternalStoragePublicDirectory", "(Ljava/lang/String;)Ljava/io/File;", &[(&kind).into()])?.l()?;
+        let path = JString::from(env.call_method(&dir, "getAbsolutePath", "()Ljava/lang/String;", &[])?.l()?);
+        let documents_dir: String = env.get_string(&path)?.into();
+        Ok(StorageStatus { all_files, documents_dir, app_dir: String::new() })
+    });
+    if env.exception_check()? {
+        env.exception_clear()?; // an exception left behind would end the caller's next Java call
+    }
+    status
 }
 
 #[cfg(target_os = "android")]
@@ -242,6 +312,44 @@ mod tests {
         assert!(lost.starts_with("storage_lost|/storage/emulated/0/Documents/PLA Vault|"), "{lost}");
         let tmp = tempfile::tempdir().unwrap();
         assert_eq!(storage_lost(tmp.path(), &status(false)), None, "an App vault needs no permission");
+    }
+
+    #[test]
+    fn a_start_without_the_access_opens_no_device_vault() {
+        // user test finding Y4: what Android still lists there is only a part of the notes
+        let device = Path::new("/storage/emulated/0/Documents/PLA Vault");
+        let refused = may_open(device, Some(Ok(status(false)))).unwrap_err();
+        assert!(refused.starts_with("storage_lost|/storage/emulated/0/Documents/PLA Vault|"), "{refused}");
+        assert!(may_open(device, Some(Err("no activity".into()))).is_err(), "no answer is not a yes");
+    }
+
+    #[test]
+    fn a_start_with_the_access_or_without_a_need_for_it_goes_on() {
+        let tmp = tempfile::tempdir().unwrap();
+        let documents = StorageStatus { documents_dir: tmp.path().to_string_lossy().into_owned(), ..status(true) };
+        let vault = tmp.path().join("PLA Vault");
+        std::fs::create_dir(&vault).unwrap();
+        assert_eq!(may_open(&vault, Some(Ok(documents.clone()))), Ok(()), "a Device vault with the access");
+        assert_eq!(may_open(&vault, Some(Ok(status(false)))), Ok(()), "an App vault needs none");
+        assert_eq!(may_open(&vault, None), Ok(()), "a computer has no such switch");
+        // a folder that is gone keeps its own error, which `open_vault` gives
+        assert_eq!(may_open(&tmp.path().join("yok"), Some(Ok(documents))), Ok(()));
+    }
+
+    #[test]
+    fn a_refused_start_leaves_the_vault_and_the_data_folder_as_they_were() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (documents, app_root) = (tmp.path().join("Documents"), tmp.path().join("data"));
+        let vault = documents.join("PLA Vault");
+        std::fs::create_dir_all(vault.join("notes")).unwrap();
+        std::fs::create_dir_all(&app_root).unwrap();
+        let phone = StorageStatus { documents_dir: documents.to_string_lossy().into_owned(), ..status(false) };
+        let own = std::sync::Arc::new(crate::watcher::SelfWrites::new());
+        let now = chrono::Local::now().fixed_offset();
+        let started = crate::commands::start_session(&app_root, &vault, &Default::default(), own, true, now, Some(Ok(phone)));
+        assert!(started.err().expect("refused").starts_with("storage_lost|"));
+        assert!(!vault.join(".pla").exists(), "nothing written to the vault");
+        assert_eq!(std::fs::read_dir(&app_root).unwrap().count(), 0, "no pla.db, no index, no worker");
     }
 
     #[test]

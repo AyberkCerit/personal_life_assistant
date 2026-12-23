@@ -103,6 +103,11 @@ describe("lostAtStart", () => {
   it("asks nothing while no vault is open", async () => {
     expect(await lostAtStart(null, async () => { throw new Error("asked"); })).toBeNull();
   });
+  it("names the vault PLA did not open for want of access, without asking again", async () => {
+    const never = async () => { throw new Error("asked"); };
+    expect(await lostAtStart(null, never, `storage_lost|${vault}|all-files access is off`)).toBe(vault);
+    expect(await lostAtStart(null, never, `not_folder|${vault}|`)).toBeNull();
+  });
 });
 
 describe("onResume", () => {

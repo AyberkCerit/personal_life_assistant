@@ -94,12 +94,13 @@ pub struct SessionPaths {
 /// Background AI starts paused here (no model on the phone in M2, İK-19); the window's own pause
 /// setting applies when it attaches.
 pub fn open_if_needed(paths: &SessionPaths, now: DateTime<FixedOffset>) -> Result<(), String> {
+    let phone = crate::mobile_storage::phone_now();
     open_in(shared(), || {
         if HELD_CLOSED.load(Ordering::SeqCst) {
             return Err("session_busy".to_owned()); // the component tries again on its next run
         }
         let settings = pla_core::settings::load_settings(&paths.app_root).map_err(crate::errors::ue)?.settings;
-        crate::commands::start_session(&paths.app_root, &paths.vault, &settings, self_writes(), false, now)
+        crate::commands::start_session(&paths.app_root, &paths.vault, &settings, self_writes(), false, now, phone)
     })
     .map(|_| ())
 }

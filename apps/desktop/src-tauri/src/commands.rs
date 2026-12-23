@@ -227,6 +227,8 @@ pub(crate) fn apply_notes_only(session: &Session, settings: &AppSettings) {
 /// Opens the vault at `root` with PLA's own folder at `app_root`. Needs no window (mobile spec §5.2):
 /// what the page hears goes through `session::emit`. Call it only with the session slot empty
 /// (`session::open_in`, or after taking the previous one out), as it runs the recovery checks.
+/// `phone` is `mobile_storage::phone_now()`: every start asks it (MOB-VLT-007), and one refused has
+/// touched neither the vault nor `pla.db`.
 pub(crate) fn start_session(
     app_root: &Path,
     root: &Path,
@@ -234,7 +236,9 @@ pub(crate) fn start_session(
     own: Arc<SelfWrites>,
     paused: bool,
     now: chrono::DateTime<chrono::FixedOffset>,
+    phone: Option<Result<crate::mobile_storage::StorageStatus, String>>,
 ) -> Result<Session, String> {
+    crate::mobile_storage::may_open(root, phone)?;
     let mut vault = open_vault_dir(root).map_err(ue)?;
     let dir = resolve_data_dir(app_root, &mut vault).map_err(ue)?;
     // This computer (Android spec §9.4-7): kept in PLA's app folder, never in the vault. Without it
@@ -419,8 +423,10 @@ pub fn begin(state: &AppState) -> Result<StartupInfo, String> {
     if let Some(path) = loaded.settings.vault_path.clone() {
         // the window joins a session an alarm or a worker opened before it, and one opening
         // meanwhile waits for this one: never two (MOB-PLT-007)
+        let phone = crate::mobile_storage::phone_now();
         let opened = crate::session::open_in(state.session, || {
-            start_session(&root, &path, &loaded.settings, Arc::clone(&state.self_writes), state.paused.load(Ordering::SeqCst), Local::now().fixed_offset())
+            let paused = state.paused.load(Ordering::SeqCst);
+            start_session(&root, &path, &loaded.settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset(), phone)
         });
         if let Err(e) = opened {
             info.error = Some(crate::errors::naming(&e, &path.display().to_string()));
@@ -451,6 +457,7 @@ fn open_vault_locked(state: &State<AppState>, path: &Path) -> Result<VaultInfo, 
     }
     let root = app_root()?;
     let settings = load_settings(&root).map_err(ue)?.settings;
+    let phone = crate::mobile_storage::phone_now();
     // Stop the previous vault before opening the next, outside the lock: one writer per pla.db.
     // Meanwhile no background component opens one of its own (MOB-PLT-007).
     let _held = crate::session::hold_closed();
@@ -470,7 +477,7 @@ fn open_vault_locked(state: &State<AppState>, path: &Path) -> Result<VaultInfo, 
     // Review Focus 3). If even that fails, say so: the UI must not keep showing a closed vault.
     let restore = |error: String| -> String {
         let Some(old) = &old_root else { return error };
-        match start_session(&root, old, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset()) {
+        match start_session(&root, old, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset(), phone.clone()) {
             Ok(back) => {
                 *state.session.lock().expect("session lock") = Some(back);
                 error
@@ -478,7 +485,7 @@ fn open_vault_locked(state: &State<AppState>, path: &Path) -> Result<VaultInfo, 
             Err(_) => own_code("vault_lost", old.display(), &error),
         }
     };
-    let session = match start_session(&root, path, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset()) {
+    let session = match start_session(&root, path, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset(), phone.clone()) {
         Ok(session) => session,
         Err(e) => return Err(restore(e)),
     };
@@ -824,7 +831,8 @@ pub fn restore_backup(app: AppHandle, state: State<AppState>, name: String) -> R
         pla_core::jobs::RestoreError::Db(e) => ue(e),
         pla_core::jobs::RestoreError::Io(e) => ue(e),
     });
-    let again = start_session(&root, &vault_root, &settings, Arc::clone(&state.self_writes), state.paused.load(Ordering::SeqCst), Local::now().fixed_offset());
+    let (paused, phone) = (state.paused.load(Ordering::SeqCst), crate::mobile_storage::phone_now());
+    let again = start_session(&root, &vault_root, &settings, Arc::clone(&state.self_writes), paused, Local::now().fixed_offset(), phone);
     state.restoring.store(false, Ordering::SeqCst);
     // the page reloads next: tray requests wait for the new page (final review)
     app.state::<crate::tray::UiQueue>().not_listening();
