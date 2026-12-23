@@ -451,11 +451,12 @@ fn deletes_an_item(c: &[String], i: usize) -> bool {
     them || object(after) || object(&c[..i]) || everything(c)
 }
 
-/// Whether this clause asks to mark something as done: "önemli olarak işaretle" does not.
+/// Whether this clause asks to mark something as done: "önemli olarak işaretle" and "takvimde
+/// işaretle" do not.
 fn marks_done(c: &[String], verb: &str) -> bool {
-    let done = c.iter().any(|w| one_of(w, "done complete completed finished yapildi bitti") || begins(w, "tamamlan"));
+    let done = c.iter().any(|w| one_of(w, "done complete completed finished yapildi yapilmis bitti bitmis") || begins(w, "tamamlan"));
     match verb {
-        "isaretle" => done || !c.iter().any(|w| w == "olarak"),
+        "isaretle" => done || !c.iter().any(|w| w == "olarak" || begins(w, "takvim")),
         "mark" => done,
         "check" => c.iter().any(|w| w == "off"),
         _ => true,
@@ -466,7 +467,7 @@ fn marks_done(c: &[String], verb: &str) -> bool {
 /// to do; so is what is asked for tomorrow.
 fn names_one(c: &[String], verb: &str) -> bool {
     !c.iter().any(|w| one_of(w, "yarin yarina tomorrow by"))
-        && (one_of(verb, "tamamla tick mark check") || c.iter().any(|w| is_item(w) || one_of(w, "it them")))
+        && (one_of(verb, "tamamla isaretle tick mark check") || c.iter().any(|w| is_item(w) || one_of(w, "it them")))
 }
 
 /// Whether "bitti", "I finished" at `i` tells that something is finished: no question, not "I'm done

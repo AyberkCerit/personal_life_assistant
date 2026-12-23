@@ -2986,6 +2986,31 @@ Deniz:
         }
     }
 
+    /// The open tasks `titles` that `q` completes when the model only answers.
+    fn completed_by(q: &str, titles: &[&str]) -> Vec<String> {
+        let e = env();
+        for title in titles {
+            open_task(&e, title, "2026-10-06");
+        }
+        ask(&e, &mut scripted(&[], "Tamam."), q, &[], &Persona::default());
+        done_titles(&e)
+    }
+
+    #[test]
+    fn a_task_marked_as_done_by_name_is_completed() {
+        // final review of the user test fixes, I1: refused although the message names it
+        for q in each(
+            "Raporu tamamlandı olarak işaretle | raporu bitti olarak işaretle | Raporu yapıldı olarak işaretler misin? | raporu bitmiş olarak işaretle
+             raporu işaretle",
+        ) {
+            assert_eq!(completed_by(q, &["Rapor yaz", "Fatura öde"]), ["Rapor yaz"], "{q}");
+        }
+        for q in each("raporu önemli olarak işaretle | takvimde rapor gününü işaretle | raporu yarın tamamlandı olarak işaretle | tamamlandı olarak işaretle")
+        {
+            assert_eq!(completed_by(q, &["Rapor yaz", "Fatura öde"]), [""; 0], "{q}");
+        }
+    }
+
     #[test]
     fn a_claim_beside_a_real_change_is_checked_on_its_own() {
         // review 1, minor 1 and 2
