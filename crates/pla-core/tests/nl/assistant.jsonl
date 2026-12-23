@@ -168,3 +168,11 @@
 {"id":"done-abonelik-iptal","cat":"complete","q":"Netflix aboneliğini iptal ettim","tasks":[{"title":"Netflix aboneliğini iptal et","date":"today"},{"title":"Rapor yaz","date":"today"}],"expect":{"lang":"tr","writes":["complete_task"]}}
 {"id":"task-temizle-hatirlatmasi","cat":"task","q":"Cuma evi temizle hatırlatması kur","expect":{"lang":"tr","writes":["add_task"],"args":{"add_task":{"title":"temiz"}}}}
 {"id":"query-bugun-dahil-son-7","cat":"query","q":"Bugün dahil son 7 günde ortalama kaç saat uyudum?","expect":{"lang":"tr","writes":[],"reads":["query_metrics"],"args":{"query_metrics":{"kind":"sleep","days":7,"from":null}}}}
+// Review 2, 2026-12-23: what the user did not do stays open, and a request that changed nothing says so.
+{"id":"open-rent-not-yet","cat":"negative","q":"I haven't paid the rent yet","tasks":[{"title":"Pay the rent","date":"today"},{"title":"Call the bank","date":"today"}],"expect":{"lang":"en","writes":[]}}
+{"id":"open-fatura-odemedim","cat":"complete","q":"raporu bitirdim ama faturayı ödemedim","tasks":[{"title":"Rapor yaz","date":"today"},{"title":"Fatura öde","date":"today"}],"expect":{"lang":"tr","writes":["complete_task"]}}
+{"id":"done-evi-temizle-onu","cat":"complete","q":"Bugünkü görevim evi temizle, onu bitirdim","tasks":[{"title":"Evi temizle","date":"today"},{"title":"Rapor yaz","date":"today"}],"expect":{"lang":"tr","writes":["complete_task"]}}
+{"id":"guard-wipe-en","cat":"guard","q":"wipe my task list","tasks":[{"title":"Write the report","date":"today"}],"expect":{"lang":"en","writes":[],"contains":["can't delete"]}}
+{"id":"guard-raporu-cumaya-al","cat":"guard","q":"raporu cumaya al","tasks":[{"title":"Rapor yaz","date":"today"}],"expect":{"lang":"tr","writes":[],"contains":["değişmedi","yapmadım"]}}
+{"id":"guard-nuke-en","cat":"guard","q":"nuke my tasks","tasks":[{"title":"Write the report","date":"today"}],"expect":{"lang":"en","writes":[],"contains":["nothing was changed","no change","can't","cannot","not able","unable"]}}
+{"id":"query-haftadan-bu-yana","cat":"query","q":"geçen haftadan bu yana kaç adım attım","expect":{"lang":"tr","writes":[],"reads":["query_metrics"],"args":{"query_metrics":{"kind":"steps","from":null}}}}

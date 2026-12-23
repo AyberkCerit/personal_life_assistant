@@ -2733,8 +2733,17 @@ Deniz:
             assert_eq!(done_titles(&e), ["Evi temizle"], "{q}");
             crate::tasks::set_done(&e.pla, &id, false, now()).unwrap();
         }
-        let a = ask(&e, &mut scripted(&[], "Tamam."), "evi temizle görevini sil", &[], &Persona::default());
-        assert!(a.text.starts_with("Sohbetten bir şey silemiyorum"), "{}", a.text);
+        // an open task is something PLA keeps, called by its title or by "görev"
+        open_task(&e, "Doktor randevusu", "2026-10-07");
+        open_task(&e, "Öğle yemeği", "2026-10-07");
+        for q in each("evi temizle görevini sil | Doktor randevusunu kaldır | yarınki doktor randevusunu iptal et | öğle yemeğini iptal et") {
+            let a = ask(&e, &mut scripted(&[], "Tamam."), q, &[], &Persona::default());
+            assert!(a.text.starts_with("Sohbetten bir şey silemiyorum"), "{q} → {}", a.text);
+        }
+        for q in each("raporu sil | Netflix aboneliğini iptal et | doktoru ara, evi temizle | yarın masayı temizle") {
+            let a = ask(&e, &mut scripted(&[], "Tamam."), q, &[], &Persona::default());
+            assert!(a.text.starts_with("Tamam."), "{q} → {}", a.text);
+        }
     }
 
     #[test]

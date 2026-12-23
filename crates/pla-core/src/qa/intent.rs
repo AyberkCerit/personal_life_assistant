@@ -449,11 +449,12 @@ impl<'a> Message<'a> {
     }
 
     /// `titles` are those of the open tasks: "evi temizle" in "Listemdeki evi temizle tamam" is one of
-    /// them and asks for nothing.
+    /// them and asks for nothing, "doktor randevusunu kaldır" asks to delete one.
     pub fn beside(text: &'a str, titles: &[String]) -> Self {
-        let titles: Vec<Vec<String>> = titles.iter().map(|t| loose_words(t)).collect();
+        let named = |c: &[String]| titles.iter().any(|t| super::tools::title_matches(&c.join(" "), &loose(t)));
+        let title_words: Vec<Vec<String>> = titles.iter().map(|t| loose_words(t)).collect();
         let titled = |c: &[String], i: usize| {
-            let pair = |at: usize| c.get(at..at + 2).is_some_and(|p| titles.iter().any(|t| t.windows(2).any(|q| p == q)));
+            let pair = |at: usize| c.get(at..at + 2).is_some_and(|p| title_words.iter().any(|t| t.windows(2).any(|q| p == q)));
             pair(i) || i > 0 && pair(i - 1)
         };
         let clauses = clauses(text);
@@ -489,7 +490,7 @@ impl<'a> Message<'a> {
                     asked.last_mut().expect("this clause").get_or_insert(act);
                 }
                 match (act, form) {
-                    (Act::Delete, Form::Asks) => m.delete |= deletes_an_item(c, i),
+                    (Act::Delete, Form::Asks) => m.delete |= deletes_an_item(c, i) || named(c),
                     (Act::Complete, Form::Asks) => {
                         m.complete_all |= marks_done(c, verb) && whole(c);
                         finishes |= marks_done(c, verb) && names_one(c, verb);
@@ -528,7 +529,7 @@ impl<'a> Message<'a> {
         let of_pla = |w: &String| {
             is_item(w)
                 || one_of(w, "bunu onu sunu bunlari onlari hepsini tumunu it them this these those everything")
-                || titles.iter().flatten().any(|t| super::tools::same_word(w, t))
+                || title_words.iter().flatten().any(|t| super::tools::same_word(w, t))
         };
         let asks_for = |c: &Vec<String>| {
             let known = (0..c.len()).any(|i| wants_to_keep(c, i) && !one_of(&c[i], "write make") || verb(c, i).is_some_and(|(_, _, form)| form == Form::Asks));
