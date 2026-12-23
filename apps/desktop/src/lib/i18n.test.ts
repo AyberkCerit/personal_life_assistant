@@ -133,3 +133,15 @@ describe("the system's words (user test, small findings B, O9, Y6)", () => {
     }
   });
 });
+
+describe("the pause of background AI (user test O4)", () => {
+  it("is said to end when PLA starts again, as FR-SCH-014 has it", () => {
+    const hint = (on: "windows" | "linux" | "phone", language: Lang) => textsFor(on, language)["settings.ai.pause.hint"];
+    for (const on of ["windows", "linux", "phone"] as const) {
+      expect(hint(on, "tr")).toMatch(/yeniden (aç|başla)/);
+      expect(hint(on, "en")).toMatch(/start(s|ed) again/);
+    }
+    // the phone does that without the user
+    expect(hint("phone", "en")).toContain("by itself");
+  });
+});

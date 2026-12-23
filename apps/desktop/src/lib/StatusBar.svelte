@@ -40,7 +40,7 @@
     <button class="link" onclick={onShowModel}>{t("model.status")} {new Intl.NumberFormat(lang, { style: "percent" }).format(Math.floor((download.progress.received / download.progress.total) * 100) / 100)}</button>
   {/if}
   {#if status.paused}
-    <Badge kind="warning">{t("status.paused")}</Badge>
+    <Badge kind="warning" label={`${t("status.paused")}. ${t("settings.ai.pause.hint")}`}>{t("status.paused")}</Badge>
     <Button variant="quiet" icon={Play} onclick={onResume}>{t("status.resume")}</Button>
   {/if}
   {#if status.busy}<span>{t("status.busy")}</span>{/if}
