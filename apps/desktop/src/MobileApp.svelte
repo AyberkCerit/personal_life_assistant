@@ -41,7 +41,7 @@
   import TopBar from "./lib/mobile/TopBar.svelte";
   import TabBar from "./lib/mobile/TabBar.svelte";
   import MarkdownToolbar from "./lib/mobile/MarkdownToolbar.svelte";
-  import { KeyboardWatch } from "./lib/keyboard";
+  import { KeyboardWatch, shortOfRoom } from "./lib/keyboard";
   import { ACTIVITY_EVENTS, activityReporter } from "./lib/activity";
   import type { MdAction } from "./lib/mdToolbar";
   import TodayTasks from "./lib/mobile/TodayTasks.svelte";
@@ -54,7 +54,13 @@
   // Markdown strip, which then sits right on top of the keyboard.
   let keyboard = $state(false);
   const keyboardWatch = new KeyboardWatch();
-  const measureKeyboard = () => (keyboard = keyboardWatch.update(window.innerWidth, window.visualViewport?.height ?? window.innerHeight));
+  /** The keyboard on a phone lying on its side: everything but the text and the strip steps aside. */
+  let cramped = $state(false);
+  const measureKeyboard = () => {
+    const height = window.visualViewport?.height ?? window.innerHeight;
+    keyboard = keyboardWatch.update(window.innerWidth, height);
+    cramped = shortOfRoom(keyboard, height);
+  };
   let wizardProgress = $state<MobileProgress>({ step: "language", mode: null, name: DEFAULT_VAULT_NAME, opened: null });
   // App storage: the notes go with the app, so the phone says so for as long as it lasts (§6.2-2).
   let storageMode = $state<StorageMode | null>(null);
@@ -707,7 +713,7 @@
     <Button variant="primary" icon={FolderOpen} onclick={chooseVault}>{t("welcome.open")}</Button>
   </main>
 {:else}
-  <div class="phone">
+  <div class="phone" class:cramped>
     <TopBar
       {title}
       onBack={keepsBackEntry(screen) ? goBack : null}

@@ -18,6 +18,14 @@ html[data-shell="mobile"] .banner { flex-wrap: wrap; }
 html[data-shell="mobile"] .banner .body { flex-basis: 50%; }
 html[data-shell="mobile"] .banner .actions { order: 1; }
 
+/* the keyboard open on a phone lying on its side (MobileApp's `cramped`): the top bar, the banners
+   and what stands above the note step aside until it closes. The Markdown strip stays (MOB-UI-002),
+   and so do today's tasks while one of them is being edited. */
+html[data-shell="mobile"] .phone.cramped { box-sizing: border-box; padding-top: var(--safe-top); }
+html[data-shell="mobile"] .phone.cramped :is(.topbar, .banners, .sheet, .note > .day, .note > .props),
+html[data-shell="mobile"] .phone.cramped .today-tasks:not(:focus-within) { display: none; }
+html[data-shell="mobile"] .phone.cramped .cm-content { padding-block: var(--space-1); }
+
 /* the shared lists, sized for a finger; the rest of MOB-UI-004 comes with the editor work (M2a-4) */
 html[data-shell="mobile"] [role="treeitem"] { min-height: var(--size-touch); }
 html[data-shell="mobile"] .content .panel [role="tablist"] [role="tab"] { min-height: var(--size-touch); }

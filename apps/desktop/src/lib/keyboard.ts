@@ -7,17 +7,30 @@ export function keyboardOpen(fullHeight: number, viewportHeight: number): boolea
   return fullHeight - viewportHeight >= 150;
 }
 
-/** Remembers the tallest height per width, so turning the phone starts over. */
+/**
+ * Whether the open keyboard leaves too little for more than the text: a phone on its side keeps
+ * about 160 px of its 384. Only with the keyboard open; a small window without one needs its bars.
+ */
+export function shortOfRoom(keyboard: boolean, viewportHeight: number): boolean {
+  return keyboard && viewportHeight < 300;
+}
+
+/**
+ * Remembers the tallest height per width, so turning the phone starts over. Turned with the
+ * keyboard open, the new full height has not been seen yet: it is the width the phone had before.
+ */
 export class KeyboardWatch {
   private width = -1;
   private full = 0;
+  private open = false;
 
   update(width: number, height: number): boolean {
     if (width !== this.width) {
+      this.full = this.open ? this.width : height;
       this.width = width;
-      this.full = height;
     }
     this.full = Math.max(this.full, height);
-    return keyboardOpen(this.full, height);
+    this.open = keyboardOpen(this.full, height);
+    return this.open;
   }
 }
