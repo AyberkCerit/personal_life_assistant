@@ -4,7 +4,7 @@
 //! whole block shows a line's day ("Dün antrenman yaptım" above it), and a piece may not.
 
 use super::guard::{amounts, guard, is_only_a_day, names_a_day, sentence_of, sentences_whole, share_a_word, Source};
-use super::{max_items, parse_extraction, ItemType, RawExtraction, RawItem};
+use super::{canonical_value, max_items, parse_extraction, ItemType, RawExtraction, RawItem, RawMetric, Unit, ValidationSettings};
 use crate::llm::LlmError;
 
 /// How many lines (or sentences, of a block that is one line) go into one piece.
@@ -218,10 +218,15 @@ fn metric_kind(item: &RawItem) -> Option<Option<super::MetricKind>> {
     (item.kind == ItemType::Metric).then(|| item.metric.as_ref().and_then(|m| m.kind))
 }
 
-type Amount = (Option<f64>, Option<i64>, Option<i64>, Option<super::Unit>);
+/// A measurement's value in the unit it is stored in, to two places: two litres are 2,000 ml.
+fn stored(m: &RawMetric) -> Option<i64> {
+    canonical_value(m, &ValidationSettings::default()).map(|v| (v * 100.0).round() as i64)
+}
+
+type Amount = (Option<i64>, Option<i64>, Option<i64>);
 
 fn amount(item: &RawItem) -> Option<Amount> {
-    item.metric.as_ref().filter(|_| item.kind == ItemType::Metric).map(|m| (m.value, m.sets, m.reps, m.unit))
+    item.metric.as_ref().filter(|_| item.kind == ItemType::Metric).map(|m| (stored(m), m.sets, m.reps))
 }
 
 /// The same title, or the same measurement; the day apart.
@@ -229,10 +234,12 @@ fn same_item(a: &RawItem, b: &RawItem) -> bool {
     key(a) == key(b) && amount(a) == amount(b)
 }
 
-/// Whether `text` holds the number of the measurement `item`.
+/// Whether `text` holds the number of the measurement `item`, in whatever unit.
 fn says(text: &str, item: &RawItem) -> bool {
-    let numbers = amounts(text);
-    item.metric.as_ref().is_some_and(|m| [m.value, m.sets.map(|n| n as f64), m.reps.map(|n| n as f64)].into_iter().flatten().any(|n| numbers.contains(&n)))
+    const UNITS: [Option<Unit>; 7] = [None, Some(Unit::H), Some(Unit::Min), Some(Unit::L), Some(Unit::Glass), Some(Unit::Kg), Some(Unit::Lb)];
+    let Some(m) = &item.metric else { return false };
+    let is_value = |n: f64| stored(m).is_some() && UNITS.iter().any(|unit| stored(&RawMetric { value: Some(n), unit: *unit, ..m.clone() }) == stored(m));
+    amounts(text).into_iter().any(|n| is_value(n) || [m.sets, m.reps].into_iter().flatten().any(|m| m as f64 == n))
 }
 
 /// The lines of `block`, or its sentences when it is one line, and what joins them again.
@@ -497,6 +504,37 @@ mod tests {
         }
         let (found, _) = read_with(&format!("2 litre su içtim\n{}\n2 litre su içtim", numbered(7)), &with_water);
         assert_eq!(drunk(&found), 2);
+    }
+
+    #[test]
+    fn a_measurement_in_another_unit_is_the_same_one() {
+        // second review of Task 2, N2: the whole block gave litres and hours, the piece ml and minutes
+        let metric = |kind: &str, value: i64, unit: &str| format!(r#"{{"type":"metric","metric":{{"kind":"{kind}","value":{value},"unit":"{unit}"}}}}"#);
+        let answer = |text: &str, water: String, sleep: String| {
+            let mut items = Vec::new();
+            for line in text.lines() {
+                match line {
+                    l if l.contains("su içtim") => items.push(water.clone()),
+                    l if l.contains("uyudum") => items.push(sleep.clone()),
+                    l => items.push(format!(r#"{{"type":"task","title":"{l}"}}"#)),
+                }
+            }
+            items.truncate(max_items());
+            format!(r#"{{"items":[{}]}}"#, items.join(","))
+        };
+        let read = |block: &str| {
+            let (found, _) = read_with(block, &|text| {
+                if text.lines().count() > 5 {
+                    answer(text, metric("water", 2, "l"), metric("sleep", 7, "h"))
+                } else {
+                    answer(text, metric("water", 2000, "ml"), metric("sleep", 420, "min"))
+                }
+            });
+            found.extraction.items.iter().filter(|i| i.kind == ItemType::Metric).count()
+        };
+        assert_eq!(read(&format!("2 litre su içtim\n7 saat uyudum\n{}", numbered(5))), 2);
+        // in a repeated heading, whose words say litres
+        assert_eq!(read(&format!("Bugün 2 litre su içtim, yapılacaklar:\n{}", numbered(7))), 1);
     }
 
     #[test]
