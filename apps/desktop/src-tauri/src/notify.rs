@@ -377,6 +377,7 @@ impl Notifier for AppNotifier {
             self.desktop.show(Toast {
                 actions: vec![("default", s.tray_open), ("done", s.done), ("snooze", s.snooze)],
                 stays: true,
+                name: Some(reminder.task_id.clone()),
                 on_action: Some(Box::new(move |action| match action {
                     "done" => drop(tx.send(SchedCommand::Done(id.clone()))),
                     "snooze" => drop(tx.send(SchedCommand::Snooze(id.clone()))),
@@ -423,6 +424,13 @@ impl Notifier for AppNotifier {
     #[cfg(target_os = "android")]
     fn withdraw(&self, names: &[String]) -> bool {
         crate::alarm_cmds::withdraw(names)
+    }
+
+    /// Linux: the same, for one completed on the phone; its buttons would act on an old state.
+    #[cfg(target_os = "linux")]
+    fn withdraw(&self, names: &[String]) -> bool {
+        self.desktop.withdraw(names.to_vec());
+        true
     }
 }
 

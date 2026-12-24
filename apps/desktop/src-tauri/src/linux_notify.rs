@@ -33,12 +33,15 @@ pub struct Toast {
     /// Stays on the screen until it is answered.
     pub stays: bool,
     pub on_action: Option<OnAction>,
+    /// What `Desktop::withdraw` knows it by.
+    pub name: Option<String>,
 }
 
 type Answer = Result<(), String>;
 
 enum Job {
     Show(Toast, Option<Sender<Answer>>),
+    Withdraw(Vec<String>),
     Ask(Sender<Answer>),
     /// From the bus: the service `by` says what happened to its notification `id`.
     Action {
@@ -73,6 +76,11 @@ impl Desktop {
         let _ = self.jobs.send(Job::Show(toast, None));
     }
 
+    /// Takes the notifications called `names` off the screen, without waiting for it.
+    pub fn withdraw(&self, names: Vec<String>) {
+        let _ = self.jobs.send(Job::Withdraw(names));
+    }
+
     /// Shows `toast` and says whether the desktop took it.
     pub fn deliver(&self, toast: Toast) -> Answer {
         self.wait(|tx| Job::Show(toast, Some(tx)))
@@ -97,6 +105,12 @@ pub fn desktop() -> &'static Desktop {
     DESKTOP.get_or_init(|| Desktop::start(None, ANSWER_WITHIN))
 }
 
+/// A notification on the screen that can still be answered or taken away.
+struct Waiting {
+    name: Option<String>,
+    on_action: Option<OnAction>,
+}
+
 struct Talker {
     address: Option<String>,
     answer_within: Duration,
@@ -104,7 +118,7 @@ struct Talker {
     bus: Option<Connection>,
     /// The notifications that can still be answered. By the service's name on the bus as well: one
     /// that starts again counts its ids from the beginning.
-    waiting: HashMap<(String, u32), OnAction>,
+    waiting: HashMap<(String, u32), Waiting>,
     failing: bool,
 }
 
@@ -125,11 +139,12 @@ impl Talker {
                         let _ = answer.send(shown);
                     }
                 }
+                Job::Withdraw(names) => self.withdraw(&names),
                 Job::Ask(answer) => {
                     let _ = answer.send(self.call("GetServerInformation", &()).map(drop).map_err(|e| e.to_string()));
                 }
                 Job::Action { by, id, action } => {
-                    if let Some(on_action) = self.waiting.get(&(by, id)) {
+                    if let Some(on_action) = self.waiting.get(&(by, id)).and_then(|w| w.on_action.as_ref()) {
                         on_action(&action);
                     }
                 }
@@ -154,11 +169,24 @@ impl Talker {
         let hints = HashMap::from([("urgency", Value::from(urgency))]);
         let reply = self.call("Notify", &("PLA", 0u32, "", toast.title.as_str(), toast.body.as_str(), actions, hints, expires))?;
         let id: u32 = reply.body().deserialize()?;
-        if let Some(on_action) = toast.on_action {
+        if toast.on_action.is_some() || toast.name.is_some() {
             let by = reply.header().sender().map(ToString::to_string).unwrap_or_default();
-            self.waiting.insert((by, id), on_action);
+            self.waiting.insert((by, id), Waiting { name: toast.name, on_action: toast.on_action });
         }
         Ok(())
+    }
+
+    /// Asked of the very program that showed it: a service that started again counts its ids from the
+    /// beginning, and would close another notification. What it answers does not matter: one that is
+    /// gone already is what was wanted.
+    fn withdraw(&mut self, names: &[String]) {
+        let Some(bus) = self.bus.clone() else { return };
+        let gone: Vec<(String, u32)> =
+            self.waiting.iter().filter(|(_, w)| w.name.as_ref().is_some_and(|n| names.contains(n))).map(|(key, _)| key.clone()).collect();
+        for (by, id) in gone {
+            let _ = bus.call_method(Some(by.as_str()), PATH, Some(SERVICE), "CloseNotification", &(id,));
+            self.waiting.remove(&(by, id));
+        }
     }
 
     fn call<B: serde::Serialize + zbus::zvariant::DynamicType>(&mut self, method: &str, body: &B) -> zbus::Result<Message> {
@@ -273,6 +301,7 @@ pub(crate) mod tests {
 
     struct Service {
         shown: Sender<Shown>,
+        closed: Sender<u32>,
         next: u32,
         takes: Duration,
     }
@@ -298,6 +327,10 @@ pub(crate) mod tests {
             self.next
         }
 
+        fn close_notification(&self, id: u32) {
+            let _ = self.closed.send(id);
+        }
+
         fn get_server_information(&self) -> (String, String, String, String) {
             ("fake".into(), "PLA".into(), "1".into(), "1.2".into())
         }
@@ -305,10 +338,16 @@ pub(crate) mod tests {
 
     /// A notification service on `bus` that takes `takes` for each notification.
     pub(crate) fn service(bus: &PrivateBus, takes: Duration) -> (Connection, Receiver<Shown>) {
-        let (shown, rx) = channel();
-        let conn =
-            Builder::address(bus.address.as_str()).unwrap().serve_at(PATH, Service { shown, next: 0, takes }).unwrap().name(SERVICE).unwrap().build().unwrap();
-        (conn, rx)
+        let (conn, shown, _closed) = closing_service(bus, takes);
+        (conn, shown)
+    }
+
+    /// As `service`, and the ids it was asked to close.
+    fn closing_service(bus: &PrivateBus, takes: Duration) -> (Connection, Receiver<Shown>, Receiver<u32>) {
+        let ((shown, rx), (closed, closed_rx)) = (channel(), channel());
+        let service = Service { shown, closed, next: 0, takes };
+        let conn = Builder::address(bus.address.as_str()).unwrap().serve_at(PATH, service).unwrap().name(SERVICE).unwrap().build().unwrap();
+        (conn, rx, closed_rx)
     }
 
     /// The user presses `action` of notification `id`.
@@ -343,6 +382,26 @@ pub(crate) mod tests {
         press(&service, ids[1], "again");
         assert_eq!(second.recv_timeout(SOON).unwrap(), "again");
         assert!(first.try_recv().is_err());
+    }
+
+    #[test]
+    fn a_notification_is_taken_away_by_its_name() {
+        let Some(bus) = PrivateBus::start() else { return };
+        let (service, shown, closed) = closing_service(&bus, Duration::ZERO);
+        let desktop = Desktop::start(Some(bus.address.clone()), SOON);
+        let (tx, pressed) = channel();
+        for name in ["t1", "t2"] {
+            desktop.deliver(Toast { name: Some(name.into()), ..toast(name, &tx) }).unwrap();
+        }
+        let ids: Vec<u32> = shown.try_iter().map(|s| s.id).collect();
+        desktop.withdraw(vec!["t2".into(), "never shown".into()]);
+        assert_eq!(closed.recv_timeout(SOON).unwrap(), ids[1]);
+        press(&service, ids[1], "too late");
+        press(&service, ids[0], "done");
+        assert_eq!(pressed.recv_timeout(SOON).unwrap(), "done", "the other one can still be answered");
+        desktop.withdraw(vec!["t2".into()]);
+        assert_eq!(desktop.answers(), Ok(()));
+        assert!(closed.try_recv().is_err(), "closed once");
     }
 
     #[test]
