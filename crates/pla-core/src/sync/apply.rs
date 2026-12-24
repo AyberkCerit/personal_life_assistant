@@ -675,6 +675,29 @@ mod tests {
     }
 
     #[test]
+    fn a_completion_of_a_done_task_beats_a_reopening_made_before_it() {
+        // Found on the owner's devices: A reopened the task, and B, where it was still done, was told
+        // "Done" once more by an old notification. The later word is "done".
+        let vault = tempfile::tempdir().unwrap();
+        let (a, b) = (device(A), device(B));
+        let id = add_task(&a.conn, &input("Ara"), at(0)).unwrap();
+        send(vault.path(), &a, &b, T0);
+        set_done(&a.conn, &id, true, at(1)).unwrap();
+        send(vault.path(), &a, &b, T0 + 1_000);
+        set_done(&a.conn, &id, false, at(2)).unwrap();
+        flush(&a.conn, vault.path(), A, T0 + 2_000).unwrap();
+        set_done(&b.conn, &id, true, at(3)).unwrap();
+        flush(&b.conn, vault.path(), B, T0 + 3_000).unwrap();
+        sync_in(vault.path(), &a, T0 + 4_000);
+        sync_in(vault.path(), &b, T0 + 4_000);
+        for conn in [&a.conn, &b.conn] {
+            let row: (String, Option<String>) =
+                conn.query_row("SELECT status, completed_at FROM task WHERE task_id = ?1", [&id], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+            assert_eq!(row, ("done".to_owned(), Some(at(3).to_rfc3339())));
+        }
+    }
+
+    #[test]
     fn earliest_completion_does_not_depend_on_arrival_order() {
         // found by tests/sync_properties.rs: a reopening between completions, logs arriving in another order
         let vault = tempfile::tempdir().unwrap();

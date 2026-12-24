@@ -197,14 +197,20 @@ pub fn edit_task(conn: &Connection, id: &str, input: &TaskInput, now: DateTime<F
 
 pub fn set_done(conn: &Connection, id: &str, done: bool, now: DateTime<FixedOffset>) -> Result<(), TaskError> {
     let now = now.to_rfc3339();
-    let changed = conn.execute(
-        "UPDATE task SET status = ?1, completed_at = ?2, user_modified = 1, updated_at = ?3 WHERE task_id = ?4",
-        params![if done { "done" } else { "open" }, done.then(|| now.clone()), now, id],
-    )?;
-    if changed == 0 {
-        return Err(TaskError::NotFound);
-    }
-    Ok(())
+    let status = if done { "done" } else { "open" };
+    crate::db::atomically(conn, "set_done", || {
+        let before: Option<String> = conn.query_row("SELECT status FROM task WHERE task_id = ?1", [id], |r| r.get(0)).optional()?;
+        conn.execute(
+            "UPDATE task SET status = ?1, completed_at = ?2, user_modified = 1, updated_at = ?3 WHERE task_id = ?4",
+            params![status, done.then(|| now.clone()), now, id],
+        )?;
+        match before {
+            None => Err(TaskError::NotFound),
+            // the same word again is still the user's latest: another device may have changed it meanwhile
+            Some(before) if before == status => Ok(crate::sync::outbox::say_again(conn, "task", id, "status", status)?),
+            Some(_) => Ok(()),
+        }
+    })
 }
 
 /// FR-TSK-006 (the UI confirms first). An extracted task is rejected so it never comes back (FR-EXT-018).
