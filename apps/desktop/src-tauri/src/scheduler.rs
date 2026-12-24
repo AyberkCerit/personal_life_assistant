@@ -147,7 +147,7 @@ pub struct Scheduler {
     /// Android: the phone's `AlarmManager` shows the reminders (MOB-NTF-007), this only tells it
     /// when they changed; the alarms it heard of last.
     alarm_manager: Option<Option<Vec<crate::headless::Alarm>>>,
-    /// Android: the reminders whose notification is on the screen, with their time (`withdraw_answered`).
+    /// The reminders whose notification is on the screen, with their time (`withdraw_answered`).
     on_screen: HashMap<String, String>,
     /// Android: when model work may run; `None` on the desktop.
     permit: Option<Arc<ModelPermit>>,
@@ -310,8 +310,9 @@ impl Scheduler {
             if !missed.is_empty() {
                 self.notifier.missed(&missed);
             }
-            for r in &on_time {
-                self.notifier.reminder(r);
+            for r in on_time {
+                self.notifier.reminder(&r);
+                self.on_screen.insert(r.task_id, r.notify_at);
             }
         }
 
@@ -326,14 +327,11 @@ impl Scheduler {
         self.weekly_report(now);
     }
 
-    /// The phone's receiver shows a reminder and takes it away when it is answered there. One answered
-    /// anywhere else (the task list, the assistant, another device) is taken away here: completed,
-    /// deleted, moved or closed in the banner, it is no longer `unanswered` (user test finding O13).
-    /// The last one of a minute takes the group's own notification along (`AlarmPlan.groupOf`).
+    /// A reminder answered on its own notification leaves the screen by itself. One answered anywhere
+    /// else (the task list, the assistant, another device) is taken away here: completed, deleted,
+    /// moved or closed in the banner, it is no longer `unanswered` (user test finding O13).
+    /// On the phone the last one of a minute takes the group's own notification along (`AlarmPlan.groupOf`).
     fn withdraw_answered(&mut self) {
-        if self.alarm_manager.is_none() {
-            return;
-        }
         let Ok(now) = unanswered(&self.conn) else { return };
         let now: HashMap<String, String> = now.into_iter().map(|r| (r.task_id, r.notify_at)).collect();
         let gone: HashMap<&String, &String> = self.on_screen.iter().filter(|(id, _)| !now.contains_key(*id)).collect();
@@ -385,6 +383,9 @@ impl Scheduler {
 
     pub fn handle(&mut self, command: SchedCommand) {
         let now = (self.clock)();
+        if let SchedCommand::Done(id) | SchedCommand::Snooze(id) = &command {
+            self.on_screen.remove(id); // pressed on the notification, which closed with it
+        }
         let changed = match command {
             SchedCommand::Done(id) => complete(&self.conn, &id, now).is_ok(),
             SchedCommand::Snooze(id) => snooze(&self.conn, &id, now).is_ok(),
@@ -835,6 +836,21 @@ mod tests {
         assert_eq!(withdrawn(&r), [format!("withdraw {alone} pla-reminders-2026-10-06T09:05")], "the last of its minute");
         r.at("2026-10-06T09:08:00+03:00");
         assert!(withdrawn(&r).is_empty(), "once each");
+        assert_eq!(unanswered(&r.sched.conn).unwrap().iter().map(|u| &u.task_id).collect::<Vec<_>>(), [&stays]);
+    }
+
+    #[test]
+    fn a_reminder_answered_elsewhere_leaves_the_desktops_screen() {
+        // the phone completed it: the sync round changes the row, nobody tells the scheduler
+        let mut r = rig("2026-10-06T09:00:00+03:00");
+        let [done, stays] = ["İlaç", "Su"].map(|t| r.remind(t, "2026-10-06", "09:01"));
+        r.at("2026-10-06T09:01:00+03:00");
+        r.seen();
+        pla_core::tasks::set_done(&r.sched.conn, &done, true, at("2026-10-06T09:01:10+03:00")).unwrap();
+        r.at("2026-10-06T09:01:30+03:00");
+        assert_eq!(r.seen(), [format!("withdraw {done}")], "on the very next tick");
+        r.at("2026-10-06T09:02:00+03:00");
+        assert!(r.seen().is_empty(), "once");
         assert_eq!(unanswered(&r.sched.conn).unwrap().iter().map(|u| &u.task_id).collect::<Vec<_>>(), [&stays]);
     }
 

@@ -106,6 +106,20 @@ pub fn with_muted<T, E: From<rusqlite::Error>>(conn: &Connection, f: impl FnOnce
     })
 }
 
+/// Records `column`'s value once more though it did not change (the triggers record changes only),
+/// so it gets a new clock and beats what another device set before this.
+pub(crate) fn say_again(conn: &Connection, tbl: &str, row: &str, column: &str, value: &str) -> rusqlite::Result<()> {
+    if !is_enabled(conn)? {
+        return Ok(());
+    }
+    let fields = serde_json::json!({ column: [value] }).to_string();
+    conn.execute(
+        "INSERT INTO sync_outbox (tbl, row_id, op, fields_json, at) VALUES (?1, ?2, 'upsert', ?3, strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))",
+        params![tbl, row, fields],
+    )?;
+    Ok(())
+}
+
 /// The oldest `limit` changes not yet written to the log, in order.
 pub fn pending(conn: &Connection, limit: usize) -> rusqlite::Result<Vec<OutboxRow>> {
     let mut st = conn.prepare("SELECT seq, tbl, row_id, op, fields_json, at FROM sync_outbox ORDER BY seq LIMIT ?1")?;

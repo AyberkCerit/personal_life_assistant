@@ -44,7 +44,7 @@
   import TopBar from "./lib/mobile/TopBar.svelte";
   import TabBar from "./lib/mobile/TabBar.svelte";
   import MarkdownToolbar from "./lib/mobile/MarkdownToolbar.svelte";
-  import { KeyboardWatch, shortOfRoom } from "./lib/keyboard";
+  import { KeyboardWatch, shortOfRoom, pageFocused } from "./lib/keyboard";
   import { ACTIVITY_EVENTS, activityReporter } from "./lib/activity";
   import type { MdAction } from "./lib/mdToolbar";
   import TodayTasks from "./lib/mobile/TodayTasks.svelte";
@@ -289,6 +289,7 @@
 
   /** MOB-CAP-002: today's note at its end, keyboard open. */
   async function capture() {
+    await pageFocused(); // from the widget or a shortcut the page is not in focus yet
     const moved = await navigate(() => rootOf("today"), true);
     if (moved) atEnd = true;
   }

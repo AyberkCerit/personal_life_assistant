@@ -10,6 +10,12 @@ pub fn first_existing(candidates: impl IntoIterator<Item = Option<PathBuf>>) -> 
     candidates.into_iter().flatten().find(|p| p.is_file())
 }
 
+/// The first candidate that is an existing folder.
+#[cfg(desktop)]
+pub fn first_dir(candidates: impl IntoIterator<Item = Option<PathBuf>>) -> Option<PathBuf> {
+    candidates.into_iter().flatten().find(|p| p.is_dir())
+}
+
 /// Server: settings, `PLA_LLAMA_SERVER`, then the bundled copy. Model: settings, then `PLA_MODEL`.
 pub fn server_config(settings: &AppSettings, env: &dyn Fn(&str) -> Option<PathBuf>, bundled_server: Option<PathBuf>) -> Option<ServerConfig> {
     let model = first_existing([settings.model_path.clone(), env("PLA_MODEL")])?;
@@ -91,6 +97,17 @@ mod tests {
         assert_eq!(loaded_library_dir(&maps, ANDROID_APP_LIB), Some(PathBuf::from(dir)));
         assert_eq!(loaded_library_dir(&maps, "libother.so"), None);
         assert_eq!(loaded_library_dir("7b2b000000-7b2b001000 rw-p 00000000 00:00 0\n", ANDROID_APP_LIB), None, "anonymous mapping");
+    }
+
+    #[test]
+    fn a_library_folder_is_found_next_to_the_program() {
+        // Linux without a package: the resource folder is /usr/lib/PLA, and PDFium lies next to the program
+        let tmp = tempfile::tempdir().unwrap();
+        let (missing, next_to_exe) = (tmp.path().join("usr/lib/PLA/pdfium"), tmp.path().join("pdfium"));
+        std::fs::create_dir(&next_to_exe).unwrap();
+        assert_eq!(first_dir([Some(missing.clone()), Some(next_to_exe.clone())]), Some(next_to_exe));
+        assert_eq!(first_dir([None, Some(missing)]), None);
+        assert_eq!(first_dir([Some(file(tmp.path(), "a file"))]), None);
     }
 
     #[test]

@@ -42,3 +42,21 @@ export class KeyboardWatch {
     return this.open;
   }
 }
+
+/**
+ * Resolves once the page has the focus. Android brings the keyboard up only for a page that has it,
+ * and a page that just came to the front (the widget's plus) is visible a moment earlier: a text
+ * focused in between gets its cursor but no keyboard. Not waited for longer than `within` ms.
+ */
+export function pageFocused(page: Pick<Document, "hasFocus"> = document, win: EventTarget = window, within = 2_000): Promise<void> {
+  if (page.hasFocus()) return Promise.resolve();
+  return new Promise((resolve) => {
+    const done = () => {
+      clearTimeout(timer);
+      win.removeEventListener("focus", done);
+      resolve();
+    };
+    const timer = setTimeout(done, within);
+    win.addEventListener("focus", done);
+  });
+}

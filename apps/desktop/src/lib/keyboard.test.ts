@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { KeyboardWatch, keyboardOpen, shortOfRoom, tookRoom } from "./keyboard";
+import { describe, expect, it, vi } from "vitest";
+import { KeyboardWatch, keyboardOpen, pageFocused, shortOfRoom, tookRoom } from "./keyboard";
 
 describe("keyboardOpen", () => {
   it("keyboard_is_open_when_the_viewport_shrinks_by_150px", () => {
@@ -60,5 +60,40 @@ describe("tookRoom", () => {
   it("lets the text rest when room comes back or nothing changed", () => {
     expect(tookRoom({ page: 473, editor: 90 }, upright)).toBe(false);
     expect(tookRoom(upright, upright)).toBe(false);
+  });
+});
+
+describe("pageFocused", () => {
+  const settled = async (p: Promise<void>) => {
+    let done = false;
+    void p.then(() => (done = true));
+    await Promise.resolve();
+    await Promise.resolve();
+    return done;
+  };
+
+  it("does not wait on a page that has the focus", async () => {
+    expect(await settled(pageFocused({ hasFocus: () => true }, new EventTarget()))).toBe(true);
+  });
+
+  it("waits for the focus of a page that just came to the front", async () => {
+    const win = new EventTarget();
+    const waiting = pageFocused({ hasFocus: () => false }, win);
+    expect(await settled(waiting)).toBe(false);
+    win.dispatchEvent(new Event("focus"));
+    expect(await settled(waiting)).toBe(true);
+  });
+
+  it("gives up after a while, so the note still opens", async () => {
+    vi.useFakeTimers();
+    try {
+      const waiting = pageFocused({ hasFocus: () => false }, new EventTarget(), 500);
+      vi.advanceTimersByTime(499);
+      expect(await settled(waiting)).toBe(false);
+      vi.advanceTimersByTime(1);
+      expect(await settled(waiting)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
