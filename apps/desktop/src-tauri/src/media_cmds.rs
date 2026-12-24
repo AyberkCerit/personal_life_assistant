@@ -166,7 +166,7 @@ fn pdfium_dir(app: &AppHandle) -> PathBuf {
     use tauri::Manager;
     let from_resources = app.path().resource_dir().ok().map(|d| d.join("pdfium"));
     let next_to_exe = std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("pdfium")));
-    crate::model_paths::first_existing([from_resources.clone(), next_to_exe]).or(from_resources).unwrap_or_else(|| PathBuf::from("pdfium"))
+    crate::model_paths::first_dir([from_resources.clone(), next_to_exe]).or(from_resources).unwrap_or_else(|| PathBuf::from("pdfium"))
 }
 
 /// A PDF dropped on (or picked in) the assistant: into `attachments/`, its text into `sources/`. Sent

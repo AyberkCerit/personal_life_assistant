@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import {
   LLAMA_FILES,
@@ -35,6 +36,14 @@ describe("release checks", () => {
     expect(pdfiumProblems(["pdfium.dll", "LICENSE", "licenses", "VERSION"])).toEqual([]);
     expect(pdfiumProblems(["pdfium.dll"])).toEqual(["LICENSE", "licenses"]);
     expect(pdfiumProblems([])).toEqual(PDFIUM_REQUIRED);
+  });
+
+  it("builds PDF import for the PDFium that ships", () => {
+    // pdfium_latest moved on with a crate update, and no PDF could be read any more
+    const cargo = readFileSync(new URL("../../../crates/pla-core/Cargo.toml", import.meta.url), "utf8");
+    const features = /^pdfium-render = .*features = \[([^\]]*)\]/m.exec(cargo)?.[1];
+    expect(features).toContain(`"pdfium_${PDFIUM_BUILD}"`);
+    expect(features).not.toContain("pdfium_latest");
   });
 
   it("pins one PDFium build with a digest per platform", () => {
