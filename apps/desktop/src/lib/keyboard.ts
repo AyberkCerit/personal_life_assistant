@@ -60,3 +60,16 @@ export function pageFocused(page: Pick<Document, "hasFocus"> = document, win: Ev
     win.addEventListener("focus", done);
   });
 }
+
+/**
+ * Asks for the keyboard until it is `up`. A page nobody has touched yet does not bring it by itself,
+ * and Android drops a request made while it is still bringing PLA to the front. Stops once the page
+ * is left, and after `tries`: with a keyboard of its own the phone shows none.
+ */
+export async function raiseKeyboard(show: () => Promise<void>, up: () => boolean, page: Pick<Document, "hasFocus"> = document, tries = 5, pause = 400): Promise<void> {
+  for (let i = 0; i < tries && !up(); i++) {
+    if (i > 0 && !page.hasFocus()) return;
+    await show().catch(() => {});
+    await new Promise((resolve) => setTimeout(resolve, pause));
+  }
+}

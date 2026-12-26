@@ -33,6 +33,7 @@
     path,
     reveal = null,
     atEnd = false,
+    onAtEnd = () => {},
     phone = false,
     menuOpen = $bindable(false),
     onSavedCopy,
@@ -47,6 +48,8 @@
     reveal?: string | null;
     /** The phone's quick capture (MOB-CAP-002): the cursor at the end of the note, keyboard open. */
     atEnd?: boolean;
+    /** The cursor is there: the phone brings the keyboard up. */
+    onAtEnd?: () => void;
     /** The phone shell: a tap opens a wikilink, and the cursor stays above the keyboard. */
     phone?: boolean;
     /** Whether a line's type menu is open. */
@@ -235,6 +238,7 @@
     } else if (atEnd && !note.read_only) {
       current.dispatch({ selection: { anchor: current.state.doc.length }, scrollIntoView: true });
       current.focus();
+      onAtEnd();
     }
     if (wantsFocus) current.focus();
     wantsFocus = false;

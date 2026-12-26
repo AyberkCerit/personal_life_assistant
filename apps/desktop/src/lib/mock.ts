@@ -427,6 +427,8 @@ export async function mockBackend<T>(cmd: string, args: Record<string, unknown>)
       return mockStorage as T;
     case "mobile_take_captures":
       return [] as T;
+    case "mobile_show_keyboard":
+      return undefined as T;
     case "share_capture":
       return "daily/2026/2026-12-10.md" as T;
     case "mobile_storage_lost":
