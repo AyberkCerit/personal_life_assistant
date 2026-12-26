@@ -37,6 +37,43 @@ pub fn mobile_take_captures(app: AppHandle) -> Result<Vec<Capture>, String> {
     }
 }
 
+/// Brings the keyboard up for the text the page just put its cursor in. A web view does that by
+/// itself only once its page has been touched, and the widget's plus opens PLA to a page nobody
+/// has touched yet. Nothing to do on the desktop.
+#[tauri::command]
+pub fn mobile_show_keyboard(app: AppHandle) -> Result<(), String> {
+    #[cfg(target_os = "android")]
+    {
+        use tauri::Manager;
+        let window = app.get_webview_window("main").ok_or_else(|| own_code("no_window", "", ""))?;
+        window
+            .with_webview(|webview| {
+                webview.jni_handle().exec(|env, activity, view| {
+                    if let Err(e) = show_keyboard(env, activity, view) {
+                        let _ = env.exception_clear(); // left behind, it would end the next Java call
+                        crate::applog::error(&format!("showing the keyboard failed: {e}"));
+                    }
+                });
+            })
+            .map_err(|e| e.to_string())
+    }
+    #[cfg(not(target_os = "android"))]
+    {
+        let _ = app;
+        Ok(())
+    }
+}
+
+/// `InputMethodManager.showSoftInput` for the web view; Android ignores it when it is already up.
+#[cfg(target_os = "android")]
+fn show_keyboard(env: &mut jni::JNIEnv, context: &jni::objects::JObject, view: &jni::objects::JObject) -> jni::errors::Result<()> {
+    let service = env.new_string("input_method")?; // Context.INPUT_METHOD_SERVICE
+    let manager = env.call_method(context, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;", &[(&service).into()])?.l()?;
+    env.call_method(view, "requestFocus", "()Z", &[])?;
+    env.call_method(&manager, "showSoftInput", "(Landroid/view/View;I)Z", &[view.into(), 0i32.into()])?;
+    Ok(())
+}
+
 /// Adds `text` as one line (time, app, text) to today's note, made from the daily template when
 /// missing, or to the inbox's shared note. Returns the note's path.
 #[tauri::command]

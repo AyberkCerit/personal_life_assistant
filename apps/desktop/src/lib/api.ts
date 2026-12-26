@@ -177,6 +177,8 @@ export const api = {
   mobileSetupVault: (mode: StorageMode, name: string, lang: string) => call<VaultInfo>("mobile_setup_vault", { mode, name, lang }),
   /** MOB-CAP-001…003: shares and shortcuts that arrived since the last call (capture_cmds.rs). */
   takeCaptures: () => call<Capture[]>("mobile_take_captures"),
+  /** The keyboard for the text that has the cursor, also on a page nobody has touched yet. */
+  showKeyboard: () => call<void>("mobile_show_keyboard"),
   /** Adds the shared text to today's note (or the inbox's); returns the note's path. */
   shareCapture: (text: string, sourceApp: string | null, lang: string) => call<string>("share_capture", { text, sourceApp, lang }),
   /** MOB-VLT-007: the `storage_lost|…` error when the vault at `path` lost its storage, else null. */

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { KeyboardWatch, keyboardOpen, pageFocused, shortOfRoom, tookRoom } from "./keyboard";
+import { KeyboardWatch, keyboardOpen, pageFocused, raiseKeyboard, shortOfRoom, tookRoom } from "./keyboard";
 
 describe("keyboardOpen", () => {
   it("keyboard_is_open_when_the_viewport_shrinks_by_150px", () => {
@@ -95,5 +95,33 @@ describe("pageFocused", () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+});
+
+describe("raiseKeyboard", () => {
+  const front = { hasFocus: () => true };
+
+  it("asks again when Android dropped the first request, and stops once the keyboard is up", async () => {
+    let asked = 0;
+    await raiseKeyboard(async () => void asked++, () => asked === 2, front, 5, 1);
+    expect(asked).toBe(2);
+  });
+
+  it("leaves an open keyboard alone", async () => {
+    let asked = 0;
+    await raiseKeyboard(async () => void asked++, () => true, front, 5, 1);
+    expect(asked).toBe(0);
+  });
+
+  it("gives up after a few tries, also when the request fails", async () => {
+    let asked = 0;
+    await raiseKeyboard(async () => { asked++; throw new Error("no window"); }, () => false, front, 3, 1);
+    expect(asked).toBe(3);
+  });
+
+  it("does not ask over another app", async () => {
+    let asked = 0;
+    await raiseKeyboard(async () => void asked++, () => false, { hasFocus: () => false }, 5, 1);
+    expect(asked).toBe(1);
   });
 });

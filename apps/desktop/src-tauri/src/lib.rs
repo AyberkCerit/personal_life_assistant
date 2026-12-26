@@ -152,6 +152,7 @@ pub fn run() {
             mobile_storage::mobile_request_all_files,
             mobile_storage::mobile_setup_vault,
             capture_cmds::mobile_take_captures,
+            capture_cmds::mobile_show_keyboard,
             capture_cmds::share_capture,
             mobile_storage::mobile_storage_lost,
             mobile_storage::rescan_on_resume,

@@ -44,7 +44,7 @@
   import TopBar from "./lib/mobile/TopBar.svelte";
   import TabBar from "./lib/mobile/TabBar.svelte";
   import MarkdownToolbar from "./lib/mobile/MarkdownToolbar.svelte";
-  import { KeyboardWatch, shortOfRoom, pageFocused } from "./lib/keyboard";
+  import { KeyboardWatch, shortOfRoom, pageFocused, raiseKeyboard } from "./lib/keyboard";
   import { ACTIVITY_EVENTS, activityReporter } from "./lib/activity";
   import type { MdAction } from "./lib/mdToolbar";
   import TodayTasks from "./lib/mobile/TodayTasks.svelte";
@@ -768,6 +768,7 @@
               path={notePath}
               {reveal}
               {atEnd}
+              onAtEnd={() => void raiseKeyboard(api.showKeyboard, () => keyboard)}
               phone
               bind:menuOpen={blockMenu}
               onSavedCopy={() => void refresh()}
