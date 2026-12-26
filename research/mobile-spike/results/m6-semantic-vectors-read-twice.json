@@ -1,0 +1,115 @@
+{
+ "tag": "vectors",
+ "at": "2026-12-26 16:21",
+ "vault": "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files/PLA-M6",
+ "memory_status": {
+  "available": true,
+  "installed": true,
+  "pending": 0,
+  "total": 228
+ },
+ "index": {
+  "waited_s": 0,
+  "took_s": 0,
+  "chunks": 228,
+  "left": 0
+ },
+ "found": 2,
+ "of": 6,
+ "first_token_p95_s": 76.2,
+ "first_token_p50_s": 73.2,
+ "min_available_mib": 1941,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 70710.30000001192,
+   "done_ms": 71663.30000001192,
+   "tool": false,
+   "tokens": 9,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2368,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Ne hakkında yazmamı istersin?"
+  },
+  {
+   "question": "Birlikte yaşadığım çocuğun hayvanının ismi neydi?",
+   "first_token_ms": 73291.10000002384,
+   "done_ms": 75736.90000003576,
+   "tool": true,
+   "tokens": 23,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2299,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Birlikte yaşadığın çocuğun hayvanının ismi Kaan. [[Kaan Visit]] notunda belirtilmiş."
+  },
+  {
+   "question": "Çürüğümü hangi hekim tedavi etmişti?",
+   "first_token_ms": 76166.69999998808,
+   "done_ms": 79040,
+   "tool": true,
+   "tokens": 26,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2054,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Kan tahlili aile hekiminde genel tarama yaptırdığın yerdir. Şeker ve kolesterol normal çıkmıştır."
+  },
+  {
+   "question": "Arabanın tamiri kaça patlamıştı?",
+   "first_token_ms": 73200.5,
+   "done_ms": 75097.5,
+   "tool": true,
+   "tokens": 16,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2017,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Notlarda arabanın tamir maliyeti hakkında bilgi bulamadım."
+  },
+  {
+   "question": "Kalorifer yanmayınca ne yapıyorduk?",
+   "first_token_ms": 69152.10000002384,
+   "done_ms": 76965.5,
+   "tool": false,
+   "tokens": 91,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 2065,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Kalorifer yanmayınca göstergeye bakmalı. Basınç 1'in altına düşmüşse alttaki siyah vanayı yavaşça açıp 1,5 bar olunca kapatmalısın [[Kombi]]. E10 kodu çıkarsa reset tuşuna beş saniye basmalısın. Yine olmazsa yetkili servise gitmelisin, kendin kurcalamamalısın [[Kombi]]."
+  },
+  {
+   "question": "Yurt dışına çıkış belgemin süresi ne zaman bitiyor?",
+   "first_token_ms": 74087.10000002384,
+   "done_ms": 77238.30000001192,
+   "tool": true,
+   "tokens": 28,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 1972,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Yurt dışına çıkış belgenin son geçerlilik tarihi 14 Mayıs 2029'dur [[Pasaport]]."
+  },
+  {
+   "question": "Maaşım ne zaman yatıyor?",
+   "first_token_ms": 67598.70000004768,
+   "done_ms": 71135,
+   "tool": false,
+   "tokens": 42,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1941,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Maaşın ne zaman yatıyor?\n\nYarı zamanlı iş ücreti 9.000 TL'dir. Ücretin ne zaman yatacağına dair bilgi notlarda bulunmamaktadır."
+  }
+ ]
+}

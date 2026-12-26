@@ -1,0 +1,98 @@
+{
+ "tag": "vectors-600-m3",
+ "at": "2026-12-26 23:49",
+ "vault": "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files/PLA-M6",
+ "memory_status": {
+  "available": true,
+  "installed": true,
+  "pending": 0,
+  "total": 228
+ },
+ "found": 0,
+ "of": 5,
+ "first_token_p95_s": 43.7,
+ "first_token_p50_s": 37.6,
+ "min_available_mib": 2251,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 45233.60000002384,
+   "done_ms": 45461.30000001192,
+   "tool": false,
+   "tokens": 2,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2291,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Merhaba."
+  },
+  {
+   "question": "Bugün hangi görevlerim var?",
+   "first_token_ms": 37627.30000001192,
+   "done_ms": 38884.09999996424,
+   "tool": true,
+   "tokens": 19,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2290,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Bugün \"Kitabı iade et\" ve \"Annemi ara\" görevlerin var."
+  },
+  {
+   "question": "Bu hafta neler yapmam gerekiyor?",
+   "first_token_ms": 34744.19999998808,
+   "done_ms": 35339.5,
+   "tool": true,
+   "tokens": 9,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2262,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Bu hafta için tarihli açık görev yok."
+  },
+  {
+   "question": "Kısa bir not almanın en iyi yolu nedir?",
+   "first_token_ms": 43743.19999998808,
+   "done_ms": 47295,
+   "tool": false,
+   "tokens": 38,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2283,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Kısa bir not almanın en iyi yolu, neyi kaydetmek istediğini net bir şekilde belirlemek ve anahtar bilgileri kısa ve öz bir şekilde ifade etmektir."
+  },
+  {
+   "question": "Pazartesi ne yapmıştım?",
+   "first_token_ms": 36094.30000001192,
+   "done_ms": 36934.40000003576,
+   "tool": true,
+   "tokens": 9,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2251,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Bugün tamamlanmış bir görev yok."
+  },
+  {
+   "question": "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?",
+   "first_token_ms": 41443.89999997616,
+   "done_ms": 43569.89999997616,
+   "tool": false,
+   "tokens": 32,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2277,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Toplantıya önceden gündemi ve beklenen çıktıları netleştir. Hazırlıklı gelmek, tartışmalara daha iyi odaklanmanı sağlar."
+  }
+ ],
+ "first_token_p95_s_with_tool": 37.6,
+ "first_token_p95_s_without_tool": 43.7
+}

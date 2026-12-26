@@ -123,7 +123,7 @@
 {/if}
 {#if memoryStatus && memoryCardShown(memoryStatus, phone, !!status?.installed)}
   <h3 class="sub">{t("memory.title")}</h3>
-  <MemoryCard status={memoryStatus} />
+  <MemoryCard status={memoryStatus} {phone} />
 {/if}
 <Row label={t("settings.ai.pause")} hint={t("settings.ai.pause.hint")}>
   <Checkbox bind:checked={paused} label={t("settings.ai.pause")} hideLabel onchange={(on) => void setPaused(on)} />

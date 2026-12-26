@@ -1,0 +1,109 @@
+{
+ "tag": "words",
+ "at": "2026-12-26 15:05",
+ "vault": "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files/PLA-M6",
+ "memory_status": {
+  "available": true,
+  "installed": false,
+  "pending": 227,
+  "total": 227
+ },
+ "found": 1,
+ "of": 6,
+ "first_token_p95_s": 69.4,
+ "first_token_p50_s": 38.3,
+ "min_available_mib": 1546,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 113403,
+   "done_ms": 114108.5,
+   "tool": false,
+   "tokens": 8,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1851,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Merhaba. Ne istersen söyle."
+  },
+  {
+   "question": "Birlikte yaşadığım çocuğun hayvanının ismi neydi?",
+   "first_token_ms": 44245.69999998808,
+   "done_ms": 45505.59999996424,
+   "tool": true,
+   "tokens": 18,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1752,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Birlikte yaşadığım çocuğun hayvanının ismi hakkında bilgi notlarda bulunmamaktadır."
+  },
+  {
+   "question": "Çürüğümü hangi hekim tedavi etmişti?",
+   "first_token_ms": 38330.19999998808,
+   "done_ms": 40799.5,
+   "tool": true,
+   "tokens": 23,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1546,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Kan tahlili notunda çürüğünü hangi hekimin tedavi ettiğine dair bilgi bulunmamaktadır."
+  },
+  {
+   "question": "Arabanın tamiri kaça patlamıştı?",
+   "first_token_ms": 28966.19999998808,
+   "done_ms": 30127.399999976158,
+   "tool": true,
+   "tokens": 17,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1855,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Notlarda arabanın tamir maliyeti hakkında bir bilgi bulamadım."
+  },
+  {
+   "question": "Kalorifer yanmayınca ne yapıyorduk?",
+   "first_token_ms": 20552.400000035763,
+   "done_ms": 22447.5,
+   "tool": false,
+   "tokens": 22,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1877,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Kalorifer yanmayınca ne yapıyordunuz? Bu konuda notlarda bir bilgi bulamadım."
+  },
+  {
+   "question": "Yurt dışına çıkış belgemin süresi ne zaman bitiyor?",
+   "first_token_ms": 69421.80000001192,
+   "done_ms": 73514.89999997616,
+   "tool": true,
+   "tokens": 55,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1844,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Yurt dışına çıkış belgesi için [[Schengen Başvurusu]] notunda öğrenci belgesi, üç aylık hesap dökümü, seyahat sigortası ve otel rezervasyonu isteniyor. Randevu 4 Ka olarak belirtilmiş."
+  },
+  {
+   "question": "Maaşım ne zaman yatıyor?",
+   "first_token_ms": 69281.89999997616,
+   "done_ms": 70740.10000002384,
+   "tool": true,
+   "tokens": 21,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 1815,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Maaşın ayın son iş günü hesaba geçiyor [[Sözleşme Notları]]."
+  }
+ ]
+}

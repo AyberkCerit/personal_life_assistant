@@ -25,7 +25,7 @@ use crate::notify::{show_info, strings, AppNotifier};
 use crate::platform;
 use crate::scheduler::{Pending, SchedCommand, Scheduler, SchedulerHandle};
 use crate::watcher::{SelfWrites, WatchHandle};
-use crate::worker::{Command, Worker, WorkerHandle};
+use crate::worker::{Command, ModelState, Worker, WorkerHandle};
 
 /// One open vault. Fields drop in order: the scheduler stops first, then the watcher, then the
 /// worker (which ends the model).
@@ -206,11 +206,16 @@ fn server(settings: &AppSettings) -> Option<pla_core::llm::ServerConfig> {
     if settings.notes_only {
         return None; // MOB-VLT-006: another device uses this vault and the user chose notes only here
     }
+    Some(with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, shipped_server())?))
+}
+
+/// The llama-server shipped with PLA, for the chat and the embedding model. The phone finds it without
+/// a window: a widget, an alarm or an update may have opened the session before one came up.
+pub(crate) fn shipped_server() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
-    let bundled = crate::model_paths::android_server();
+    return crate::model_paths::android_server();
     #[cfg(not(target_os = "android"))]
-    let bundled = bundled_server(crate::session::ui()?);
-    Some(with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled)?))
+    bundled_server(crate::session::ui()?)
 }
 
 /// "Notes only" chosen or lifted in the settings works at once: PLA may stay in the tray for weeks
@@ -223,6 +228,19 @@ pub(crate) fn apply_notes_only(session: &Session, settings: &AppSettings) {
     } else if let (true, Some(cfg)) = (was, server(settings)) {
         session.worker.send(Command::UseModel(cfg));
     }
+}
+
+/// The phone's word on embedding now (`MemoryJob::may_run`): its conditions, ten minutes at a time.
+/// The charger's answer is kept for half a minute, since the indexer asks every two seconds.
+fn phone_index_sessions(status: Arc<Mutex<WorkerStatus>>) -> Box<dyn Fn() -> bool + Send> {
+    let session = Mutex::new(crate::memory_cmds::IndexSession::default());
+    let charging = crate::network::throttled(crate::runtime::phone_charging, std::time::Duration::from_secs(30));
+    let (probe, permit) = (platform::current(), crate::permit::shared());
+    Box::new(move || {
+        let chat_off = matches!(status.lock().expect("status lock").model, ModelState::Off | ModelState::Failed);
+        let may = crate::memory_cmds::phone_may_index(&permit, probe.idle_seconds(), chat_off, &charging);
+        session.lock().expect("index session lock").go_on(may, std::time::Instant::now())
+    })
 }
 
 /// Opens the vault at `root` with PLA's own folder at `app_root`. Needs no window (mobile spec §5.2):
@@ -293,15 +311,19 @@ pub(crate) fn start_session(
         })
     });
     let handle = worker.spawn();
-    let embeds: crate::memory_cmds::Embeds =
-        Arc::new(Mutex::new(crate::memory_cmds::model_file().and_then(|m| crate::memory_cmds::host(crate::session::ui()?, m))));
+    let embeds: crate::memory_cmds::Embeds = Arc::new(Mutex::new(crate::memory_cmds::model_file().and_then(crate::memory_cmds::host)));
     let memory_pause = Arc::new(AtomicBool::new(paused));
     let worker_status = Arc::clone(&status);
+    let phone = cfg!(target_os = "android");
     let memory = crate::indexer::MemoryJob {
         embeds: Arc::clone(&embeds),
         pause: Arc::clone(&memory_pause),
         // two models at once would fight for the CPU: embedding waits while the worker is busy
         busy: Box::new(move || worker_status.lock().expect("status lock").busy),
+        may_run: if phone { phone_index_sessions(Arc::clone(&status)) } else { Box::new(|| true) },
+        frees: phone,
+        batch: if phone { 2 } else { 8 },
+        gap: if phone { std::time::Duration::from_millis(100) } else { crate::indexer::IDLE },
         progress: Box::new(move |pending, total| {
             crate::session::emit("memory-progress", serde_json::json!({ "pending": pending, "total": total }));
         }),

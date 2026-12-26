@@ -77,6 +77,12 @@ impl ServerConfig {
                 args.push(value);
             }
             args.push("--embeddings".into());
+            // Repacked, Q8_0 starts in 2.3 s and takes 430 MB of private memory; read as it is, 0.9 s and
+            // 68 MB, which lets it start beside the chat model on a phone. Chunks take 2.5 times as long,
+            // still well inside the limit (S25 FE, research/mobile-spike/RESULTS.md, M6 Task 6.6).
+            if cfg!(target_os = "android") {
+                args.push("--no-repack".into());
+            }
             args.push("--no-webui".into());
             return args;
         }
@@ -959,6 +965,7 @@ mod tests {
             assert!(args.contains(expected), "missing `{expected}` in `{args}`");
         }
         assert!(!args.contains("--reasoning") && !args.contains("api-key"));
+        assert_eq!(args.contains("--no-repack"), cfg!(target_os = "android"), "light enough to start beside the chat model");
         let host = ModelHost::new(cfg, Duration::from_secs(60));
         assert_eq!(crate::memory::Embedder::model_id(&host), "embeddinggemma-300M-Q8_0.gguf");
     }

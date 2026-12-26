@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
-use super::context::{self, Context, ANSWER_TOKENS};
+use super::context::{self, Context, Limits, ANSWER_TOKENS};
 use super::done::{in_the_past, is_getting, is_light, own_words, past_stem, Did, IRREGULAR};
 use super::intent::{self, one_of, Act, Claim, Form, Kind, Message};
 use super::period;
@@ -20,6 +20,12 @@ use crate::tasks::TaskView;
 
 /// Tool calls one question may make.
 pub const MAX_CALLS: usize = 3;
+
+/// The phone's share of found text (M6 Task 6.7). The search by meaning always fills the share, and
+/// the phone reads ~40 tokens a second. With 600 tokens it still finds 55 of 62 facts against the
+/// word search's 36; with 800 it found 58, but an answer without a tool started after up to 49 s
+/// (limit 45; `research/retrieval-eval/RESULTS.md`, `research/mobile-spike/RESULTS.md`).
+pub const PHONE_FOUND_TOKENS: usize = 600;
 
 /// Mobile M3 Task 3.12: the phone reads a prompt at ~45 tokens/s (the desktop at ~200), and the
 /// decision instructions are read again for every step, so the phone gets shorter instructions,
@@ -212,14 +218,32 @@ fn question_context(ctx: &Context, now: DateTime<FixedOffset>) -> String {
     s
 }
 
+/// What the phone's model is shown as its word after the notes found. A cached prompt can be taken up
+/// only where the last user message starts, so the notes are a message of their own: the decision
+/// and the answer then read them once, not twice (M6 Task 6.7). The question stays beside the
+/// instructions: apart from them the model lost 13 of 172 cases and won 4.
+const READ: &str = "OK.";
+
 fn messages(ctx: &Context, question: &str, calls: &[ToolRecord], now: DateTime<FixedOffset>, last: &str) -> Value {
     let mut m = vec![json!({ "role": "system", "content": system(ctx, now) })];
     for t in &ctx.turns {
         m.push(json!({ "role": "user", "content": t.question }));
         m.push(json!({ "role": "assistant", "content": t.answer }));
     }
-    let asked = if ctx.compact { format!("{}\n{question}", question_context(ctx, now).trim_start()) } else { question.to_owned() };
-    m.push(json!({ "role": "user", "content": asked }));
+    if ctx.compact {
+        let context = question_context(ctx, now);
+        let context = context.trim_start();
+        // nothing found: too little to read twice, and one message as the model was tuned on
+        if ctx.found.is_empty() || question.is_empty() {
+            m.push(json!({ "role": "user", "content": format!("{context}\n{question}") }));
+        } else {
+            m.push(json!({ "role": "user", "content": context }));
+            m.push(json!({ "role": "assistant", "content": READ }));
+            m.push(json!({ "role": "user", "content": question }));
+        }
+    } else {
+        m.push(json!({ "role": "user", "content": question }));
+    }
     for c in calls {
         m.push(json!({ "role": "assistant", "content": json!({ "tool": c.tool, "args": c.args }).to_string() }));
         let result = match &c.error {
@@ -1193,7 +1217,8 @@ fn answer_as(
     }
     let none = Recall::default();
     let folders = &env.vault.config.folders;
-    let built = context::build(env.cache, question, turns, env.now, memory, &folders.reports, recall.unwrap_or(&none), &folders.memory)?;
+    let limits = Limits { found: if compact { PHONE_FOUND_TOKENS } else { usize::MAX }, ..Limits::default() };
+    let built = context::build_with(env.cache, question, turns, env.now, memory, &folders.reports, limits, recall.unwrap_or(&none), &folders.memory)?;
     let done = meant(&message, turns, &tools::open_tasks(env));
     let ctx = Context { persona: persona.clone(), compact, done, ..built };
     let mut calls: Vec<ToolRecord> = Vec::new(); // as the model sees them
@@ -1519,7 +1544,8 @@ mod tests {
         for part in ["## People mentioned", "## Notes found for this question", "Time now:"] {
             assert!(!ss.contains(part), "{part} in the phone's instructions");
         }
-        let asked = messages(&short, "Sınav ne zaman?", &[], now(), "")[1]["content"].as_str().unwrap().to_owned();
+        let asked = messages(&short, "Sınav ne zaman?", &[], now(), "");
+        let asked = format!("{}\n{}", asked[1]["content"].as_str().unwrap(), asked[3]["content"].as_str().unwrap());
         assert!(asked.starts_with("## People mentioned") && asked.contains("## Notes found for this question"), "{asked}");
         assert!(asked.ends_with("Time now: 09:00.\n\nSınav ne zaman?"), "{asked}");
         assert!(!system(&Context { compact: true, ..Default::default() }, now()).contains("7. The memory"), "no memory, no memory rules");
@@ -1531,6 +1557,55 @@ mod tests {
         assert_eq!(ds.matches(" -> {").count(), 6);
         assert!(ds.len() < df.len(), "{} vs {} bytes", ds.len(), df.len());
         assert!(ds.ends_with("The user's last message: \"Bugün hangi görevlerim var?\"\nYour JSON:"));
+    }
+
+    #[test]
+    fn the_phone_reads_what_was_found_once() {
+        // M6 Task 6.7: a cached prompt is taken up only where the last user message starts, so the
+        // decision and the answer share everything before it, the notes found included
+        let short = Context { compact: true, ..memory_context() };
+        let call =
+            ToolRecord { tool: "search_notes".into(), args: json!({ "query": "sınav" }), ok: true, result: json!({ "notes": [] }), error: None, undo: None };
+        let all = |body: &Value| body["messages"].as_array().unwrap().clone();
+        let decide = all(&decide_body(&short, "Sınav ne zaman?", &[], now()));
+        assert_eq!(decide.len(), 4);
+        assert!(decide[1]["content"].as_str().unwrap().contains("## Notes found for this question"), "{decide:?}");
+        assert!(decide[3]["content"].as_str().unwrap().starts_with("Sınav ne zaman?"), "the question is beside the instructions: {decide:?}");
+        let answer = all(&answer_body(&short, "Sınav ne zaman?", &[], now(), "tr"));
+        assert_eq!(decide[..3], answer[..3]);
+        assert_eq!(answer.len(), 4);
+        // after a tool the shared part is still at the front, and the roles still take turns
+        let after = all(&answer_body(&short, "Sınav ne zaman?", &[call], now(), "tr"));
+        assert_eq!(decide[..3], after[..3]);
+        assert!(after[1..].iter().enumerate().all(|(i, x)| x["role"] == ["user", "assistant"][i % 2]), "{after:?}");
+        // nothing found, and the desktop: one message, as before
+        let nothing = Context { compact: true, ..Default::default() };
+        assert_eq!(all(&decide_body(&nothing, "Sınav ne zaman?", &[], now())).len(), 2);
+        assert_eq!(all(&decide_body(&memory_context(), "Sınav ne zaman?", &[], now())).len(), 2);
+    }
+
+    #[test]
+    fn the_phone_reads_less_of_what_was_found() {
+        // M6 Task 6.7: the phone reads ~45 tokens a second
+        let e = env();
+        let old = now().timestamp_millis() - 30 * 86_400_000;
+        for i in 0..12 {
+            let text = format!("# Bahçe {i}\n\n{}", "Bahçedeki domatesler bu hafta sulandı ve gübre verildi. ".repeat(12));
+            crate::index::index_note(&e.cache, &format!("notes/Bahçe {i}.md"), &text, old, 10).unwrap();
+        }
+        let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
+        let read = |compact: bool| {
+            let mut model = scripted(&["{\"tool\":\"answer\"}"], "Sulandı.");
+            let q =
+                Question { text: "Bahçedeki domatesler sulandı mı?", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() };
+            answer_as(&mut model, &tool_env, &q, &AtomicBool::new(false), &mut |_| {}, compact).unwrap();
+            let all = model.bodies.last().unwrap()["messages"].to_string();
+            let found = all.split("## Notes found for this question").nth(1).unwrap().split("Time now:").next().unwrap().to_owned();
+            crate::util::tokens(&found)
+        };
+        let (phone, desktop) = (read(true), read(false));
+        assert!(phone > PHONE_FOUND_TOKENS / 2 && phone <= PHONE_FOUND_TOKENS + 20, "{phone}");
+        assert!(desktop > 2 * phone, "{desktop} on the desktop, {phone} on the phone");
     }
 
     #[test]

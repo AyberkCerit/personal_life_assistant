@@ -8,7 +8,7 @@
   import { api, type DownloadState, type ModelStatus } from "../api";
   import { failure, lang, say, t, tf } from "../i18n";
   import { downloadFailureText, formatBytes, progressLine } from "../modelText";
-  import { setupStep, type NetworkStatus } from "../modelSetup";
+  import { modelBytes, setupBytes, setupStep, type NetworkStatus } from "../modelSetup";
   import Button from "../ui/Button.svelte";
   import Checkbox from "../ui/Checkbox.svelte";
 
@@ -19,8 +19,8 @@
   let error = $state<string | null>(null);
 
   const received = $derived(download?.state === "paused" || download?.state === "failed" ? download.received : 0);
-  const left = $derived(Math.max(0, status.recommended.size - received));
-  const step = $derived(setupStep(status.device_class, net, status.free_bytes ?? Number.MAX_SAFE_INTEGER, left, false, tryAnyway));
+  const left = $derived(setupBytes(status, received));
+  const step = $derived(setupStep(status.device_class, net, status.free_bytes ?? Number.MAX_SAFE_INTEGER, modelBytes(status, received), false, tryAnyway, left));
   const size = $derived(formatBytes(left, lang));
 
   async function check() {
@@ -102,6 +102,7 @@
       </div>
     {:else}
       <p>{tf("model.setup.recommend", { name: status.recommended.name })}</p>
+      {#if status.search_bytes > 0}<p class="line">{tf("model.setup.withSearch", { size: formatBytes(status.search_bytes, lang) })}</p>{/if}
       <p class="line">{status.recommended.source} · {t("model.licence")}: {status.recommended.licence}</p>
       <div class="actions">
         <Button variant="primary" icon={Download} onclick={() => void start(false)}>{received > 0 ? t("model.resume") : tf("model.setup.download", { size })}</Button>

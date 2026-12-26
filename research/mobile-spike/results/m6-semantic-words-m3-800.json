@@ -1,0 +1,98 @@
+{
+ "tag": "words-m3",
+ "at": "2026-12-26 23:42",
+ "vault": "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files/PLA-M6",
+ "memory_status": {
+  "available": true,
+  "installed": false,
+  "pending": 228,
+  "total": 228
+ },
+ "found": 0,
+ "of": 5,
+ "first_token_p95_s": 47.3,
+ "first_token_p50_s": 41.5,
+ "min_available_mib": 2117,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 44363.80000001192,
+   "done_ms": 45278.200000047684,
+   "tool": false,
+   "tokens": 10,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2410,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Merhaba. Ne hakkında konuşmak istersin?"
+  },
+  {
+   "question": "Bugün hangi görevlerim var?",
+   "first_token_ms": 41521,
+   "done_ms": 42830.40000003576,
+   "tool": true,
+   "tokens": 19,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2395,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Bugün \"Kitabı iade et\" ve \"Annemi ara\" görevlerin var."
+  },
+  {
+   "question": "Bu hafta neler yapmam gerekiyor?",
+   "first_token_ms": 38520,
+   "done_ms": 39356,
+   "tool": true,
+   "tokens": 10,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2370,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Bu hafta için planlanmış açık görev yok."
+  },
+  {
+   "question": "Kısa bir not almanın en iyi yolu nedir?",
+   "first_token_ms": 45923.69999998808,
+   "done_ms": 50692.69999998808,
+   "tool": false,
+   "tokens": 67,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2358,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Kısa bir not almanın en iyi yolu, notun amacına ve içeriğine bağlıdır. Örneğin, bir fikir veya hızlı bir bilgi için madde işaretleri kullanabilirsin. Daha detaylı bir açıklama gerekiyorsa, kısa bir paragraf yazabilirsin. [[Günlük]] notlarında bu yöntemler kullanılabilir."
+  },
+  {
+   "question": "Pazartesi ne yapmıştım?",
+   "first_token_ms": 39963.5,
+   "done_ms": 44757.39999997616,
+   "tool": true,
+   "tokens": 53,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2117,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Sen Pazartesi sunumu hazırlamıştın [[2021-12-24]], [[2022-03-02]] ve [[2022-1-10]] notlarında bu konu geçiyor."
+  },
+  {
+   "question": "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?",
+   "first_token_ms": 47282.59999996424,
+   "done_ms": 50458.09999996424,
+   "tool": false,
+   "tokens": 30,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2163,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Toplantıya önceden gündemi ve hedefleri netleştir. Hazırlıklı gelmek, tartışmalara daha iyi katılmanı sağlar."
+  }
+ ],
+ "first_token_p95_s_with_tool": 41.5,
+ "first_token_p95_s_without_tool": 47.3
+}

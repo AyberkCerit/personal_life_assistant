@@ -11,6 +11,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::errors::{ue, UserError};
+use crate::memory_cmds::VectorPlan;
 use chrono::NaiveDate;
 use chrono::{DateTime, FixedOffset, Local};
 use pla_core::device::Device;
@@ -546,6 +547,8 @@ pub struct Worker {
     model_file: Option<std::path::PathBuf>,
     /// Hears that the phone should start its foreground service (`ModelPermit::wants_service`).
     on_runtime_wanted: Option<Box<dyn Fn() + Send>>,
+    /// The device's free memory in MiB, asked before and after a question's vector.
+    free_ram: fn() -> Option<u64>,
 }
 
 impl Worker {
@@ -591,8 +594,16 @@ impl Worker {
             device: None,
             model_file: None,
             on_runtime_wanted: None,
+            free_ram: crate::platform::available_ram_mb,
             status,
         }
+    }
+
+    /// The free memory for tests.
+    #[cfg(test)]
+    fn with_free_ram(mut self, free_ram: fn() -> Option<u64>) -> Self {
+        self.free_ram = free_ram;
+        self
     }
 
     /// `CONVERSATION_QUIET` for tests.
@@ -1250,6 +1261,8 @@ impl Worker {
         if new_topic || self.recall.is_none() {
             self.recall = Some(pla_core::recall::load(&self.vault));
         }
+        let phone = self.phone_permit().is_some();
+        let plan = crate::memory_cmds::vector_plan(phone, self.extractor.as_ref().is_some_and(|x| x.is_running()), (self.free_ram)());
         let Some(model) = self.extractor.as_mut().and_then(|x| x.chat_model()) else {
             fail("no_model", String::new());
             return;
@@ -1261,26 +1274,32 @@ impl Worker {
         let turns = qa::follow_up(&self.conn, new_topic).unwrap_or_default();
         let previous = turns.last().map(|t| t.turn_id.clone()).filter(|_| pla_core::recall::extract::points_back(&question));
         // FR-MEM-003: chunks still waiting are embedded first, at most 10 s (the rest later), then
-        // the question's own vector joins the keyword search.
+        // the question's own vector joins the keyword search. The phone leaves the waiting chunks to
+        // the indexer and, short of memory, the vector too (MOB-MEM-003).
         // Busy from here on: the panel shows it and the indexer leaves the CPU to the question.
         self.status.busy = true;
         self.told.send(&self.status);
         let mut vector: Option<(Vec<f32>, String)> = None;
-        if let Some(embedder) = memory.lock().expect("embeds lock").as_mut() {
-            let pending = pla_core::memory::embed_pending(&cache, embedder.as_mut(), 8, Instant::now() + Duration::from_secs(10), &cancel);
+        let mut embeds = (plan == VectorPlan::Embed).then(|| memory.lock().expect("embeds lock"));
+        if let Some(embedder) = embeds.as_mut().and_then(|e| e.as_mut()) {
+            let ahead = Duration::from_secs(if phone { 0 } else { 10 });
+            let pending = pla_core::memory::embed_pending(&cache, embedder.as_mut(), 8, Instant::now() + ahead, &cancel);
             // a server that could not start is not asked again for the question (final review I2)
             let server_down = matches!(pending, Err(pla_core::memory::EmbedError::Model(ref e)) if !matches!(e, LlmError::Status(_) | LlmError::Cancelled));
             if !server_down {
-                if let Ok(mut v) = embedder.embed(&[pla_core::memory::query_text(&question)], &cancel) {
-                    vector = v.pop().map(|v| (v, embedder.model_id().to_owned()));
+                match embedder.embed(&[pla_core::memory::query_text(&question)], &cancel) {
+                    Ok(mut v) => vector = v.pop().map(|v| (v, embedder.model_id().to_owned())),
+                    Err(LlmError::Cancelled) => {}
+                    Err(e) => crate::applog::error(&format!("the question got no vector, searching by words: {e}")),
                 }
             }
             // the chat model answers next; both together are the RAM peak, worth a cold start next
             // time only when memory is short (tests always release, to see it happen)
-            if cfg!(test) || crate::platform::should_release(crate::platform::available_ram_mb()) {
+            if cfg!(test) || crate::platform::should_release((self.free_ram)()) {
                 embedder.release();
             }
         }
+        drop(embeds);
         let memory_arg = vector.as_ref().map(|(v, m)| (v.as_slice(), m.as_str()));
         let now = (self.clock)();
         let env = ToolEnv { vault: &self.vault, pla: &self.conn, cache: &cache, now, validation: PipelineSettings::default().validation };
@@ -1616,6 +1635,17 @@ mod tests {
     /// A worker as the phone runs it: `note` in the vault, the phone's `permit`, a model file that
     /// exists unless `model_gone`.
     fn phone(note: &str, extractor: PerBlock, permit: &Arc<crate::permit::ModelPermit>, model_gone: bool) -> Phone {
+        phone_with(note, extractor, permit, model_gone, || None)
+    }
+
+    /// [`phone`] with any extractor and `free_ram` MiB of free memory.
+    fn phone_with(
+        note: &str,
+        extractor: impl Extractor + Send + 'static,
+        permit: &Arc<crate::permit::ModelPermit>,
+        model_gone: bool,
+        free_ram: fn() -> Option<u64>,
+    ) -> Phone {
         let tmp = tempfile::tempdir().unwrap();
         let vault = open_vault(tmp.path()).unwrap();
         std::fs::write(vault.root.join("notes/plan.md"), note).unwrap();
@@ -1630,6 +1660,7 @@ mod tests {
         let heard = Arc::clone(&wanted);
         let handle = Worker::new(vault, conn, Some(Box::new(extractor)), Box::new(move |s| sink.lock().unwrap().push(s.clone())))
             .with_permit(Arc::clone(permit))
+            .with_free_ram(free_ram)
             .with_model_file(Some(model))
             .with_runtime_listener(Box::new(move || {
                 heard.fetch_add(1, Ordering::SeqCst);
@@ -2006,6 +2037,68 @@ mod tests {
         let events = until_end(&ask_with(&handle, &data, "Yarın 10'da doktor randevum var", memory));
         assert!(matches!(events.last(), Some(QaEvent::Done { .. })), "{events:?}");
         assert_eq!(released.load(Ordering::SeqCst), 1);
+    }
+
+    /// A chat model that is up, and counts how often it was stopped.
+    struct Up(Chatty, Arc<AtomicUsize>);
+    impl Extractor for Up {
+        fn extract_raw(&mut self, at: NaiveDate, text: &str) -> Result<String, LlmError> {
+            self.0.extract_raw(at, text)
+        }
+        fn is_running(&self) -> bool {
+            true
+        }
+        fn stop_model(&mut self) {
+            self.1.fetch_add(1, Ordering::SeqCst);
+        }
+        fn chat_model(&mut self) -> Option<&mut dyn pla_core::qa::ChatModel> {
+            self.0.chat_model()
+        }
+    }
+
+    /// Keeps the texts it was asked to embed.
+    struct Texts(Arc<Mutex<Vec<String>>>);
+    impl pla_core::memory::Embedder for Texts {
+        fn model_id(&self) -> &str {
+            "t"
+        }
+        fn embed(&mut self, texts: &[String], _: &AtomicBool) -> Result<Vec<Vec<f32>>, LlmError> {
+            self.0.lock().unwrap().extend_from_slice(texts);
+            Ok(texts.iter().map(|_| vec![1.0; 768]).collect())
+        }
+    }
+
+    /// A question to a phone whose chat model is up: the texts embedded for it, and how often the
+    /// chat model was stopped. One chunk of a note waits for its vector all along.
+    fn asked_beside_the_chat_model(free_ram: fn() -> Option<u64>) -> (Vec<String>, usize) {
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        permit.set_foreground(true);
+        let (stopped, texts) = (Arc::new(AtomicUsize::new(0)), Arc::new(Mutex::new(Vec::new())));
+        let p = phone_with("Dişçi perşembe.", Up(Chatty { extract_delay: Duration::ZERO }, Arc::clone(&stopped)), &permit, false, free_ram);
+        wait_for(&p.statuses, |s| !s.busy && s.queued == 0);
+        let cache = pla_core::db::connect(&p.data.join("cache.db")).unwrap();
+        pla_core::index::sync_vault(&cache, p._tmp.path()).unwrap();
+        assert!(pla_core::memory::pending(&cache, "t").unwrap() > 0);
+        let memory: crate::memory_cmds::Embeds = Arc::new(Mutex::new(Some(Box::new(Texts(Arc::clone(&texts))))));
+        let events = until_end(&ask_with(&p.handle, &p.data, "Yarın 10'da doktor randevum var", memory));
+        assert!(matches!(events.last(), Some(QaEvent::Done { .. })), "{events:?}");
+        let texts = texts.lock().unwrap().clone();
+        (texts, stopped.load(Ordering::SeqCst))
+    }
+
+    #[test]
+    fn a_running_chat_model_is_never_stopped_for_a_vector() {
+        // MOB-MEM-003; the waiting chunk is the indexer's work on the phone, not the question's
+        let (texts, stopped) = asked_beside_the_chat_model(|| Some(2200));
+        assert_eq!(texts, [pla_core::memory::query_text("Yarın 10'da doktor randevum var")]);
+        assert_eq!(stopped, 0);
+    }
+
+    #[test]
+    fn short_memory_answers_from_keywords() {
+        let (texts, stopped) = asked_beside_the_chat_model(|| Some(1600));
+        assert!(texts.is_empty(), "{texts:?}");
+        assert_eq!(stopped, 0);
     }
 
     #[test]

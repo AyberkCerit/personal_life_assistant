@@ -204,6 +204,8 @@ Yazar cihaz günlerce kapalı kalabilir; telefon söyleneni o sürede unutmuş g
 ### Task 6.6: Anlamsal arama ölçümü (kapı)
 
 > **Durum (2026-12-22):** (a) bitti, [PR 84](https://github.com/AyberkCerit/personal_life_assistant/pull/84). Anlamsal arama elenmedi: ortak kök taşımayan 20 soruda hibrit + bağ 20/20, kelime + bağ 0/20; günlük 20 soruda 20/20 ve 16/20; eski 22 vakada gerileme yok. (b) telefon ölçümü 5.12 bitince yapılır. **Karar (2026-12-23, anlamsal arama thread'inden aktarıldı):** anlamsal arama telefonda olacak. (b) artık aç/kapat kapısı değil, 6.7'nin değerlerini verir (`EMBED_PEAK_MB`, hız, ısı); sınırlardan biri tutmazsa kapatılmaz, çözüm Ayberk'e sorulur. Ayrıntı ve soru kelimelerini 5 harfe kesme fikri `research/retrieval-eval/RESULTS.md`'de (43142b8); o fikir uygulanmadan önce yeni, daha önce kullanılmamış sorularla doğrulanmalı.
+>
+> **(b) bitti (2026-12-26):** eski bayraklarla iki sınır sohbet modelinin yanında tutmadı (başlangıç p95 3,97 s, `MemAvailable` 1.426 MB); `--no-repack` ile hepsi tuttu (1,65 s; 1.787 MB; dizin 38 dk; termal durum 1). Tablo: `research/mobile-spike/RESULTS.md`.
 
 Kod yazmadan önce iki soru: telefonda ek değer var mı, telefon kaldırıyor mu. Ölçütler ölçümden önce sabitlenir.
 
@@ -230,6 +232,15 @@ Kod yazmadan önce iki soru: telefonda ek değer var mı, telefon kaldırıyor m
 ### Task 6.7: Anlamsal arama: aç ya da kaldır (MOB-MEM-003)
 
 **Karar (2026-12-23):** aşağıdaki "Kapı geçtiyse" yolu yapılır, plandaki sırasında.
+
+> **Uygulama notları (2026-12-26), plandan sapmalar:**
+> - `EMBED_PEAK_MB` yerine `EMBED_COST_MB` = 150: sunucunun tepe RSS'i 387 MB, ama 320 MB'ı model dosyasının sayfaları ve `MemAvailable` onları zaten kullanılabilir sayıyor; ölçülen düşüş en çok 132 MB. 400 ile gerçek uygulamada vektör hiç çıkarılmadı (altı soruda 0).
+> - A sınıfı koşulu `vector_plan`'da değil `semantic_allowed`'da: B ve C'de kart, indirme ve sunucu da yok.
+> - Bellek, sunucu açıldıktan sonra ayrıca izlenmiyor: telefonda sunucu soru vektöründen hemen sonra bırakılıyor (`should_release`, 4 GB altı), yan yana kalma ~1–2 s.
+> - Dizin yalnız ekran açıkken ilerler (MOB-BG-009: PLA önde). Ekran zaman aşımı bir dakikadan kısa telefonda hiç başlamaz; kart koşulu söyler.
+> - Boş alan yalnız dil modeli için şart: arama modeline yer yoksa asistan yine kurulur.
+> - 10 dakikalık oturumdan sonra 10 dakika ara verilir; telefon dizini 2'li parça gruplarıyla ve ara vermeden (0,1 s) işler, yoksa 2 s'lik beklemeler 38 dakikayı 60'ın üstüne çıkarırdı.
+> - Bulunan metin telefonda en çok 600 token ve soru başına bir kez okunuyor (ayrı mesaj; karar ve cevap onu önbellekten paylaşır). Öncesinde ilk kelime 73–114 s'de geliyordu; son ölçüm araçlı 37,6 s, araçsız 43,7 s.
 
 **Kapı geçmediyse (artık yalnız Ayberk vazgeçerse):** `SEMANTIC_ON_PHONE` `false` kalır; `memory_cmds::remove_unused_model()` telefonda açılışta daha önce inmiş EmbeddingGemma dosyasını ve `.part` kopyasını siler (yalnız PLA'nın model klasöründeki katalog adı). Test `only_the_catalogue_embedding_file_goes`. Spec: Hafıza satırı "telefonda kelime araması + bağ". Commit `chore(mobile): drop the unused search model`. Task biter.
 
