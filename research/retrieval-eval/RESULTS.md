@@ -237,4 +237,4 @@ Anlamsal arama her soruda payı doldurur; telefon bulunan metni iki kez okur (ka
 | 1300 | 36 | 700 | 60 | 1242 |
 | yok (masaüstü) | 36 | 824 | 61 | 1580 |
 
-Telefon için 800 seçildi (`engine::PHONE_FOUND_TOKENS`): kelime aramasının bugün okuttuğu kadar metinle (824) 36 yerine 58 vaka. Kaybın üçü de bağlı vakalarda; başka sözle 20/20, günlük 20/20. Sınır: sayı, sınanan sorularla aynı sorularda seçildi; masaüstünde pay değişmedi.
+Telefon için 800 seçildi (`engine::PHONE_FOUND_TOKENS`): kelime aramasının bugün okuttuğu kadar metinle (824) 36 yerine 58 vaka. Kaybın üçü de bağlı vakalarda; başka sözle 20/20, günlük 20/20. Sınır: sayı, sınanan sorularla aynı sorularda seçildi; masaüstünde pay değişmedi. Aynı gün metnin iki kez okunması da kaldırıldı (`../mobile-spike/RESULTS.md`, Task 6.7); sınır kaldı.

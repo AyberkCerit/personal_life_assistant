@@ -1,0 +1,109 @@
+{
+ "tag": "words",
+ "at": "2026-12-26 16:36",
+ "vault": "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files/PLA-M6",
+ "memory_status": {
+  "available": true,
+  "installed": false,
+  "pending": 228,
+  "total": 228
+ },
+ "found": 0,
+ "of": 6,
+ "first_token_p95_s": 59.0,
+ "first_token_p50_s": 33.4,
+ "min_available_mib": 2104,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 33202.10000002384,
+   "done_ms": 34056.5,
+   "tool": false,
+   "tokens": 10,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2104,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Merhaba. Ne hakkında konuşmak istersin?"
+  },
+  {
+   "question": "Birlikte yaşadığım çocuğun hayvanının ismi neydi?",
+   "first_token_ms": 37036.89999997616,
+   "done_ms": 38911.59999996424,
+   "tool": true,
+   "tokens": 18,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2202,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Birlikte yaşadığım çocuğun hayvanının ismi hakkında bilgi notlarda bulunamadı."
+  },
+  {
+   "question": "Çürüğümü hangi hekim tedavi etmişti?",
+   "first_token_ms": 33446.30000001192,
+   "done_ms": 34848.40000003576,
+   "tool": true,
+   "tokens": 17,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2310,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Çürüğünü hangi hekimin tedavi ettiğini notlarda bulamadım."
+  },
+  {
+   "question": "Arabanın tamiri kaça patlamıştı?",
+   "first_token_ms": 25193.5,
+   "done_ms": 26653.5,
+   "tool": true,
+   "tokens": 14,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2238,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Arabanın tamiri hakkında notlarda bir bilgi bulamadım."
+  },
+  {
+   "question": "Kalorifer yanmayınca ne yapıyorduk?",
+   "first_token_ms": 19261.099999964237,
+   "done_ms": 21277.599999964237,
+   "tool": false,
+   "tokens": 20,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2236,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Kalorifer yanmayınca ne yapıyorduk? Bu konuda notlarda bilgi bulamadım."
+  },
+  {
+   "question": "Yurt dışına çıkış belgemin süresi ne zaman bitiyor?",
+   "first_token_ms": 54146.80000001192,
+   "done_ms": 55911.700000047684,
+   "tool": false,
+   "tokens": 17,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2238,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Yurt dışına çıkış belgemin süresi hakkında bilgi bulamadım."
+  },
+  {
+   "question": "Maaşım ne zaman yatıyor?",
+   "first_token_ms": 58987.69999998808,
+   "done_ms": 60213.10000002384,
+   "tool": true,
+   "tokens": 18,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2198,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Maaşın ne zaman yatacağı hakkındaki bilgiyi notlarda bulamadım."
+  }
+ ]
+}
