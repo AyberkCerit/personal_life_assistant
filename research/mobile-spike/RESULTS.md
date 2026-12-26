@@ -203,7 +203,7 @@ Same phone. `m6-embed.py` starts the installed PLA's own `libllama_server.so` (b
 Findings:
 
 1. **With the flags as they were, two limits fail beside the chat model; with `--no-repack` all hold.** llama.cpp rewrites Q8_0 weights into a faster layout when it loads: about 1.3 s of work and ~360 MB of private memory that Android cannot drop. Without it the weights stay mapped file pages.
-2. **The price is indexing speed** (about a third), which stays inside the limit. Groups of 2 chunks are as fast as groups of 8 (1.56 against 1.81 chunks/s, the first on a warmer phone), and a question waits ~1.3 s for one instead of ~5 s.
+2. **The price is indexing speed** (about a third), which stays inside the limit. Groups of 2 chunks are as fast as groups of 8 (1.56 against 1.81 chunks/s, the first on a warmer phone), and a question that comes meanwhile waits for one or two of them (up to ~2.6 s) instead of ~5 s.
 3. `--no-warmup` and a smaller `-ub`/`-c` did not shorten the start in the first round.
 4. The two 10-minute sessions started at different temperatures, so their heat is not a fair comparison; both stay below SEVERE.
 5. Android killed no process that was doing something, only empty cached ones, as it also does without PLA.

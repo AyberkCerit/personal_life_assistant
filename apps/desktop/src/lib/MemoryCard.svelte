@@ -12,7 +12,7 @@
 
   // FR-MEM-003/004, owner decision A: the embedding model downloads after the language model or by
   // this button; then the notes are read in the background and the progress shows here.
-  let { status }: { status: MemoryStatus } = $props();
+  let { status, phone = false }: { status: MemoryStatus; phone?: boolean } = $props();
   let download = $state<DownloadState | null>(null);
   let progress = $state<{ pending: number; total: number } | null>(null);
   let error = $state<string | Failure | null>(null);
@@ -57,6 +57,7 @@
         <span style:width={`${((progress.total - progress.pending) / Math.max(progress.total, 1)) * 100}%`}></span>
       </div>
       <p class="line">{tf("memory.indexing", { done: progress.total - progress.pending, total: progress.total })}</p>
+      {#if phone}<p class="line">{t("memory.phoneWhen")}</p>{/if}
     {:else}
       <p role="status">{t("memory.ready")} {#if progress?.total}<span class="line">{tf("memory.indexed", { total: progress.total })}</span>{/if}</p>
     {/if}

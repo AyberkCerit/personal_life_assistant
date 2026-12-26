@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use pla_core::llm::{ModelHost, ServerConfig};
 use pla_core::memory::{self, Embedder};
@@ -63,18 +63,22 @@ pub fn vector_plan(phone: bool, chat_running: bool, available_mb: Option<u64>) -
     }
 }
 
-/// Whether the phone may embed notes now, which nobody asked for: under MOB-BG-009 and never beside
-/// the chat model. The charger is asked about last: that waits for Kotlin.
-pub fn phone_may_index(permit: &ModelPermit, idle_seconds: u64, chat_running: bool, charging: impl Fn() -> bool) -> bool {
+/// Whether the phone may embed notes now, which nobody asked for: under MOB-BG-009, with a chat model
+/// in use (`chat_off`: it is there and down, not "notes only") but never beside it. The charger is
+/// asked about last: that waits for Kotlin.
+pub fn phone_may_index(permit: &ModelPermit, idle_seconds: u64, chat_off: bool, charging: impl Fn() -> bool) -> bool {
     let ok = |charging| self_started_work_ok(charging, permit.allows(), permit.service_running(), idle_seconds);
-    !chat_running && ok(true) && ok(charging())
+    chat_off && ok(true) && ok(charging())
 }
 
 /// The phone embeds for at most ten minutes at a time (MOB-BG-003), then rests as long: ten minutes
-/// took the reference phone's battery from 39 to 45 °C.
+/// took the reference phone's battery from 22 to 40 °C. A break shorter than that does not start the
+/// ten minutes over: the phone is still warm.
 #[derive(Debug, Default)]
 pub struct IndexSession {
-    started: Option<Instant>,
+    spent: Duration,
+    /// The last time it could go on, and whether it did ever since.
+    last: Option<(Instant, bool)>,
     rest_until: Option<Instant>,
 }
 
@@ -82,15 +86,19 @@ impl IndexSession {
     /// Whether to go on at `now`; `may` is what `phone_may_index` says.
     pub fn go_on(&mut self, may: bool, now: Instant) -> bool {
         if !may || self.rest_until.is_some_and(|t| now < t) {
-            self.started = None;
+            self.last = self.last.map(|(at, _)| (at, false));
             return false;
         }
-        let started = *self.started.get_or_insert(now);
-        if now.saturating_duration_since(started) < SESSION_LIMIT {
+        match self.last {
+            Some((at, _)) if now.saturating_duration_since(at) >= SESSION_LIMIT => self.spent = Duration::ZERO,
+            Some((at, true)) => self.spent += now.saturating_duration_since(at),
+            _ => {}
+        }
+        self.last = Some((now, true));
+        if self.spent < SESSION_LIMIT {
             return true;
         }
-        self.started = None;
-        self.rest_until = Some(now + SESSION_LIMIT);
+        *self = Self { rest_until: Some(now + SESSION_LIMIT), ..Self::default() };
         false
     }
 }
@@ -244,12 +252,12 @@ mod tests {
         // MOB-BG-009, and never beside the chat model
         let open = ModelPermit::phone();
         open.set_foreground(true);
-        assert!(phone_may_index(&open, 60, false, || true));
-        assert!(!phone_may_index(&open, 60, false, || false), "on battery");
-        assert!(!phone_may_index(&open, 59, false, || true), "someone is using it");
-        assert!(!phone_may_index(&open, 60, true, || true), "the chat model is up");
+        assert!(phone_may_index(&open, 60, true, || true));
+        assert!(!phone_may_index(&open, 60, true, || false), "on battery");
+        assert!(!phone_may_index(&open, 59, true, || true), "someone is using it");
+        assert!(!phone_may_index(&open, 60, false, || true), "the chat model is up, or not in use");
         let asked = std::cell::Cell::new(false);
-        assert!(!phone_may_index(&ModelPermit::phone(), 60, false, || {
+        assert!(!phone_may_index(&ModelPermit::phone(), 60, true, || {
             asked.set(true);
             true
         }));
@@ -259,13 +267,16 @@ mod tests {
     #[test]
     fn an_index_session_ends_after_ten_minutes() {
         // MOB-BG-003
-        let (mut s, t) = (IndexSession::default(), Instant::now());
-        let at = |min: u64| t + std::time::Duration::from_secs(60 * min);
-        assert!(s.go_on(true, at(0)) && s.go_on(true, at(9)));
-        assert!(!s.go_on(true, at(10)), "ten minutes are over");
-        assert!(!s.go_on(true, at(19)), "the phone cools down");
-        assert!(s.go_on(true, at(20)) && s.go_on(true, at(29)), "the next session");
-        assert!(!s.go_on(false, at(29)));
-        assert!(s.go_on(true, at(31)) && s.go_on(true, at(40)), "a stopped session starts over");
+        let t = Instant::now();
+        // asked every minute, as long as `may` says so; the minutes it embedded in
+        let minutes = |may: &dyn Fn(u64) -> bool, until: u64| -> Vec<u64> {
+            let mut s = IndexSession::default();
+            (0..until).filter(|m| s.go_on(may(*m), t + Duration::from_secs(60 * m))).collect()
+        };
+        let ten = |from: u64| from..from + 10;
+        assert_eq!(minutes(&|_| true, 35), ten(0).chain(ten(20)).collect::<Vec<_>>(), "ten minutes, ten of rest");
+        let touched = minutes(&|m| m != 9, 20);
+        assert_eq!(touched.len(), 11, "a touch does not start the ten minutes over: {touched:?}");
+        assert_eq!(minutes(&|m| !(5..16).contains(&m), 26), (0..5).chain(ten(16)).collect::<Vec<_>>(), "after a long break it does");
     }
 }

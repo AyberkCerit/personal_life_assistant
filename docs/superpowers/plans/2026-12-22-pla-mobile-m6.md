@@ -237,6 +237,8 @@ Kod yazmadan önce iki soru: telefonda ek değer var mı, telefon kaldırıyor m
 > - `EMBED_PEAK_MB` yerine `EMBED_COST_MB` = 150: sunucunun tepe RSS'i 387 MB, ama 320 MB'ı model dosyasının sayfaları ve `MemAvailable` onları zaten kullanılabilir sayıyor; ölçülen düşüş en çok 132 MB. 400 ile gerçek uygulamada vektör hiç çıkarılmadı (altı soruda 0).
 > - A sınıfı koşulu `vector_plan`'da değil `semantic_allowed`'da: B ve C'de kart, indirme ve sunucu da yok.
 > - Bellek, sunucu açıldıktan sonra ayrıca izlenmiyor: telefonda sunucu soru vektöründen hemen sonra bırakılıyor (`should_release`, 4 GB altı), yan yana kalma ~1–2 s.
+> - Dizin yalnız ekran açıkken ilerler (MOB-BG-009: PLA önde). Ekran zaman aşımı bir dakikadan kısa telefonda hiç başlamaz; kart koşulu söyler.
+> - Boş alan yalnız dil modeli için şart: arama modeline yer yoksa asistan yine kurulur.
 > - 10 dakikalık oturumdan sonra 10 dakika ara verilir; telefon dizini 2'li parça gruplarıyla ve ara vermeden (0,1 s) işler, yoksa 2 s'lik beklemeler 38 dakikayı 60'ın üstüne çıkarırdı.
 
 **Kapı geçmediyse (artık yalnız Ayberk vazgeçerse):** `SEMANTIC_ON_PHONE` `false` kalır; `memory_cmds::remove_unused_model()` telefonda açılışta daha önce inmiş EmbeddingGemma dosyasını ve `.part` kopyasını siler (yalnız PLA'nın model klasöründeki katalog adı). Test `only_the_catalogue_embedding_file_goes`. Spec: Hafıza satırı "telefonda kelime araması + bağ". Commit `chore(mobile): drop the unused search model`. Task biter.

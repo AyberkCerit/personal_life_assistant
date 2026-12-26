@@ -230,11 +230,6 @@ pub(crate) fn apply_notes_only(session: &Session, settings: &AppSettings) {
     }
 }
 
-/// Opens the vault at `root` with PLA's own folder at `app_root`. Needs no window (mobile spec §5.2):
-/// what the page hears goes through `session::emit`. Call it only with the session slot empty
-/// (`session::open_in`, or after taking the previous one out), as it runs the recovery checks.
-/// `phone` is `mobile_storage::phone_now()`: every start asks it (MOB-VLT-007), and one refused has
-/// touched neither the vault nor `pla.db`.
 /// The phone's word on embedding now (`MemoryJob::may_run`): its conditions, ten minutes at a time.
 /// The charger's answer is kept for half a minute, since the indexer asks every two seconds.
 fn phone_index_sessions(status: Arc<Mutex<WorkerStatus>>) -> Box<dyn Fn() -> bool + Send> {
@@ -242,12 +237,17 @@ fn phone_index_sessions(status: Arc<Mutex<WorkerStatus>>) -> Box<dyn Fn() -> boo
     let charging = crate::network::throttled(crate::runtime::phone_charging, std::time::Duration::from_secs(30));
     let (probe, permit) = (platform::current(), crate::permit::shared());
     Box::new(move || {
-        let chat = matches!(status.lock().expect("status lock").model, ModelState::Starting | ModelState::Running);
-        let may = crate::memory_cmds::phone_may_index(&permit, probe.idle_seconds(), chat, &charging);
+        let chat_off = matches!(status.lock().expect("status lock").model, ModelState::Off | ModelState::Failed);
+        let may = crate::memory_cmds::phone_may_index(&permit, probe.idle_seconds(), chat_off, &charging);
         session.lock().expect("index session lock").go_on(may, std::time::Instant::now())
     })
 }
 
+/// Opens the vault at `root` with PLA's own folder at `app_root`. Needs no window (mobile spec §5.2):
+/// what the page hears goes through `session::emit`. Call it only with the session slot empty
+/// (`session::open_in`, or after taking the previous one out), as it runs the recovery checks.
+/// `phone` is `mobile_storage::phone_now()`: every start asks it (MOB-VLT-007), and one refused has
+/// touched neither the vault nor `pla.db`.
 pub(crate) fn start_session(
     app_root: &Path,
     root: &Path,
@@ -321,6 +321,7 @@ pub(crate) fn start_session(
         // two models at once would fight for the CPU: embedding waits while the worker is busy
         busy: Box::new(move || worker_status.lock().expect("status lock").busy),
         may_run: if phone { phone_index_sessions(Arc::clone(&status)) } else { Box::new(|| true) },
+        frees: phone,
         batch: if phone { 2 } else { 8 },
         gap: if phone { std::time::Duration::from_millis(100) } else { crate::indexer::IDLE },
         progress: Box::new(move |pending, total| {

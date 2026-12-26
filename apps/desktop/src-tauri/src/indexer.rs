@@ -20,8 +20,11 @@ pub struct MemoryJob {
     /// Whether the worker is using the language model right now.
     pub busy: Box<dyn Fn() -> bool + Send>,
     /// Whether the device may embed by itself now: always on the desktop, on the phone
-    /// `memory_cmds::phone_may_index` within an `IndexSession`. When not, the server goes at once.
+    /// `memory_cmds::phone_may_index` within an `IndexSession`.
     pub may_run: Box<dyn Fn() -> bool + Send>,
+    /// The server goes as soon as it may not work (the phone: the chat model may come next, or
+    /// Android freezes PLA with it). Else it stays until it is idle.
+    pub frees: bool,
     /// Chunks in one request. A question waits for the one under way: 8 take the phone 5 s.
     pub batch: usize,
     /// The pause before the next slice while chunks are left: the phone's time for this is short.
@@ -41,11 +44,10 @@ fn embed_step(conn: &rusqlite::Connection, job: &MemoryJob, stop: &AtomicBool, l
     let mut guard = job.embeds.lock().expect("embeds lock");
     let Some(embedder) = guard.as_mut() else { return IDLE };
     embedder.tick(); // stops an idle server (FR-MDL-013)
-    if job.pause.load(Ordering::SeqCst) || (job.busy)() {
-        return IDLE;
-    }
-    if !(job.may_run)() {
-        embedder.release();
+    if job.pause.load(Ordering::SeqCst) || (job.busy)() || !(job.may_run)() {
+        if job.frees {
+            embedder.release();
+        }
         return IDLE;
     }
     let model = embedder.model_id().to_owned();
@@ -255,6 +257,7 @@ mod tests {
             pause: Arc::clone(&pause),
             busy: Box::new(move || b.load(Ordering::SeqCst)),
             may_run: Box::new(|| true),
+            frees: false,
             batch: 8,
             gap: IDLE,
             progress: Box::new(move |p, t| s.lock().unwrap().push((p, t))),
@@ -303,22 +306,34 @@ mod tests {
         std::fs::write(root.join("notes/a.md"), "# A\n\nYarın dişçi.").unwrap();
         index::sync_vault_until(&conn, &root, &AtomicBool::new(false)).unwrap();
         let (counts, open) = (Arc::new(Mutex::new((0, 0))), Arc::new(AtomicBool::new(false)));
-        let may = Arc::clone(&open);
-        let job = MemoryJob {
+        let (pause, busy) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
+        let (may, works) = (Arc::clone(&open), Arc::clone(&busy));
+        let mut job = MemoryJob {
             embeds: Arc::new(Mutex::new(Some(Box::new(Counts(Arc::clone(&counts)))))),
-            pause: Arc::default(),
-            busy: Box::new(|| false),
+            pause: Arc::clone(&pause),
+            busy: Box::new(move || works.load(Ordering::SeqCst)),
             may_run: Box::new(move || may.load(Ordering::SeqCst)),
+            frees: true,
             batch: 1,
             gap: Duration::from_millis(100),
             progress: Box::new(|_, _| {}),
         };
-        let step = || embed_step(&conn, &job, &AtomicBool::new(false), &mut None);
-        assert_eq!(step(), IDLE);
+        let step = |job: &MemoryJob| embed_step(&conn, job, &AtomicBool::new(false), &mut None);
+        assert_eq!(step(&job), IDLE);
         assert_eq!(*counts.lock().unwrap(), (0, 1), "closed: nothing embedded, the server gone");
         open.store(true, Ordering::SeqCst);
-        assert_eq!(step(), IDLE, "nothing is left");
-        assert_eq!(*counts.lock().unwrap(), (1, 1));
+        for (n, flag) in [&pause, &busy].into_iter().enumerate() {
+            flag.store(true, Ordering::SeqCst);
+            step(&job);
+            assert_eq!(*counts.lock().unwrap(), (0, 2 + n), "paused, or the worker needs the memory");
+            flag.store(false, Ordering::SeqCst);
+        }
+        assert_eq!(step(&job), IDLE, "nothing is left");
+        assert_eq!(*counts.lock().unwrap(), (1, 3));
+        job.frees = false;
+        busy.store(true, Ordering::SeqCst);
+        step(&job);
+        assert_eq!(*counts.lock().unwrap(), (1, 3), "the desktop keeps it until it is idle");
     }
 
     #[test]
@@ -349,6 +364,7 @@ mod tests {
             pause: Arc::default(),
             busy: Box::new(|| false),
             may_run: Box::new(|| true),
+            frees: true,
             batch: 1,
             gap,
             progress: Box::new(|_, _| {}),

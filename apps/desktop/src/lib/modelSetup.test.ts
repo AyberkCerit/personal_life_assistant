@@ -24,6 +24,12 @@ describe("setupBytes", () => {
 });
 
 describe("setupStep", () => {
+  it("asks about both models but needs room only for the language model", () => {
+    const room = MODEL + MOBILE_SPARE_BYTES;
+    expect(setupStep("a", WIFI, room, MODEL, false, false, MODEL + SEARCH)).toEqual({ kind: "recommend", bytes: MODEL + SEARCH });
+    expect(setupStep("a", CELL, room, MODEL, false, false, MODEL + SEARCH)).toEqual({ kind: "confirm_metered", bytes: MODEL + SEARCH });
+  });
+
   it("recommends the model on a class A phone on Wi-Fi with room", () => {
     expect(setupStep("a", WIFI, ROOM, MODEL, false)).toEqual({ kind: "recommend", bytes: MODEL });
   });

@@ -8,7 +8,7 @@
   import { api, type DownloadState, type ModelStatus } from "../api";
   import { failure, lang, say, t, tf } from "../i18n";
   import { downloadFailureText, formatBytes, progressLine } from "../modelText";
-  import { setupBytes, setupStep, type NetworkStatus } from "../modelSetup";
+  import { modelBytes, setupBytes, setupStep, type NetworkStatus } from "../modelSetup";
   import Button from "../ui/Button.svelte";
   import Checkbox from "../ui/Checkbox.svelte";
 
@@ -20,7 +20,7 @@
 
   const received = $derived(download?.state === "paused" || download?.state === "failed" ? download.received : 0);
   const left = $derived(setupBytes(status, received));
-  const step = $derived(setupStep(status.device_class, net, status.free_bytes ?? Number.MAX_SAFE_INTEGER, left, false, tryAnyway));
+  const step = $derived(setupStep(status.device_class, net, status.free_bytes ?? Number.MAX_SAFE_INTEGER, modelBytes(status, received), false, tryAnyway, left));
   const size = $derived(formatBytes(left, lang));
 
   async function check() {
