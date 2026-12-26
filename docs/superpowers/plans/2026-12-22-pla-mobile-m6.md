@@ -240,6 +240,7 @@ Kod yazmadan önce iki soru: telefonda ek değer var mı, telefon kaldırıyor m
 > - Dizin yalnız ekran açıkken ilerler (MOB-BG-009: PLA önde). Ekran zaman aşımı bir dakikadan kısa telefonda hiç başlamaz; kart koşulu söyler.
 > - Boş alan yalnız dil modeli için şart: arama modeline yer yoksa asistan yine kurulur.
 > - 10 dakikalık oturumdan sonra 10 dakika ara verilir; telefon dizini 2'li parça gruplarıyla ve ara vermeden (0,1 s) işler, yoksa 2 s'lik beklemeler 38 dakikayı 60'ın üstüne çıkarırdı.
+> - Bulunan metin telefonda en çok 600 token ve soru başına bir kez okunuyor (ayrı mesaj; karar ve cevap onu önbellekten paylaşır). Öncesinde ilk kelime 73–114 s'de geliyordu; son ölçüm araçlı 37,6 s, araçsız 43,7 s.
 
 **Kapı geçmediyse (artık yalnız Ayberk vazgeçerse):** `SEMANTIC_ON_PHONE` `false` kalır; `memory_cmds::remove_unused_model()` telefonda açılışta daha önce inmiş EmbeddingGemma dosyasını ve `.part` kopyasını siler (yalnız PLA'nın model klasöründeki katalog adı). Test `only_the_catalogue_embedding_file_goes`. Spec: Hafıza satırı "telefonda kelime araması + bağ". Commit `chore(mobile): drop the unused search model`. Task biter.
 

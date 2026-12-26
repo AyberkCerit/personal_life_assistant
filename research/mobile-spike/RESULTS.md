@@ -214,19 +214,29 @@ The switch is therefore on (`memory_cmds::SEMANTIC_ON_PHONE`).
 
 ## M6 semantic search in the app (Task 6.7, 2026-12-26)
 
-`m6-semantic.py` opens a synthetic vault (228 chunks) in the installed PLA and asks "Merhaba" and six questions that share no word stem with the note that answers them. "Found" says whether the fact is in the tool results or the answer. Limit for the first token (MH2): 45 s without a tool, 70 s with one.
+`m6-semantic.py` opens a synthetic vault (228 chunks) in the installed PLA and asks "Merhaba", then six questions that share no word stem with the note that answers them. "Found" says whether the fact is in the tool results or the answer.
 
 | Build | Semantic search | Found | First token p50 / p95 | Lowest `MemAvailable` |
 |---|---|---|---|---|
 | Desktop's share of found text | off | 1/6 | 38.3 / 69.4 s | 1,546 MB |
-| Same | on | 3/6 | 96.5 / **113.9 s** | 2,084 MB |
+| Same | on | 3/6 | 96.5 / 113.9 s | 2,084 MB |
 | At most 800 tokens found | off | 0/6 | 33.4 / 59.0 s | 2,104 MB |
-| Same | on | 2/6 | 73.2 / **76.2 s** | 1,941 MB |
+| Same | on | 2/6 | 73.2 / 76.2 s | 1,941 MB |
+| 800 tokens, read once | off | 0/6 | 29.5 / 43.1 s | 2,153 MB |
+| Same | on | 3/6 | 42.9 / 45.5 s | 1,799 MB |
 
-Indexing the 228 chunks took 133 s, after 54 s of waiting for the phone to be left alone.
+Then the questions of `m3-assistant.py` (`--m3`), against the limits of MH2: 45 s without a tool, 70 s with one. "Merhaba" is the warm-up, as there: it includes the model's start. Two of the five questions needed no tool, so their p95 is the slower of the two.
 
-1. **The cap on found text is not enough.** With it the answers without a tool still start after 68–71 s.
-2. **The notes found were read twice.** The decision and the answer differ from the end of the last user message on, and llama.cpp takes up a cached Gemma 4 prompt only where that message starts, so the notes in it were read again. The notes are now a message of their own before the question. The same llama.cpp version on the PC, ~600 tokens found: the answer reads 65 new tokens instead of 663.
-3. **The question has to stay beside the instructions.** `nl_eval --compact` on the RTX 4050, 172 assistant cases (`../nl-eval/results/m6-phone-prompt-*.jsonl`): 163 with one message, 154 with notes and question together before the instructions, 163 with only the notes before (chosen; one case lost, one won). Most of these cases find few notes.
-4. The model does not always use what the search finds: six questions are too few to rate it, `../retrieval-eval/RESULTS.md` has the search itself on 62.
+| Build | Semantic search | With a tool (3) | Without a tool (2) | "Merhaba" |
+|---|---|---|---|---|
+| 800 tokens, read once | on | 44.8 s | **49.0 s** | 55.1 s |
+| Same | off | 41.5 s | **47.3 s** | 44.4 s |
+| **600 tokens, read once (final)** | on | 37.6 s | 43.7 s | 45.2 s |
 
+Thermal status was 2 (moderate) after the 800-token rounds and after the final build's; the rounds were asked back to back, so these are times of a warm phone. The final build was not measured with semantic search off, and its round of the six questions was cut short (see 5): the two that were answered started after 46.1 and 48.3 s, both with a tool. Indexing the 228 chunks took 133 s, after 54 s of waiting for the phone to be left alone.
+
+1. **The notes found were read twice.** The decision and the answer differ from the end of the last user message on, and llama.cpp takes up a cached Gemma 4 prompt only where that message starts, so the notes in it were read again. The notes are now a message of their own before the question. The same llama.cpp version on the PC, ~600 tokens found: the answer reads 65 new tokens instead of 663.
+2. **The question has to stay beside the instructions.** `nl_eval --compact` on the RTX 4050, 172 assistant cases (`../nl-eval/results/m6-phone-prompt-*.jsonl`): 163 with one message, 154 with notes and question together before the instructions, 163 with only the notes before (chosen). With 600 tokens 162: `heldout-gym-closed` is lost against the old prompt. Most of these cases find few notes.
+3. **600 tokens instead of 800** brings the answers without a tool under the limit, by about a second on a warm phone. It finds 55 of 62 facts instead of 58 (`../retrieval-eval/RESULTS.md`); word search finds 36.
+4. The model does not always use what the search finds. Six questions are too few to rate that.
+5. That round ended because the camera was opened on the phone: once PLA was not in front, Android ended it for "excessive CPU" of the chat model's server (754 s in 300 s, limit 25 %), after nine questions back to back. The rule is about the chat model, not the search. Whether one normal question just before leaving PLA is enough for it was not tested.

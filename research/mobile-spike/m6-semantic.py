@@ -1,8 +1,9 @@
 """Semantic search in the installed PLA (mobile M6 Task 6.7): paraphrased questions to the assistant, on a synthetic vault.
 
-Usage: python3 m6-semantic.py <tag> --vault <folder on the phone> [--index]
+Usage: python3 m6-semantic.py <tag> --vault <folder on the phone> [--index] [--m3]
   phone on USB, screen unlocked, PLA debug build with the chat model; the vault is opened through the app and
-  stays open afterwards (put settings.json back yourself). --index waits until every chunk has its vector.
+  stays open afterwards (put settings.json back yourself). --m3 asks the questions of m3-assistant.py instead
+  (three of them need no tool), to compare the first token with its limits. --index waits until every chunk has its vector.
 The questions and the notes are `paraphrase` cases of crates/pla-core/tests/retrieval/vault.json. "found" says whether
 the tool results or the answer hold the fact. Output: results/m6-semantic-<tag>.json
 """
@@ -15,7 +16,8 @@ import time
 
 from m3_common import CDP_PORT, HERE, PKG, adb, pct
 
-ASK_JS = importlib.import_module("m3-assistant").ASK_JS.replace("return {question: q,", "return {last: window.__plaLast, question: q,").replace(
+M3 = importlib.import_module("m3-assistant")
+ASK_JS = M3.ASK_JS.replace("return {question: q,", "return {last: window.__plaLast, question: q,").replace(
     "{ done = performance", "{ window.__plaLast = p; done = performance")
 CASES = ["para-hayvan", "para-curuk", "para-araba-tamir", "para-kalorifer", "para-yurt-disi", "para-maas"]
 WATCH = 'M=$(grep MemAvailable /proc/meminfo | tr -dc 0-9); L=""; for p in $(pidof libllama_server.so); do if grep -q embeddings /proc/$p/cmdline; then L="$L embed"; else L="$L chat"; fi; done; echo $M $L'
@@ -28,6 +30,7 @@ def main():
     a.add_argument("tag")
     a.add_argument("--vault", required=True)
     a.add_argument("--index", action="store_true")
+    a.add_argument("--m3", action="store_true")
     a = a.parse_args()
     cases = {c["id"]: c for c in json.loads((HERE / "../../crates/pla-core/tests/retrieval/vault.json").read_text())["cases"]}
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
@@ -67,7 +70,7 @@ def main():
             call("qa_warm")
             time.sleep(1)
             runs = []
-            for c in ["Merhaba", *CASES]:
+            for c in ["Merhaba", *(M3.QUESTIONS if a.m3 else CASES)]:
                 case = cases.get(c)
                 t = time.time()
                 r = page.evaluate(ASK_JS, [case["q"] if case else c, 300_000])
@@ -86,6 +89,9 @@ def main():
     asked = [r for r in runs[1:] if r["first_token_ms"]]
     out |= {"found": sum(r["found"] for r in asked), "of": len(asked), "first_token_p95_s": round(pct([r["first_token_ms"] for r in asked], 0.95) / 1000, 1),
             "first_token_p50_s": round(pct([r["first_token_ms"] for r in asked], 0.5) / 1000, 1), "min_available_mib": min(x["available_mib"] for x in seen), "runs": runs}
+    for tool in (True, False):
+        ms = [r["first_token_ms"] for r in asked if r["tool"] == tool]
+        out[f"first_token_p95_s_{'with' if tool else 'without'}_tool"] = round(pct(ms, 0.95) / 1000, 1) if ms else None
     (HERE / "results" / f"m6-semantic-{a.tag}.json").write_text(json.dumps(out, ensure_ascii=False, indent=1))
     print(json.dumps({k: v for k, v in out.items() if k != "runs"}, ensure_ascii=False))
 

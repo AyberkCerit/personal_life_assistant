@@ -226,15 +226,15 @@ Telefon (b)'nin sınırlarını kaldıramazsa konu Ayberk'e geri döner. 6.7'ye 
 
 ## Telefonda ne kadar metin okunsun (M6 Task 6.7, 2026-12-26)
 
-Anlamsal arama her soruda payı doldurur; telefon bulunan metni iki kez okur (karar ve cevap, ~45 token/s) ve ilk denemede ilk kelime ~40 s yerine ~95 s sonra geldi. `retrieval_eval --found=<token>` aynı 62 vakayla (bellek dosyaları dahil) paya üst sınır koyunca (`results/m6-found-*.jsonl`):
+Anlamsal arama her soruda payı doldurur; telefon bulunan metni o sırada iki kez okuyordu (karar ve cevap, ~45 token/s) ve ilk denemede ilk kelime ~40 s yerine ~95 s sonra geldi. `retrieval_eval --found=<token>` aynı 62 vakayla (bellek dosyaları dahil) paya üst sınır koyunca (`results/m6-found-*.jsonl`):
 
 | Üst sınır | Kelime + bağ, bulunan / 62 | Ort. token | Hibrit + bağ, bulunan / 62 | Ort. token |
 |---|---|---|---|---|
 | 400 | 31 | 258 | 51 | 371 |
-| 600 | 34 | 371 | 55 | 571 |
-| **800** | 35 | 479 | **58** | **768** |
+| **600** | 34 | 371 | **55** | 571 |
+| 800 | 35 | 479 | 58 | 768 |
 | 1000 | 36 | 576 | 60 | 965 |
 | 1300 | 36 | 700 | 60 | 1242 |
 | yok (masaüstü) | 36 | 824 | 61 | 1580 |
 
-Telefon için 800 seçildi (`engine::PHONE_FOUND_TOKENS`): kelime aramasının bugün okuttuğu kadar metinle (824) 36 yerine 58 vaka. Kaybın üçü de bağlı vakalarda; başka sözle 20/20, günlük 20/20. Sınır: sayı, sınanan sorularla aynı sorularda seçildi; masaüstünde pay değişmedi. Aynı gün metnin iki kez okunması da kaldırıldı (`../mobile-spike/RESULTS.md`, Task 6.7); sınır kaldı.
+Önce 800 seçildi, sonra 600 (`engine::PHONE_FOUND_TOKENS`): metin artık bir kez okunuyor, ama ısınmış telefonda 800 ile araçsız cevap 49 s'de başladı (sınır 45), 600 ile 43,7 s'de (`../mobile-spike/RESULTS.md`, Task 6.7). 600 ile hibrit + bağ 55 vaka buluyor, kelime araması kendi payının tamamıyla 36. Sınır: sayı, sınanan sorularla aynı sorularda seçildi; masaüstünde pay değişmedi.

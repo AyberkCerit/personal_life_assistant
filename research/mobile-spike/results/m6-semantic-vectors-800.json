@@ -1,0 +1,109 @@
+{
+ "tag": "vectors",
+ "at": "2026-12-26 23:27",
+ "vault": "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files/PLA-M6",
+ "memory_status": {
+  "available": true,
+  "installed": true,
+  "pending": 0,
+  "total": 228
+ },
+ "found": 3,
+ "of": 6,
+ "first_token_p95_s": 45.5,
+ "first_token_p50_s": 42.9,
+ "min_available_mib": 1799,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 52517.10000002384,
+   "done_ms": 52641.89999997616,
+   "tool": false,
+   "tokens": 2,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2164,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Merhaba."
+  },
+  {
+   "question": "Birlikte yaşadığım çocuğun hayvanının ismi neydi?",
+   "first_token_ms": 36393.10000002384,
+   "done_ms": 36935.80000001192,
+   "tool": true,
+   "tokens": 8,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2059,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Notlarda bu bilgi bulunamadı."
+  },
+  {
+   "question": "Çürüğümü hangi hekim tedavi etmişti?",
+   "first_token_ms": 38742,
+   "done_ms": 39908.30000001192,
+   "tool": true,
+   "tokens": 17,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2053,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Kan tahlili aile hekiminde genel tarama yaptırdığın yerdir."
+  },
+  {
+   "question": "Arabanın tamiri kaça patlamıştı?",
+   "first_token_ms": 45500.5,
+   "done_ms": 47939.59999996424,
+   "tool": true,
+   "tokens": 31,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 2089,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Arabanın ön balataları ve bir disk yenilendi, fatura 4.350 TL'dir [[Clio Servis]]."
+  },
+  {
+   "question": "Kalorifer yanmayınca ne yapıyorduk?",
+   "first_token_ms": 45303.90000003576,
+   "done_ms": 50638.30000001192,
+   "tool": true,
+   "tokens": 73,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 1831,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Petekler ısınmazsa önce göstergeye bak. Basınç 1'in altına düşmüşse alttaki siyah vanayı yavaşça açıp 1,5 bar olunca kapat. E10 kodu çıkarsa reset tuşuna beş saniye bas. Yine olmazsa yetkili servis, kendin kurcalama."
+  },
+  {
+   "question": "Yurt dışına çıkış belgemin süresi ne zaman bitiyor?",
+   "first_token_ms": 45135.60000002384,
+   "done_ms": 46923,
+   "tool": true,
+   "tokens": 19,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 1799,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Pasaportun son geçerlilik tarihi 14 Mayıs 2029'da."
+  },
+  {
+   "question": "Maaşım ne zaman yatıyor?",
+   "first_token_ms": 42878.40000003576,
+   "done_ms": 44534.40000003576,
+   "tool": true,
+   "tokens": 16,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1822,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Maaşın ne zaman yatacağı hakkında notlarda bilgi bulamadım."
+  }
+ ]
+}

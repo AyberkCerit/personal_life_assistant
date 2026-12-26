@@ -22,10 +22,10 @@ use crate::tasks::TaskView;
 pub const MAX_CALLS: usize = 3;
 
 /// The phone's share of found text (M6 Task 6.7). The search by meaning always fills the share, and
-/// the phone reads ~45 tokens a second. With 800 tokens it reads as much as the word search gave it
-/// (768 against 824 on average) and still finds 58 of 62 facts against 36
-/// (`research/retrieval-eval/RESULTS.md`).
-pub const PHONE_FOUND_TOKENS: usize = 800;
+/// the phone reads ~40 tokens a second. With 600 tokens it still finds 55 of 62 facts against the
+/// word search's 36; with 800 it found 58, but an answer without a tool started after up to 49 s
+/// (limit 45; `research/retrieval-eval/RESULTS.md`, `research/mobile-spike/RESULTS.md`).
+pub const PHONE_FOUND_TOKENS: usize = 600;
 
 /// Mobile M3 Task 3.12: the phone reads a prompt at ~45 tokens/s (the desktop at ~200), and the
 /// decision instructions are read again for every step, so the phone gets shorter instructions,
