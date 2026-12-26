@@ -224,7 +224,13 @@
       turns = turns.map((x) => apply(x, e));
       if (e.kind === "token" || e.kind === "tool" || e.kind === "done") void scrollDown();
     });
-    return () => void un.then((f) => f());
+    // the phone's model stops when PLA is left: back again, the next key or tap reads ahead anew
+    const left = () => document.visibilityState === "hidden" && (lastWarm = null);
+    document.addEventListener("visibilitychange", left);
+    return () => {
+      document.removeEventListener("visibilitychange", left);
+      void un.then((f) => f());
+    };
   });
 </script>
 

@@ -283,10 +283,11 @@ pub struct RuntimeTexts {
     pub stop: &'static str,
 }
 
-/// A reading's answer: what to do and the notification's line.
+/// A reading's answer: what to do and the notification's title and line.
 #[derive(Debug, Serialize)]
 pub struct RuntimeAnswer {
     pub progress: crate::runtime::RuntimeProgress,
+    pub title: &'static str,
     pub text: String,
 }
 
@@ -296,40 +297,45 @@ pub fn gate_runtime_started(now: DateTime<FixedOffset>) -> Result<RuntimeTexts, 
     open(now)?;
     let permit = crate::permit::shared();
     crate::runtime::shared().lock().expect("runtime lock").started(&permit, std::time::Instant::now());
+    let mut asking = false;
     if let Some(session) = session::shared().lock().expect("session lock").as_ref() {
+        asking = session.worker.asking();
         session.worker.send(crate::worker::Command::Wake);
     }
     let s = crate::notify::strings();
-    Ok(RuntimeTexts { channel: s.runtime_channel, title: s.runtime_title, stop: s.runtime_stop })
+    Ok(RuntimeTexts { channel: s.runtime_channel, title: runtime_title(asking), stop: s.runtime_stop })
+}
+
+/// The service's title: what it works on now.
+fn runtime_title(asking: bool) -> &'static str {
+    let s = crate::notify::strings();
+    if asking {
+        s.runtime_answering
+    } else {
+        s.runtime_title
+    }
 }
 
 /// A reading of the phone (every few seconds): the runtime policy on the permit, and whether the
 /// service is done. Without a session there is nothing to do.
 pub fn gate_runtime_state(state: &crate::runtime_policy::DeviceState) -> Result<RuntimeAnswer, String> {
-    let (queued, busy) = match session::shared().lock().expect("session lock").as_ref() {
+    let work = match session::shared().lock().expect("session lock").as_ref() {
         Some(session) => {
             let status = session.status.lock().expect("status lock");
-            (status.queued, status.busy)
+            crate::runtime::Work { queued: status.queued, busy: status.busy, asking: session.worker.asking() }
         }
-        None => (0, false),
+        None => crate::runtime::Work::default(),
     };
     let settings = settings()?;
     let prefs = crate::runtime_policy::Prefs { only_while_charging: settings.model_only_while_charging, try_anyway: settings.ai_try_anyway };
     let class = pla_core::models::device_class::this_device();
     let permit = crate::permit::shared();
-    let progress = crate::runtime::shared().lock().expect("runtime lock").reading(
-        &permit,
-        state,
-        class,
-        prefs,
-        crate::runtime::Work { queued, busy },
-        std::time::Instant::now(),
-    );
+    let progress = crate::runtime::shared().lock().expect("runtime lock").reading(&permit, state, class, prefs, work, std::time::Instant::now());
     if let Some(why) = progress.paused {
         interrupt_model_work(why.for_the_log());
     }
-    let text = crate::notify::strings().runtime_queued.replace("{n}", &progress.queued_notes.to_string());
-    Ok(RuntimeAnswer { progress, text })
+    let text = if work.asking { String::new() } else { crate::notify::strings().runtime_queued.replace("{n}", &progress.queued_notes.to_string()) };
+    Ok(RuntimeAnswer { progress, title: runtime_title(work.asking), text })
 }
 
 /// The service is stopping: `user` (its Stop button), `timeout` (MOB-BG-007) or `done`.
@@ -337,6 +343,12 @@ pub fn gate_runtime_stop(reason: &str) -> Result<(), String> {
     let why = crate::runtime::StopReason::parse(reason).ok_or("bad_arguments")?;
     let permit = crate::permit::shared();
     crate::runtime::shared().lock().expect("runtime lock").stopped(&permit, why);
+    if !permit.present() {
+        // the question it carried ends too: behind without the service, Android ends PLA for it
+        if let Some(session) = session::shared().lock().expect("session lock").as_ref() {
+            session.worker.stop_question();
+        }
+    }
     if !permit.allows() {
         // Stop means stop: not after the block being read (MOB-BG-003)
         interrupt_model_work(match why {

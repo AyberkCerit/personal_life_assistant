@@ -45,8 +45,8 @@ const DRAIN_EVERY: Duration = Duration::from_secs(60);
 /// What `onTrimMemory` said (mobile M3 Task 3.6). From Android 14 these are the only two levels.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrimLevel {
-    /// PLA's screen is no longer shown: the model's idle timer (`MODEL_IDLE_AFTER`) already stops
-    /// it when no work waits, so nothing more happens.
+    /// PLA's screen is no longer shown: the worker already stops a model that PLA left behind
+    /// (`Worker::stop_model_behind`), so nothing more happens.
     UiHidden,
     /// PLA is on the list of processes Android ends first: a model with no work stops now.
     Background,
@@ -229,6 +229,32 @@ impl WorkerHandle {
         self.interrupt.store(true, Ordering::SeqCst);
     }
 
+    /// Whether a question waits for its answer.
+    pub fn asking(&self) -> bool {
+        self.stops.asking.load(Ordering::SeqCst) > 0
+    }
+
+    /// Ends the question being answered, as its Stop button does; what was written so far is kept.
+    pub fn stop_question(&self) {
+        if let Some(c) = self.ask_cancel.lock().expect("ask lock").as_ref() {
+            c.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// The phone's PLA went behind. Returns whether a question is being answered: the service has to
+    /// carry it on. Without one, and without a service already at work, whatever the model does now
+    /// ends at its next token: Android ends PLA for a model that computes behind.
+    pub fn left_front(&self) -> bool {
+        if self.asking() {
+            return true;
+        }
+        if !self.stops.permit.as_ref().is_some_and(|p| p.service_running()) {
+            self.interrupt_run("PLA is in the background");
+            self.stops.warm_cancel.store(true, Ordering::SeqCst);
+        }
+        false
+    }
+
     pub fn sender(&self) -> Sender<Command> {
         self.tx.clone()
     }
@@ -237,10 +263,9 @@ impl WorkerHandle {
 
     fn stop(&mut self) {
         self.stops.cancel.store(true, Ordering::SeqCst);
+        self.stops.warm_cancel.store(true, Ordering::SeqCst);
         self.interrupt.store(true, Ordering::SeqCst);
-        if let Some(c) = self.ask_cancel.lock().expect("ask lock").as_ref() {
-            c.store(true, Ordering::SeqCst); // a question must not hold up a vault switch or quitting
-        }
+        self.stop_question(); // a question must not hold up a vault switch or quitting
         let _ = self.tx.send(Command::Shutdown);
         if let Some(join) = self.join.take() {
             let _ = join.join();
@@ -265,6 +290,8 @@ struct Stops {
     /// Read-aheads waiting (M6): extraction yields to them between notes; summaries and reports
     /// do not (a read-ahead is a guess, a question is not), so `reason` and `any` leave it out.
     warming: Arc<AtomicUsize>,
+    /// Stops the read-ahead in flight: closing, or the phone's PLA went behind.
+    warm_cancel: Arc<AtomicBool>,
     /// The phone's model permit (mobile M3 plan, Task 3.3); `None` on the desktop: always open.
     permit: Option<Arc<crate::permit::ModelPermit>>,
     /// Why the phone interrupted this run (`interrupt_run`): what it held against it may be gone
@@ -842,10 +869,27 @@ impl Worker {
         self.publish();
     }
 
+    /// The model does not outlive PLA's time in front or its service. Android checks every five
+    /// minutes what the processes of an app behind have computed, and for a process an app started
+    /// itself it counts everything since that process began, also what it did while PLA was in front.
+    /// One answered question is over that limit (25 % of five minutes), so a model that waits here for
+    /// the next question gets PLA ended ("excessive cpu"). An edit whose service may still start keeps
+    /// the model. Called about a second after leaving, when what the page saves then has arrived.
+    fn stop_model_behind(&mut self) {
+        let Some(permit) = self.phone_permit() else { return };
+        let left_it_running = self.extractor.as_ref().is_some_and(|x| x.is_running()) && !permit.present();
+        if left_it_running && !permit.wants_service(has_interactive(&self.conn).unwrap_or(false)) {
+            if let Some(x) = self.extractor.as_mut() {
+                x.stop_model();
+            }
+        }
+    }
+
     fn tick(&mut self) {
         if let Some(x) = self.extractor.as_mut() {
             x.tick();
         }
+        self.stop_model_behind();
         if self.deferred && self.deferred_may_go_on() {
             self.process();
         }
@@ -1237,12 +1281,17 @@ impl Worker {
         if self.status.paused {
             return;
         }
+        self.stops.warm_cancel.store(false, Ordering::SeqCst);
+        // after the switch is cleared: PLA may have closed or gone behind before this read-ahead's turn
+        if self.stops.cancel.load(Ordering::SeqCst) || self.phone_permit().is_some_and(|p| !p.present()) {
+            return;
+        }
         let Some(model) = self.extractor.as_mut().and_then(|x| x.chat_model()) else { return };
         let Ok(cache) = pla_core::db::connect(cache_path) else { return };
         // the same snapshot the next question of this conversation reads (a new topic loads again)
         let recall = &*self.recall.get_or_insert_with(|| pla_core::recall::load(&self.vault));
-        // only a closing session stops it: a question that comes meanwhile wants it finished
-        let _ = engine::warm(model, &cache, &crate::qa_cmds::persona(), (self.clock)(), recall, &self.vault.config.folders.memory, &self.stops.cancel);
+        // only closing and leaving PLA stop it: a question that comes meanwhile wants it finished
+        let _ = engine::warm(model, &cache, &crate::qa_cmds::persona(), (self.clock)(), recall, &self.vault.config.folders.memory, &self.stops.warm_cancel);
         // A question is about to come: on the phone a turn left from an earlier run waits too, or
         // its memory step would throw away the prompt the model just read (`CONVERSATION_QUIET`).
         self.last_answer = Some(Instant::now());
@@ -2840,6 +2889,155 @@ mod tests {
         assert_eq!(calls.load(Ordering::SeqCst), 3, "the trim did not cut the work short");
         assert!(holds_within(|| stops.load(Ordering::SeqCst) == 1, Duration::from_secs(2)), "stopped once the work was done");
         handle.shutdown();
+    }
+
+    /// A model whose server runs from its first use until it is stopped; it answers a question once
+    /// `go` says so (or at once without one) and gives up when cancelled.
+    #[derive(Clone, Default)]
+    struct Server {
+        running: Arc<AtomicBool>,
+        thinking: Arc<AtomicBool>,
+        hold: Arc<AtomicBool>,
+        cancelled: Arc<AtomicBool>,
+    }
+    impl Server {
+        fn think(&self, cancel: &AtomicBool) -> Result<(), LlmError> {
+            self.running.store(true, Ordering::SeqCst);
+            self.thinking.store(true, Ordering::SeqCst);
+            while self.hold.load(Ordering::SeqCst) && !cancel.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            self.thinking.store(false, Ordering::SeqCst);
+            if cancel.load(Ordering::SeqCst) {
+                self.cancelled.store(true, Ordering::SeqCst);
+                return Err(LlmError::Cancelled);
+            }
+            Ok(())
+        }
+        fn up(&self) -> bool {
+            self.running.load(Ordering::SeqCst)
+        }
+    }
+    impl Extractor for Server {
+        fn extract_raw(&mut self, _: NaiveDate, _: &str) -> Result<String, LlmError> {
+            self.running.store(true, Ordering::SeqCst);
+            Ok(r#"{"items":[]}"#.to_owned())
+        }
+        fn is_running(&self) -> bool {
+            self.up()
+        }
+        fn stop_model(&mut self) {
+            self.running.store(false, Ordering::SeqCst);
+        }
+        fn chat_model(&mut self) -> Option<&mut dyn pla_core::qa::ChatModel> {
+            Some(self)
+        }
+    }
+    impl pla_core::qa::ChatModel for Server {
+        fn complete(&mut self, _: &serde_json::Value, cancel: &AtomicBool) -> Result<String, LlmError> {
+            self.think(cancel).map(|()| r#"{"tool":"answer","args":{}}"#.into())
+        }
+        fn stream(&mut self, _: &serde_json::Value, cancel: &AtomicBool, on: &mut dyn FnMut(&str)) -> Result<String, LlmError> {
+            self.think(cancel)?;
+            on("Merhaba.");
+            Ok("Merhaba.".into())
+        }
+    }
+
+    /// PLA in front on the phone, its one note read.
+    fn phone_in_front() -> (Phone, Server, Arc<crate::permit::ModelPermit>) {
+        let permit = Arc::new(crate::permit::ModelPermit::phone());
+        permit.set_foreground(true);
+        let server = Server::default();
+        let p = phone_with("Not.", server.clone(), &permit, false, || None);
+        wait_for(&p.statuses, |s| s.queued == 0 && !s.busy);
+        (p, server, permit)
+    }
+
+    #[test]
+    fn leaving_pla_stops_the_model_a_question_left_running() {
+        // Android counts all the CPU time the server took while PLA was in front once it is behind,
+        // and ends PLA for it ("excessive cpu"): the server must not outlive PLA's time in front
+        let (p, server, permit) = phone_in_front();
+        until_end(&ask(&p.handle, &p.data, "selam"));
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(server.up(), "in front it stays for the next question");
+        permit.set_foreground(false);
+        p.handle.send(Command::Wake);
+        assert!(holds_within(|| !server.up(), Duration::from_secs(3)), "the model outlived PLA's time in front");
+        wait_for(&p.statuses, |s| s.model == ModelState::Off);
+    }
+
+    #[test]
+    fn the_service_keeps_the_model_until_it_ends() {
+        let (p, server, permit) = phone_in_front();
+        until_end(&ask(&p.handle, &p.data, "selam"));
+        permit.set_service(true);
+        permit.set_foreground(false);
+        p.handle.send(Command::Wake);
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(server.up(), "the service carries it");
+        permit.set_service(false);
+        assert!(holds_within(|| !server.up(), Duration::from_secs(3)), "the model outlived the service");
+    }
+
+    #[test]
+    fn an_edit_saved_on_leaving_keeps_the_model_for_the_service() {
+        let (p, server, permit) = phone_in_front();
+        until_end(&ask(&p.handle, &p.data, "selam"));
+        permit.set_foreground(false);
+        p.handle.send(Command::Wake);
+        std::fs::write(p._tmp.path().join("notes/plan.md"), "Not, uzadı.").unwrap();
+        p.handle.send(Command::Enqueue("notes/plan.md".into()));
+        wait_until("the service is asked for", || p.wanted.load(Ordering::SeqCst) > 0);
+        std::thread::sleep(Duration::from_millis(1500));
+        assert!(server.up(), "the service is starting: it goes on with this model");
+        // refused: once Android no longer allows the start nothing will use the model
+        assert!(holds_within(|| !server.up(), Duration::from_secs(5)), "no service came, the model stayed");
+    }
+
+    #[test]
+    fn a_question_being_answered_wants_the_service_when_pla_is_left() {
+        let (p, server, permit) = phone_in_front();
+        assert!(!p.handle.left_front(), "nothing asked: no service");
+        server.hold.store(true, Ordering::SeqCst);
+        let events = ask(&p.handle, &p.data, "selam");
+        wait_until("the model thinks", || server.thinking.load(Ordering::SeqCst));
+        permit.set_foreground(false);
+        assert!(p.handle.left_front());
+        server.hold.store(false, Ordering::SeqCst);
+        assert!(matches!(until_end(&events).last(), Some(QaEvent::Done { turn, .. }) if turn.status == "done"), "the answer is not cut short");
+        wait_until("no question left", || !p.handle.asking());
+    }
+
+    #[test]
+    fn stopping_the_service_stops_the_question_it_carries() {
+        let (p, server, _permit) = phone_in_front();
+        server.hold.store(true, Ordering::SeqCst);
+        let events = ask(&p.handle, &p.data, "selam");
+        wait_until("the model thinks", || server.thinking.load(Ordering::SeqCst));
+        p.handle.stop_question();
+        assert!(matches!(until_end(&events).last(), Some(QaEvent::Done { turn, .. }) if turn.status == "stopped"));
+    }
+
+    #[test]
+    fn leaving_pla_ends_the_read_ahead() {
+        let (p, server, permit) = phone_in_front();
+        server.hold.store(true, Ordering::SeqCst);
+        p.handle.warm(p.data.join("cache.db"));
+        wait_until("the model reads ahead", || server.thinking.load(Ordering::SeqCst));
+        permit.set_foreground(false);
+        p.handle.left_front();
+        assert!(holds_within(|| server.cancelled.load(Ordering::SeqCst) && !server.up(), Duration::from_secs(4)), "the read-ahead went on behind");
+        // one that arrives behind does not start the model
+        p.handle.warm(p.data.join("cache.db"));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!server.up());
+        // in front again it reads ahead as before
+        permit.set_foreground(true);
+        p.handle.warm(p.data.join("cache.db"));
+        wait_until("the model reads ahead again", || server.thinking.load(Ordering::SeqCst));
+        server.hold.store(false, Ordering::SeqCst);
     }
 
     /// One model call that takes as long as a slow CPU's (30 s) unless the worker interrupts it.
