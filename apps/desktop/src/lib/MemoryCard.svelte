@@ -16,6 +16,8 @@
   let download = $state<DownloadState | null>(null);
   let progress = $state<{ pending: number; total: number } | null>(null);
   let error = $state<string | Failure | null>(null);
+  /** The phone is on a metered network: the download waits for a yes (MOB-MDL-003). */
+  let askMetered = $state(false);
 
   $effect(() => {
     download = status.download;
@@ -24,12 +26,17 @@
 
   const failure = $derived(download?.state === "failed" ? downloadFailureText(download.failure, lang) : "");
 
-  async function start() {
+  const received = $derived(download?.state === "paused" || download?.state === "failed" ? download.received : 0);
+  const size = $derived(formatBytes(Math.max(0, status.entry.size - received), lang));
+
+  async function start(confirmedMetered = false) {
     error = null;
+    askMetered = false;
     try {
-      await api.memoryDownloadStart();
+      await api.memoryDownloadStart(confirmedMetered);
     } catch (e) {
-      error = describeError(e);
+      if (String(e).startsWith("metered")) askMetered = true;
+      else error = String(e).startsWith("offline") ? t("model.setup.offline") : describeError(e);
     }
   }
 
@@ -61,14 +68,17 @@
     <p class="line">{progressLine(p, lang)}</p>
     <div class="actions"><Button icon={Pause} onclick={() => void api.memoryDownloadPause()}>{t("memory.pause")}</Button></div>
   {:else}
-    {#if download?.state === "paused"}<p class="line">{formatBytes(download.received, lang)} {t("memory.paused")}</p>{/if}
+    {#if download?.state === "paused"}<p class="line">{download.metered ? t("model.error.metered") : `${formatBytes(download.received, lang)} ${t("memory.paused")}`}</p>{/if}
+    {#if askMetered}<p role="status">{tf("model.setup.metered", { size })}</p>{/if}
     {#if failure}<p class="error" role="alert">{failure}</p>{/if}
     {#if error}<p class="error" role="alert">{say(error)}</p>{/if}
     <div class="actions">
-      {#if download?.state === "paused" || download?.state === "failed"}
+      {#if askMetered}
+        <Button icon={Download} onclick={() => void start(true)}>{tf("model.setup.downloadMetered", { size })}</Button>
+      {:else if download?.state === "paused" || download?.state === "failed"}
         <Button variant="primary" icon={Play} onclick={() => void start()}>{t("memory.resume")}</Button>
       {:else}
-        <Button variant="primary" icon={Download} onclick={() => void start()}>{tf("memory.download", { size: formatBytes(status.entry.size, lang) })}</Button>
+        <Button variant="primary" icon={Download} onclick={() => void start()}>{tf("memory.download", { size })}</Button>
       {/if}
     </div>
     <p class="line">{status.entry.name} · {status.entry.source} · <a href={status.entry.licence_url} target="_blank" rel="noreferrer">{status.entry.licence}</a></p>

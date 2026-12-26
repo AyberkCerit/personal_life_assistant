@@ -1,6 +1,6 @@
 // The phone's model setup (mobile M3 Task 3.2; MOB-MDL-001…004, MOB-MDL-009): what to show before
 // the model is downloaded, from the device class, the network and the free space.
-import type { DeviceClass } from "./api";
+import type { DeviceClass, ModelStatus } from "./api";
 
 export interface NetworkStatus { connected: boolean; metered: boolean }
 
@@ -15,8 +15,14 @@ export type SetupStep =
   | { kind: "no_space"; needBytes: number }
   | { kind: "offline" };
 
+/** What the setup still downloads: the language model without the `received` part of it, and the
+ *  search model that follows it (MOB-MEM-003). */
+export function setupBytes(status: Pick<ModelStatus, "recommended" | "search_bytes">, received: number): number {
+  return Math.max(0, status.recommended.size - received) + status.search_bytes;
+}
+
 /**
- * `modelBytes`: what is left to download (the whole model, or the rest of a paused one).
+ * `modelBytes`: what is left to download (`setupBytes`).
  * `meteredOk`: the user already said yes to a metered download. `tryAnyway`: on a class B phone
  * the user chose to run the model anyway (only while charging, MOB-MDL-009).
  */

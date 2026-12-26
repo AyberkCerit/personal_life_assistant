@@ -31,6 +31,8 @@ pub struct ModelStatus {
     device_class: models::device_class::DeviceClass,
     /// Free bytes where the model goes (MOB-MDL-002: the phone shows what is missing).
     free_bytes: Option<u64>,
+    /// Bytes the search model's download adds after the language model's (MOB-MEM-003).
+    search_bytes: u64,
 }
 
 pub(crate) fn describe_model(path: &Path, id: Option<&str>) -> Option<InstalledModel> {
@@ -143,6 +145,7 @@ pub fn model_status(state: State<AppState>) -> Result<ModelStatus, String> {
         models_dir: models::models_dir().map(|d| d.to_string_lossy().into_owned()),
         device_class: models::device_class::this_device(),
         free_bytes: models::models_dir().map(|d| dl::free_space(&d)),
+        search_bytes: crate::memory_cmds::setup_bytes(),
     })
 }
 
@@ -179,13 +182,7 @@ impl models::policy::UrlPolicy for DevLocal {
 pub fn model_download_start(app: AppHandle, state: State<AppState>, confirmed_metered: Option<bool>) -> Result<(), String> {
     let dir = models::models_dir().ok_or_else(|| ue(UserError::new("no_app_data", "")))?;
     let allowed = confirmed_metered.unwrap_or(false);
-    let network = crate::network::status(&app);
-    if !network.connected {
-        return Err(own_code("offline", "", ""));
-    }
-    if network.metered && !allowed {
-        return Err(own_code("metered", "", ""));
-    }
+    crate::network::may_download(crate::network::status(&app), allowed)?;
     let metered = crate::network::metered_check(&app, allowed);
     let (entry, policy) = download_source();
     let (events, done_app) = (app.clone(), app.clone());
@@ -203,7 +200,8 @@ pub fn model_download_start(app: AppHandle, state: State<AppState>, confirmed_me
                 }
                 // owner decision A: the embedding model follows the language model
                 if crate::memory_cmds::semantic_enabled() && crate::memory_cmds::model_file().is_none() {
-                    let _ = crate::memory_cmds::start_download(&done_app);
+                    // the yes to a metered network covered both (the setup shows their sum)
+                    let _ = crate::memory_cmds::start_download(&done_app, crate::network::metered_check(&done_app, allowed));
                 }
             },
         )

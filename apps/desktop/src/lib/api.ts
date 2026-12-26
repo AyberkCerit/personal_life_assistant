@@ -74,7 +74,7 @@ export type DownloadState =
 export interface FoundModel { path: string; name: string; source: "pla" | "ollama" | "lm_studio" | "hugging_face" | "gpt4_all" | "jan" | "llama_cpp"; size: number; architecture: string | null; size_label: string | null; recommended: boolean }
 /** `device_class`: the mobile spec's §2.3 class (MOB-MDL-001); desktops are always "a". */
 export type DeviceClass = "a" | "b" | "c";
-export interface ModelStatus { installed: InstalledModel | null; recommended: CatalogEntry; download: DownloadState | null; models_dir: string | null; device_class: DeviceClass; free_bytes: number | null }
+export interface ModelStatus { installed: InstalledModel | null; recommended: CatalogEntry; download: DownloadState | null; models_dir: string | null; device_class: DeviceClass; free_bytes: number | null; search_bytes: number }
 export interface WizardDefaults { suggested_vault: string | null }
 /** The assistant's name ("" = PLA), what it calls the user ("" = nothing particular), sen or siz. */
 export interface Persona { name: string; address: string; formality: "informal" | "formal" }
@@ -200,7 +200,7 @@ export const api = {
   summaryRegenerate: (path: string) => call<void>("summary_regenerate", { path }),
   onSummaryChanged: (cb: (e: SummaryChanged) => void) => on<SummaryChanged>("summary-changed", cb),
   memoryStatus: () => call<MemoryStatus>("memory_status"),
-  memoryDownloadStart: () => call<void>("memory_download_start"),
+  memoryDownloadStart: (confirmedMetered = false) => call<void>("memory_download_start", { confirmedMetered }),
   memoryDownloadPause: () => call<void>("memory_download_pause"),
   onMemoryDownload: (cb: (s: DownloadState) => void) => on<DownloadState>("memory-download", cb),
   onMemoryProgress: (cb: (p: MemoryProgress) => void) => on<MemoryProgress>("memory-progress", cb),

@@ -36,12 +36,12 @@ pub fn available_ram_mb() -> Option<u64> {
 }
 
 /// Free physical memory in MiB: `MemAvailable` from `/proc/meminfo`.
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 pub fn available_ram_mb() -> Option<u64> {
     std::fs::read_to_string("/proc/meminfo").ok().as_deref().and_then(parse_meminfo_available_mb)
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 pub fn available_ram_mb() -> Option<u64> {
     None
 }

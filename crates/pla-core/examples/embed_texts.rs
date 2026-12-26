@@ -12,9 +12,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let fresh = tempfile::tempdir()?;
     let cache = pla_core::db::open_databases(fresh.path())?.cache;
     pla_core::index::sync_vault(&cache, &vault.root)?;
-    let mut rows = cache.prepare(
-        "SELECT coalesce(n.title, ''), c.heading, c.text FROM chunk c LEFT JOIN note_index n ON n.note_path = c.note_path ORDER BY c.chunk_id",
-    )?;
+    let mut rows = cache
+        .prepare("SELECT coalesce(n.title, ''), c.heading, c.text FROM chunk c LEFT JOIN note_index n ON n.note_path = c.note_path ORDER BY c.chunk_id")?;
     let texts = rows.query_map([], |r| Ok(document_text(&r.get::<_, String>(0)?, &r.get::<_, String>(1)?, &r.get::<_, String>(2)?)))?;
     for text in texts {
         println!("{}", serde_json::to_string(&text?)?);

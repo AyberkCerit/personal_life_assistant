@@ -25,7 +25,7 @@ use crate::notify::{show_info, strings, AppNotifier};
 use crate::platform;
 use crate::scheduler::{Pending, SchedCommand, Scheduler, SchedulerHandle};
 use crate::watcher::{SelfWrites, WatchHandle};
-use crate::worker::{Command, Worker, WorkerHandle};
+use crate::worker::{Command, ModelState, Worker, WorkerHandle};
 
 /// One open vault. Fields drop in order: the scheduler stops first, then the watcher, then the
 /// worker (which ends the model).
@@ -230,6 +230,19 @@ pub(crate) fn apply_notes_only(session: &Session, settings: &AppSettings) {
 /// (`session::open_in`, or after taking the previous one out), as it runs the recovery checks.
 /// `phone` is `mobile_storage::phone_now()`: every start asks it (MOB-VLT-007), and one refused has
 /// touched neither the vault nor `pla.db`.
+/// The phone's word on embedding now (`MemoryJob::may_run`): its conditions, ten minutes at a time.
+/// The charger's answer is kept for half a minute, since the indexer asks every two seconds.
+fn phone_index_sessions(status: Arc<Mutex<WorkerStatus>>) -> Box<dyn Fn() -> bool + Send> {
+    let session = Mutex::new(crate::memory_cmds::IndexSession::default());
+    let charging = crate::network::throttled(crate::runtime::phone_charging, std::time::Duration::from_secs(30));
+    let (probe, permit) = (platform::current(), crate::permit::shared());
+    Box::new(move || {
+        let chat = matches!(status.lock().expect("status lock").model, ModelState::Starting | ModelState::Running);
+        let may = crate::memory_cmds::phone_may_index(&permit, probe.idle_seconds(), chat, &charging);
+        session.lock().expect("index session lock").go_on(may, std::time::Instant::now())
+    })
+}
+
 pub(crate) fn start_session(
     app_root: &Path,
     root: &Path,
@@ -297,11 +310,15 @@ pub(crate) fn start_session(
         Arc::new(Mutex::new(crate::memory_cmds::model_file().and_then(|m| crate::memory_cmds::host(crate::session::ui()?, m))));
     let memory_pause = Arc::new(AtomicBool::new(paused));
     let worker_status = Arc::clone(&status);
+    let phone = cfg!(target_os = "android");
     let memory = crate::indexer::MemoryJob {
         embeds: Arc::clone(&embeds),
         pause: Arc::clone(&memory_pause),
         // two models at once would fight for the CPU: embedding waits while the worker is busy
         busy: Box::new(move || worker_status.lock().expect("status lock").busy),
+        may_run: if phone { phone_index_sessions(Arc::clone(&status)) } else { Box::new(|| true) },
+        batch: if phone { 2 } else { 8 },
+        gap: if phone { std::time::Duration::from_millis(100) } else { crate::indexer::IDLE },
         progress: Box::new(move |pending, total| {
             crate::session::emit("memory-progress", serde_json::json!({ "pending": pending, "total": total }));
         }),

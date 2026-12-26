@@ -8,6 +8,8 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::AppHandle;
 
+use crate::errors::own_code;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct NetworkStatus {
     pub connected: bool,
@@ -46,6 +48,18 @@ pub fn throttled(read: impl Fn() -> bool + Send, every: Duration) -> impl Fn() -
     }
 }
 
+/// Whether a model download may start on `network` (MOB-MDL-003): `offline`, or `metered` without the
+/// user's yes, says why not.
+pub fn may_download(network: NetworkStatus, allowed: bool) -> Result<(), String> {
+    if !network.connected {
+        return Err(own_code("offline", "", ""));
+    }
+    if network.metered && !allowed {
+        return Err(own_code("metered", "", ""));
+    }
+    Ok(())
+}
+
 /// The check a model download runs with: never once the user allowed a metered download.
 pub fn metered_check(app: &AppHandle, allowed: bool) -> Box<dyn Fn() -> bool + Send> {
     if allowed || cfg!(not(target_os = "android")) {
@@ -65,6 +79,15 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::Arc;
+
+    #[test]
+    fn a_metered_network_needs_a_yes_for_every_model() {
+        let on = |connected, metered| NetworkStatus { connected, metered };
+        assert!(may_download(on(true, false), false).is_ok());
+        assert!(may_download(on(true, true), false).unwrap_err().starts_with("metered"));
+        assert!(may_download(on(true, true), true).is_ok());
+        assert!(may_download(on(false, false), true).unwrap_err().starts_with("offline"));
+    }
 
     #[test]
     fn a_running_download_asks_android_only_now_and_then() {

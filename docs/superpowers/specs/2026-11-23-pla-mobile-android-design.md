@@ -179,7 +179,7 @@ Masaüstü kabuk tek uzun ömürlü süreç varsayar (`AppState.session`, 30 s'l
 
 **Kurallar:**
 1. **Tek oturum (MOB-PLT-007):** Rust tarafında süreç genelinde tek bir `Session` nesnesi (`static SESSION: OnceLock<Mutex<Option<Session>>>`). Tauri komutları ve JNI kapıları aynı nesneyi kullanır; ilk gelen açar. Oturumun içinde tek `ModelHost`, tek worker thread'i, tek `pla.db` yazma bağlantısı.
-2. **Tek model süreci (MOB-PLT-008):** aynı anda en fazla bir `llama-server`; tüm kapılar `Session.model_host` üzerinden geçer.
+2. **Tek sohbet modeli süreci (MOB-PLT-008):** aynı anda en fazla bir sohbet `llama-server`'ı; tüm kapılar `Session.model_host` üzerinden geçer. Anlamsal arama açıkken yanında, en az 1,5 GB kullanılabilir bellek kalıyorsa, kısa süre bir embedding `llama-server`'ı çalışabilir.
 3. **Ayrı süreç yasak:** hiçbir Android bileşeni `android:process` ile ayrı sürece alınmaz (manifest testiyle denetlenir).
 4. **Kapılar (JNI, Tauri çalışma zamanı gerekmez):**
    - `run_pending_jobs(budget)` — kuyruktaki çıkarımı / bakımı bütçe (süre, termal) dolana kadar çalıştırır.
@@ -270,7 +270,8 @@ FUSE üzerinde başka bir uygulamanın (Syncthing, Obsidian) yaptığı değişi
 - **M0 kararı (İK-15, 2026-12-09): telefonda Q4_0** (`gemma-4-E2B-it-Q4_0.gguf`, 3,04 GB), 6 iş parçacığı. Referans telefonda prompt işleme Q4_0 54,7 tk/s, Q3_K_M 16,6, Q4_K_M 16,7; üretim üçünde ~10 tk/s (bellek bant genişliğine bağlı). Kalite ayrık test setinde telefonda %93,5 (masaüstü Q3_K_M %91, McNemar p = 0,30). Tepe RSS 2,5–2,9 GB (repack ağırlıkları anonim bellekte). Masaüstünün de Q4_0'a geçmesi önerilir (masaüstü Linux'ta Q4_0 %93), karar ayrı. Ayrıntı: `research/mobile-spike/RESULTS.md`.
 - llama.cpp Android derlemesi (resmi tarif): `-DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-28 -DGGML_CPU_KLEIDIAI=ON -DGGML_NATIVE=OFF -DGGML_OPENMP=OFF -DGGML_LLAMAFILE=OFF -DLLAMA_OPENSSL=OFF`; dotprod/i8mm/SVE/SME çekirdekleri çalışma anında seçilir. OpenCL için Khronos başlıkları + ICD loader NDK ile derlenir, `-DGGML_OPENCL=ON`. NDK r28+ 16 KB hizalamayı varsayılan yapar. Masaüstünde b11280 kullanılıyor; mobil derleme aynı sürümden başlar, yükseltme ayrı ve ölçümlü yapılır.
 - Telefonda sohbet bağlamı masaüstündeki 8192'den küçük başlar (öneri 4096); asistan bağlam bütçesi buna göre ayarlanır (M0 ölçümüyle kesinleşir).
-- Aynı anda yalnız bir model bellekte: v1'de embedding yok (§1.3); v1.1'de embedding ve sohbet sırayla yüklenir.
+- v1'de embedding yok (§1.3). M6'da A sınıfı telefonda açılır (6.6 ölçümü, `research/mobile-spike/RESULTS.md`): embedding sunucusu Android'de `--no-repack` ile başlar (tepe RSS 387 MB, 68 MB'ı özel bellek; soğuk başlangıç + soru vektörü sohbet modelinin yanında p95 1,65 s). Sorunun vektörü, sohbet modeli kapalıyken ya da açıkken `MemAvailable` ≥ 1.936 MB (1.536 + 400) ise çıkarılır ve sunucu hemen bırakılır; bellek yetmiyorsa soru kelime aramasıyla yanıtlanır. Sohbet modeli embedding için asla durdurulmaz (MOB-MEM-003).
+- Notların dizini telefonda yalnız MOB-BG-009 koşullarında ve sohbet modeli kapalıyken işlenir: en çok 10 dakika, ardından en az 10 dakika ara.
 - `onTrimMemory(UI_HIDDEN / BACKGROUND)` gelince (API 34+ yalnız bunlar gelir) etkin bir iş yoksa model hemen kapatılır (masaüstündeki 60 s boşta kapanma kuralının mobil karşılığı).
 
 ### 7.4 Modelin cihaza ulaşması
@@ -458,7 +459,7 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-PLT-005 | U | Desktop-only features (tray, autostart, single instance, local model scan) shall be excluded from the Android build at compile time. | Y | İ | M1 |
 | MOB-PLT-006 | E | WHEN the app receives `onTrimMemory` with UI_HIDDEN and no model job is active, the system shall stop the model process after 90 s without requests; WHEN it receives BACKGROUND, within 2 s. | Y | T | M3 |
 | MOB-PLT-007 | U | All entry points in one process (Tauri commands, alarm receiver, worker, service) shall share a single session with one database writer and one model host. | Y | T | M2 |
-| MOB-PLT-008 | U | At most one model server process shall run at any time. | Y | T | M2 |
+| MOB-PLT-008 | U | At most one chat model server shall run at any time; WHERE semantic search is enabled, one embedding server may run beside it while at least 1.5 GB of memory stays available. | Y | T | M2, M6 |
 | MOB-PLT-009 | U | Recovery checks shall run once per process when the session opens, and shall never move or restore `pla.db` while a connection to it is open. | Y | T | M2 |
 | MOB-PLT-010 | U | No Android component shall declare a separate `android:process`. | Y | İ | M2 |
 
@@ -545,6 +546,7 @@ Masaüstü SRS v1.4'teki gereksinimler, aşağıda açıkça değiştirilmedikç
 | MOB-SYN-010 | U | Conflicts shall be resolved as in the table of §9.4-6. | Y | T | M5 |
 | MOB-SYN-011 | U | With sync on, only the writer device shall write memory lines that PLA produces (conversation, inference, Undo). Files the user edits or opens by hand are theirs. | Y | T | M6 |
 | MOB-MEM-001 | E | WHEN a device that is not the writer learns something from the conversation, the system shall hand it to the writer device through the sync log, and the writer shall add it to the memory files once; what the user said later on a topic shall win, whatever order the logs arrive in. | Y | T | M6 |
+| MOB-MEM-003 | O | WHERE semantic search is enabled on a class A phone, the system shall never stop a running chat model to compute a vector, and shall answer from keyword search when the vector is not available. | Y | T | M6 |
 
 ### 12.9 Gizlilik (MOB-PRV)
 | Kimlik | Tür | Gereksinim | Önc. | Doğr. | Aşama |

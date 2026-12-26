@@ -3,30 +3,93 @@
 
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
+use std::time::Instant;
 
 use pla_core::llm::{ModelHost, ServerConfig};
 use pla_core::memory::{self, Embedder};
+use pla_core::models::device_class::{this_device, DeviceClass};
 use pla_core::models::{self, catalog, download as dl};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::commands::{bundled_server, AppState};
 use crate::errors::{own_code, ue, UserError};
+use crate::permit::{self_started_work_ok, ModelPermit};
+use crate::runtime_policy::SESSION_LIMIT;
 
 /// The embedding server both the indexer (in the background) and the worker (for a question) use.
 pub type Embeds = Arc<Mutex<Option<Box<dyn Embedder + Send>>>>;
 
-/// Whether the phone runs the second model. Off until it is measured there (mobile spec §1.3, §7.3).
-pub const SEMANTIC_ON_PHONE: bool = false;
+/// Whether the phone runs the second model (measured there in M6 Task 6.6, mobile spec §7.3).
+pub const SEMANTIC_ON_PHONE: bool = true;
 
-/// Semantic search runs on the desktop, and on a phone only with the phone's switch on.
-pub fn semantic_allowed(phone: bool, on_phone: bool) -> bool {
-    !phone || on_phone
+/// Semantic search runs on the desktop, and on a phone with the phone's switch on that is class A
+/// (§2.3: the others run no assistant to search for).
+pub fn semantic_allowed(phone: bool, on_phone: bool, class: DeviceClass) -> bool {
+    !phone || (on_phone && class == DeviceClass::Full)
 }
 
 /// [`semantic_allowed`] for this platform.
 pub fn semantic_enabled() -> bool {
-    semantic_allowed(cfg!(target_os = "android"), SEMANTIC_ON_PHONE)
+    semantic_allowed(cfg!(target_os = "android"), SEMANTIC_ON_PHONE, this_device())
+}
+
+/// What the phone keeps free while both models run (MOB-PLT-008), in MiB.
+pub const KEEP_FREE_MB: u64 = 1536;
+/// The embedding server's peak on the phone for a question, in MiB: 387 measured (M6 Task 6.6).
+pub const EMBED_PEAK_MB: u64 = 400;
+
+/// How a question is searched for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum VectorPlan {
+    /// With its vector and the words.
+    Embed,
+    /// With the words only: the embedding server is not touched.
+    KeywordsOnly,
+}
+
+/// MOB-MEM-003: the desktop always makes the question's vector; the phone while its chat model is
+/// down, or beside it with memory to spare. Unknown memory counts as short. The chat model is never
+/// stopped for it: it would lose the prompt it has read, tens of seconds of work.
+pub fn vector_plan(phone: bool, chat_running: bool, available_mb: Option<u64>) -> VectorPlan {
+    let room = available_mb.is_some_and(|mb| mb >= KEEP_FREE_MB + EMBED_PEAK_MB);
+    if !phone || !chat_running || room {
+        VectorPlan::Embed
+    } else {
+        VectorPlan::KeywordsOnly
+    }
+}
+
+/// Whether the phone may embed notes now, which nobody asked for: under MOB-BG-009 and never beside
+/// the chat model. The charger is asked about last: that waits for Kotlin.
+pub fn phone_may_index(permit: &ModelPermit, idle_seconds: u64, chat_running: bool, charging: impl Fn() -> bool) -> bool {
+    let ok = |charging| self_started_work_ok(charging, permit.allows(), permit.service_running(), idle_seconds);
+    !chat_running && ok(true) && ok(charging())
+}
+
+/// The phone embeds for at most ten minutes at a time (MOB-BG-003), then rests as long: ten minutes
+/// took the reference phone's battery from 39 to 45 °C.
+#[derive(Debug, Default)]
+pub struct IndexSession {
+    started: Option<Instant>,
+    rest_until: Option<Instant>,
+}
+
+impl IndexSession {
+    /// Whether to go on at `now`; `may` is what `phone_may_index` says.
+    pub fn go_on(&mut self, may: bool, now: Instant) -> bool {
+        if !may || self.rest_until.is_some_and(|t| now < t) {
+            self.started = None;
+            return false;
+        }
+        let started = *self.started.get_or_insert(now);
+        if now.saturating_duration_since(started) < SESSION_LIMIT {
+            return true;
+        }
+        self.started = None;
+        self.rest_until = Some(now + SESSION_LIMIT);
+        false
+    }
 }
 
 /// The downloaded embedding model, or `PLA_EMBED_MODEL` (development). None while semantic search
@@ -83,8 +146,20 @@ pub fn memory_status(state: State<AppState>) -> Result<MemoryStatus, String> {
     })
 }
 
+/// What the embedding model's download adds to the language model's in the phone's setup: what is
+/// left of it, or nothing where semantic search is off or the model is here.
+pub fn setup_bytes() -> u64 {
+    if !semantic_enabled() || model_file().is_some() {
+        return 0;
+    }
+    let entry = catalog::embedding();
+    let part = models::models_dir().and_then(|d| std::fs::metadata(dl::part_path(&d, entry)).ok()).map_or(0, |m| m.len());
+    entry.size.saturating_sub(part)
+}
+
 /// Starts (or resumes) the embedding model's download; done, the open session starts using it.
-pub fn start_download(app: &AppHandle) -> Result<(), String> {
+/// `metered` stops it when the phone's network became cellular (MOB-MDL-003).
+pub fn start_download(app: &AppHandle, metered: Box<dyn Fn() -> bool + Send>) -> Result<(), String> {
     if !semantic_enabled() {
         return Err(own_code("semantic_off", "", ""));
     }
@@ -94,8 +169,7 @@ pub fn start_download(app: &AppHandle) -> Result<(), String> {
     app.state::<AppState>()
         .memory_downloads
         .start(
-            // follows the language model, whose download the user already allowed (also on cellular)
-            move |cancel, report| crate::model_download::download(entry, &dir, &models::policy::HuggingFace, cancel, report, &|| false),
+            move |cancel, report| crate::model_download::download(entry, &dir, &models::policy::HuggingFace, cancel, report, &metered),
             move |s| {
                 let _ = events.emit("memory-download", s);
             },
@@ -114,9 +188,12 @@ pub fn start_download(app: &AppHandle) -> Result<(), String> {
         .map_err(|_| own_code("download_running", "", ""))
 }
 
+/// `confirmed_metered`: the user said yes to a metered network, as in `model_download_start`.
 #[tauri::command]
-pub fn memory_download_start(app: AppHandle) -> Result<(), String> {
-    start_download(&app)
+pub fn memory_download_start(app: AppHandle, confirmed_metered: Option<bool>) -> Result<(), String> {
+    let allowed = confirmed_metered.unwrap_or(false);
+    crate::network::may_download(crate::network::status(&app), allowed)?;
+    start_download(&app, crate::network::metered_check(&app, allowed))
 }
 
 #[tauri::command]
@@ -128,10 +205,64 @@ pub fn memory_download_pause(state: State<AppState>) {
 mod tests {
     use super::*;
 
+    const FULL: DeviceClass = DeviceClass::Full;
+
     #[test]
-    fn semantic_search_is_off_on_the_phone_and_on_on_the_desktop() {
-        assert!(!semantic_allowed(true, false), "the phone, as shipped");
-        assert!(semantic_allowed(false, false), "the desktop does not care about the phone's switch");
-        assert!(semantic_allowed(true, true), "the phone, once it is measured");
+    fn semantic_search_is_on_on_the_desktop_and_follows_the_switch_on_the_phone() {
+        assert!(semantic_allowed(false, false, FULL), "the desktop does not care about the phone's switch");
+        assert!(semantic_allowed(true, true, FULL));
+        assert!(!semantic_allowed(true, false, FULL));
+    }
+
+    #[test]
+    fn a_class_b_phone_never_embeds() {
+        assert!(!semantic_allowed(true, true, DeviceClass::Limited));
+        assert!(!semantic_allowed(true, true, DeviceClass::NoAi));
+    }
+
+    #[test]
+    fn a_question_gets_its_vector_beside_the_chat_model_only_with_memory_to_spare() {
+        use VectorPlan::{Embed, KeywordsOnly};
+        let enough = KEEP_FREE_MB + EMBED_PEAK_MB;
+        for (phone, chat, free, plan) in [
+            (true, true, Some(enough), Embed),
+            (true, true, Some(enough - 1), KeywordsOnly),
+            (true, true, None, KeywordsOnly),
+            (true, false, Some(300), Embed),
+            (false, true, Some(300), Embed),
+            (false, true, None, Embed),
+        ] {
+            assert_eq!(vector_plan(phone, chat, free), plan, "{phone} {chat} {free:?}");
+        }
+    }
+
+    #[test]
+    fn the_phone_embeds_only_while_charging_with_its_permit_open() {
+        // MOB-BG-009, and never beside the chat model
+        let open = ModelPermit::phone();
+        open.set_foreground(true);
+        assert!(phone_may_index(&open, 60, false, || true));
+        assert!(!phone_may_index(&open, 60, false, || false), "on battery");
+        assert!(!phone_may_index(&open, 59, false, || true), "someone is using it");
+        assert!(!phone_may_index(&open, 60, true, || true), "the chat model is up");
+        let asked = std::cell::Cell::new(false);
+        assert!(!phone_may_index(&ModelPermit::phone(), 60, false, || {
+            asked.set(true);
+            true
+        }));
+        assert!(!asked.get(), "Kotlin is not asked about the charger for nothing");
+    }
+
+    #[test]
+    fn an_index_session_ends_after_ten_minutes() {
+        // MOB-BG-003
+        let (mut s, t) = (IndexSession::default(), Instant::now());
+        let at = |min: u64| t + std::time::Duration::from_secs(60 * min);
+        assert!(s.go_on(true, at(0)) && s.go_on(true, at(9)));
+        assert!(!s.go_on(true, at(10)), "ten minutes are over");
+        assert!(!s.go_on(true, at(19)), "the phone cools down");
+        assert!(s.go_on(true, at(20)) && s.go_on(true, at(29)), "the next session");
+        assert!(!s.go_on(false, at(29)));
+        assert!(s.go_on(true, at(31)) && s.go_on(true, at(40)), "a stopped session starts over");
     }
 }

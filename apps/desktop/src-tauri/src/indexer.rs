@@ -19,29 +19,41 @@ pub struct MemoryJob {
     pub pause: Arc<AtomicBool>,
     /// Whether the worker is using the language model right now.
     pub busy: Box<dyn Fn() -> bool + Send>,
+    /// Whether the device may embed by itself now: always on the desktop, on the phone
+    /// `memory_cmds::phone_may_index` within an `IndexSession`. When not, the server goes at once.
+    pub may_run: Box<dyn Fn() -> bool + Send>,
+    /// Chunks in one request. A question waits for the one under way: 8 take the phone 5 s.
+    pub batch: usize,
+    /// The pause before the next slice while chunks are left: the phone's time for this is short.
+    pub gap: Duration,
     /// Chunks left and all chunks, after each batch (the status bar shows it).
     pub progress: Box<dyn Fn(usize, usize) + Send>,
 }
 
 /// How long the indexer waits for work before it embeds a batch.
-const IDLE: Duration = Duration::from_secs(2);
+pub const IDLE: Duration = Duration::from_secs(2);
 /// One batch's time: short, so a note change is indexed soon after.
 const SLICE: Duration = Duration::from_millis(1500);
 
-/// Embeds one slice of pending chunks, if allowed now; reports progress when it changed.
-fn embed_step(conn: &rusqlite::Connection, job: &MemoryJob, stop: &AtomicBool, last: &mut Option<(usize, usize)>) {
+/// Embeds one slice of pending chunks, if allowed now; reports progress when it changed. Returns
+/// how long to wait for the next one: `job.gap` when this one got on and left chunks.
+fn embed_step(conn: &rusqlite::Connection, job: &MemoryJob, stop: &AtomicBool, last: &mut Option<(usize, usize)>) -> Duration {
     let mut guard = job.embeds.lock().expect("embeds lock");
-    let Some(embedder) = guard.as_mut() else { return };
+    let Some(embedder) = guard.as_mut() else { return IDLE };
     embedder.tick(); // stops an idle server (FR-MDL-013)
     if job.pause.load(Ordering::SeqCst) || (job.busy)() {
-        return;
+        return IDLE;
+    }
+    if !(job.may_run)() {
+        embedder.release();
+        return IDLE;
     }
     let model = embedder.model_id().to_owned();
     let pending = memory::pending(conn, &model).unwrap_or(0);
     let total = memory::total(conn).unwrap_or(0);
     if pending > 0 {
         let pause_or_stop = AtomicBool::new(stop.load(Ordering::SeqCst) || job.pause.load(Ordering::SeqCst));
-        if let Err(e) = memory::embed_pending(conn, embedder.as_mut(), 8, std::time::Instant::now() + SLICE, &pause_or_stop) {
+        if let Err(e) = memory::embed_pending(conn, embedder.as_mut(), job.batch, std::time::Instant::now() + SLICE, &pause_or_stop) {
             crate::applog::error(&format!("embedding failed: {e}"));
         }
     }
@@ -56,6 +68,11 @@ fn embed_step(conn: &rusqlite::Connection, job: &MemoryJob, stop: &AtomicBool, l
     if *last != Some(now) {
         *last = Some(now);
         (job.progress)(now.0, now.1);
+    }
+    if now.0 > 0 && now.0 < pending {
+        job.gap
+    } else {
+        IDLE
     }
 }
 
@@ -147,13 +164,14 @@ fn run(root: &Path, cache: &Path, rx: Receiver<IndexCommand>, changed: Box<dyn F
     }
     changed();
     let mut last = None;
+    let mut wait = IDLE;
     loop {
-        let first = match rx.recv_timeout(IDLE) {
+        let first = match rx.recv_timeout(std::mem::replace(&mut wait, IDLE)) {
             Ok(IndexCommand::Shutdown) | Err(RecvTimeoutError::Disconnected) => return,
             Ok(c) => c,
             Err(RecvTimeoutError::Timeout) => {
                 if let Some(job) = &memory {
-                    embed_step(&conn, job, stop, &mut last);
+                    wait = embed_step(&conn, job, stop, &mut last);
                 }
                 continue;
             }
@@ -236,6 +254,9 @@ mod tests {
             embeds: Arc::new(Mutex::new(Some(Box::new(Ones)))),
             pause: Arc::clone(&pause),
             busy: Box::new(move || b.load(Ordering::SeqCst)),
+            may_run: Box::new(|| true),
+            batch: 8,
+            gap: IDLE,
             progress: Box::new(move |p, t| s.lock().unwrap().push((p, t))),
         };
         let handle = spawn(root, cache.clone(), Box::new(|| {}), Some(job));
@@ -256,6 +277,86 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(seen.lock().unwrap().last(), Some(&(0, 1)), "the status bar hears it is done");
         drop(handle);
+    }
+
+    #[test]
+    fn closing_the_permit_releases_the_embedding_server() {
+        // MOB-MEM-003: what the phone may not do now, it does not keep a server for
+        struct Counts(Arc<Mutex<(usize, usize)>>);
+        impl pla_core::memory::Embedder for Counts {
+            fn model_id(&self) -> &str {
+                "counts"
+            }
+            fn embed(&mut self, texts: &[String], _: &AtomicBool) -> Result<Vec<Vec<f32>>, pla_core::llm::LlmError> {
+                self.0.lock().unwrap().0 += texts.len();
+                Ok(texts.iter().map(|_| vec![1.0; pla_core::memory::DIMENSIONS]).collect())
+            }
+            fn release(&mut self) {
+                self.0.lock().unwrap().1 += 1;
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        pla_core::db::open_databases(tmp.path()).unwrap();
+        let conn = connect(&tmp.path().join("cache.db")).unwrap();
+        let root = tmp.path().join("kasa");
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        std::fs::write(root.join("notes/a.md"), "# A\n\nYarın dişçi.").unwrap();
+        index::sync_vault_until(&conn, &root, &AtomicBool::new(false)).unwrap();
+        let (counts, open) = (Arc::new(Mutex::new((0, 0))), Arc::new(AtomicBool::new(false)));
+        let may = Arc::clone(&open);
+        let job = MemoryJob {
+            embeds: Arc::new(Mutex::new(Some(Box::new(Counts(Arc::clone(&counts)))))),
+            pause: Arc::default(),
+            busy: Box::new(|| false),
+            may_run: Box::new(move || may.load(Ordering::SeqCst)),
+            batch: 1,
+            gap: Duration::from_millis(100),
+            progress: Box::new(|_, _| {}),
+        };
+        let step = || embed_step(&conn, &job, &AtomicBool::new(false), &mut None);
+        assert_eq!(step(), IDLE);
+        assert_eq!(*counts.lock().unwrap(), (0, 1), "closed: nothing embedded, the server gone");
+        open.store(true, Ordering::SeqCst);
+        assert_eq!(step(), IDLE, "nothing is left");
+        assert_eq!(*counts.lock().unwrap(), (1, 1));
+    }
+
+    #[test]
+    fn the_next_slice_follows_soon_while_chunks_are_left() {
+        // the phone's ten minutes would go by in the pauses (M6 Task 6.7)
+        struct Slow;
+        impl pla_core::memory::Embedder for Slow {
+            fn model_id(&self) -> &str {
+                "slow"
+            }
+            fn embed(&mut self, texts: &[String], _: &AtomicBool) -> Result<Vec<Vec<f32>>, pla_core::llm::LlmError> {
+                std::thread::sleep(SLICE);
+                Ok(texts.iter().map(|_| vec![1.0; pla_core::memory::DIMENSIONS]).collect())
+            }
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        pla_core::db::open_databases(tmp.path()).unwrap();
+        let conn = connect(&tmp.path().join("cache.db")).unwrap();
+        let root = tmp.path().join("kasa");
+        std::fs::create_dir_all(root.join("notes")).unwrap();
+        for name in ["a", "b"] {
+            std::fs::write(root.join(format!("notes/{name}.md")), "Yarın dişçi.").unwrap();
+        }
+        index::sync_vault_until(&conn, &root, &AtomicBool::new(false)).unwrap();
+        let gap = Duration::from_millis(100);
+        let job = MemoryJob {
+            embeds: Arc::new(Mutex::new(Some(Box::new(Slow)))),
+            pause: Arc::default(),
+            busy: Box::new(|| false),
+            may_run: Box::new(|| true),
+            batch: 1,
+            gap,
+            progress: Box::new(|_, _| {}),
+        };
+        let mut last = None;
+        let mut step = || embed_step(&conn, &job, &AtomicBool::new(false), &mut last);
+        assert_eq!(step(), gap, "one of two is left");
+        assert_eq!(step(), IDLE);
     }
 
     #[test]
