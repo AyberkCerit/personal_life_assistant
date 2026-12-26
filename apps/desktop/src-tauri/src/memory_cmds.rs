@@ -12,7 +12,7 @@ use pla_core::models::{self, catalog, download as dl};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::commands::{bundled_server, AppState};
+use crate::commands::AppState;
 use crate::errors::{own_code, ue, UserError};
 use crate::permit::{self_started_work_ok, ModelPermit};
 use crate::runtime_policy::SESSION_LIMIT;
@@ -36,8 +36,11 @@ pub fn semantic_enabled() -> bool {
 
 /// What the phone keeps free while both models run (MOB-PLT-008), in MiB.
 pub const KEEP_FREE_MB: u64 = 1536;
-/// The embedding server's peak on the phone for a question, in MiB: 387 measured (M6 Task 6.6).
-pub const EMBED_PEAK_MB: u64 = 400;
+/// What the embedding server takes from the phone's available memory for a question, in MiB: at most
+/// 132 measured (M6 Task 6.6). Its peak RSS is 387, but 320 of that are pages of the model file,
+/// which Android counts as available. With the peak here the vector would hardly ever be made:
+/// beside the chat model and PLA in front the phone has about 1,750–1,950 available.
+pub const EMBED_COST_MB: u64 = 150;
 
 /// How a question is searched for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -52,7 +55,7 @@ pub enum VectorPlan {
 /// down, or beside it with memory to spare. Unknown memory counts as short. The chat model is never
 /// stopped for it: it would lose the prompt it has read, tens of seconds of work.
 pub fn vector_plan(phone: bool, chat_running: bool, available_mb: Option<u64>) -> VectorPlan {
-    let room = available_mb.is_some_and(|mb| mb >= KEEP_FREE_MB + EMBED_PEAK_MB);
+    let room = available_mb.is_some_and(|mb| mb >= KEEP_FREE_MB + EMBED_COST_MB);
     if !phone || !chat_running || room {
         VectorPlan::Embed
     } else {
@@ -103,9 +106,9 @@ pub fn model_file() -> Option<PathBuf> {
 }
 
 /// The embedding server for `model`, when llama-server is there to run it.
-pub fn host(app: &AppHandle, model: PathBuf) -> Option<Box<dyn Embedder + Send>> {
+pub fn host(model: PathBuf) -> Option<Box<dyn Embedder + Send>> {
     let settings = pla_core::settings::load_settings(&crate::commands::app_root().ok()?).ok()?.settings;
-    let bin = crate::model_paths::server_bin(&settings, &crate::model_paths::process_env, bundled_server(app))?;
+    let bin = crate::model_paths::server_bin(&settings, &crate::model_paths::process_env, crate::commands::shipped_server())?;
     Some(Box::new(ModelHost::new(crate::commands::with_pid_dir(ServerConfig::embedding(bin, model)), crate::worker::MODEL_IDLE_AFTER)))
 }
 
@@ -176,7 +179,7 @@ pub fn start_download(app: &AppHandle, metered: Box<dyn Fn() -> bool + Send>) ->
             move |path| {
                 // the server is made and the shared slot taken out before any lock is waited on:
                 // the session lock is never held while the worker holds the embedder (final review)
-                let new_host = host(&done_app, path);
+                let new_host = host(path);
                 let state = done_app.state::<AppState>();
                 let slot = state.session.lock().expect("session lock").as_ref().map(|s| Arc::clone(&s.embeds));
                 if let Some(slot) = slot {
@@ -223,7 +226,7 @@ mod tests {
     #[test]
     fn a_question_gets_its_vector_beside_the_chat_model_only_with_memory_to_spare() {
         use VectorPlan::{Embed, KeywordsOnly};
-        let enough = KEEP_FREE_MB + EMBED_PEAK_MB;
+        let enough = KEEP_FREE_MB + EMBED_COST_MB;
         for (phone, chat, free, plan) in [
             (true, true, Some(enough), Embed),
             (true, true, Some(enough - 1), KeywordsOnly),

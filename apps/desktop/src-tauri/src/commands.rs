@@ -206,11 +206,16 @@ fn server(settings: &AppSettings) -> Option<pla_core::llm::ServerConfig> {
     if settings.notes_only {
         return None; // MOB-VLT-006: another device uses this vault and the user chose notes only here
     }
+    Some(with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, shipped_server())?))
+}
+
+/// The llama-server shipped with PLA, for the chat and the embedding model. The phone finds it without
+/// a window: a widget, an alarm or an update may have opened the session before one came up.
+pub(crate) fn shipped_server() -> Option<PathBuf> {
     #[cfg(target_os = "android")]
-    let bundled = crate::model_paths::android_server();
+    return crate::model_paths::android_server();
     #[cfg(not(target_os = "android"))]
-    let bundled = bundled_server(crate::session::ui()?);
-    Some(with_pid_dir(crate::model_paths::server_config(settings, &crate::model_paths::process_env, bundled)?))
+    bundled_server(crate::session::ui()?)
 }
 
 /// "Notes only" chosen or lifted in the settings works at once: PLA may stay in the tray for weeks
@@ -306,8 +311,7 @@ pub(crate) fn start_session(
         })
     });
     let handle = worker.spawn();
-    let embeds: crate::memory_cmds::Embeds =
-        Arc::new(Mutex::new(crate::memory_cmds::model_file().and_then(|m| crate::memory_cmds::host(crate::session::ui()?, m))));
+    let embeds: crate::memory_cmds::Embeds = Arc::new(Mutex::new(crate::memory_cmds::model_file().and_then(crate::memory_cmds::host)));
     let memory_pause = Arc::new(AtomicBool::new(paused));
     let worker_status = Arc::clone(&status);
     let phone = cfg!(target_os = "android");

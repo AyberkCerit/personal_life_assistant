@@ -1,0 +1,115 @@
+{
+ "tag": "vectors",
+ "at": "2026-12-26 15:12",
+ "vault": "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files/PLA-M6",
+ "memory_status": {
+  "available": true,
+  "installed": true,
+  "pending": 227,
+  "total": 227
+ },
+ "index": {
+  "waited_s": 902,
+  "took_s": 902,
+  "chunks": 227,
+  "left": 227
+ },
+ "found": 1,
+ "of": 6,
+ "first_token_p95_s": 82.0,
+ "first_token_p50_s": 45.1,
+ "min_available_mib": 1753,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 81982.69999998808,
+   "done_ms": 83001.39999997616,
+   "tool": false,
+   "tokens": 10,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1934,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Merhaba. Ne hakkında konuşmak istersin?"
+  },
+  {
+   "question": "Birlikte yaşadığım çocuğun hayvanının ismi neydi?",
+   "first_token_ms": 52083,
+   "done_ms": 54265.40000003576,
+   "tool": true,
+   "tokens": 18,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1755,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Birlikte yaşadığım çocuğun hayvanının ismi hakkında bilgi notlarda bulunamadı."
+  },
+  {
+   "question": "Çürüğümü hangi hekim tedavi etmişti?",
+   "first_token_ms": 45056.10000002384,
+   "done_ms": 50395.30000001192,
+   "tool": true,
+   "tokens": 43,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1753,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Kan tahlili sonuçlarında şeker ve kolesterol normalmiş. D vitamini seviyen düşük (14 ng/mL) ve haftada bir ampul verildi, sekiz hafta sonra tekrar kontrol edilecek."
+  },
+  {
+   "question": "Arabanın tamiri kaça patlamıştı?",
+   "first_token_ms": 32445.80000001192,
+   "done_ms": 34475.69999998808,
+   "tool": true,
+   "tokens": 17,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1766,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Notlarda arabanın tamir maliyeti hakkında bir bilgi bulamadım."
+  },
+  {
+   "question": "Kalorifer yanmayınca ne yapıyorduk?",
+   "first_token_ms": 26769,
+   "done_ms": 29065.80000001192,
+   "tool": false,
+   "tokens": 21,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1756,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Kalorifer yanmayınca ne yapıyordunuz? Bu konuda notlarda bilgi bulamadım."
+  },
+  {
+   "question": "Yurt dışına çıkış belgemin süresi ne zaman bitiyor?",
+   "first_token_ms": 82010.19999998808,
+   "done_ms": 90329.80000001192,
+   "tool": true,
+   "tokens": 68,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 1918,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Yurt dışına çıkış belgenin süresi hakkında bilgi, [[Schengen Başvurusu]] notunda yer almaktadır. İstenenler arasında öğrenci belgesi, üç aylık hesap dökümü, seyahat sigortası ve otel rezervasyonu bulunmaktadır. Randevu 4 Ka olarak belirtilmiştir."
+  },
+  {
+   "question": "Maaşım ne zaman yatıyor?",
+   "first_token_ms": 78931.69999998808,
+   "done_ms": 81724.09999996424,
+   "tool": true,
+   "tokens": 25,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 1972,
+   "embed_seen": false,
+   "both_seen": false,
+   "answer": "Yarı zamanlı sözleşmenin ücreti ayın son iş günü hesaba geçer [[Sözleşme Notları]]."
+  }
+ ]
+}

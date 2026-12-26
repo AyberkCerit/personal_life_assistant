@@ -1,0 +1,115 @@
+{
+ "tag": "vectors",
+ "at": "2026-12-26 15:58",
+ "vault": "/storage/emulated/0/Android/data/dev.ayberkcerit.pla/files/PLA-M6",
+ "memory_status": {
+  "available": true,
+  "installed": true,
+  "pending": 228,
+  "total": 228
+ },
+ "index": {
+  "waited_s": 54,
+  "took_s": 133,
+  "chunks": 228,
+  "left": 0
+ },
+ "found": 3,
+ "of": 6,
+ "first_token_p95_s": 113.9,
+ "first_token_p50_s": 96.5,
+ "min_available_mib": 2084,
+ "runs": [
+  {
+   "question": "Merhaba",
+   "first_token_ms": 128236.80000001192,
+   "done_ms": 128793.19999998808,
+   "tool": false,
+   "tokens": 8,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2297,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Merhaba. Ne yapmak istersin?"
+  },
+  {
+   "question": "Birlikte yaşadığım çocuğun hayvanının ismi neydi?",
+   "first_token_ms": 95365.60000002384,
+   "done_ms": 97193.90000003576,
+   "tool": true,
+   "tokens": 17,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 2175,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Birlikte yaşadığın çocuğun hayvanının ismi Pamuk'tu [[Can]]."
+  },
+  {
+   "question": "Çürüğümü hangi hekim tedavi etmişti?",
+   "first_token_ms": 96499.20000004768,
+   "done_ms": 98155.60000002384,
+   "tool": true,
+   "tokens": 17,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2142,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Kan tahlili aile hekiminde genel tarama yaptırdığın yerdir."
+  },
+  {
+   "question": "Arabanın tamiri kaça patlamıştı?",
+   "first_token_ms": 94400.5,
+   "done_ms": 95217.19999998808,
+   "tool": true,
+   "tokens": 12,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2164,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Arabanın tamiri için bir not bulamadım."
+  },
+  {
+   "question": "Kalorifer yanmayınca ne yapıyorduk?",
+   "first_token_ms": 107333.80000001192,
+   "done_ms": 116449.90000003576,
+   "tool": true,
+   "tokens": 89,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 2148,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Kombi kılavuzunda petekler ısınmazsa göstergeye bakman ve basınç 1'in altına düşmüşse alttaki siyah vanayı yavaşça açıp 1,5 bar olunca kapatman gerektiği belirtilmiş. E10 kodu çıkarsa reset tuşuna beş saniye basılması ve yine olmazsa yetkili servise başvurulması gerektiği yazıyor [[Kombi]]."
+  },
+  {
+   "question": "Yurt dışına çıkış belgemin süresi ne zaman bitiyor?",
+   "first_token_ms": 113863.09999996424,
+   "done_ms": 115745.09999996424,
+   "tool": true,
+   "tokens": 28,
+   "failed": null,
+   "found": true,
+   "min_available_mib": 2084,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Yurt dışına çıkış belgenin son geçerlilik tarihi 14 Mayıs 2029'dur [[Pasaport]]."
+  },
+  {
+   "question": "Maaşım ne zaman yatıyor?",
+   "first_token_ms": 112192.10000002384,
+   "done_ms": 120436.10000002384,
+   "tool": false,
+   "tokens": 74,
+   "failed": null,
+   "found": false,
+   "min_available_mib": 2258,
+   "embed_seen": true,
+   "both_seen": true,
+   "answer": "Maaşın ne zaman yatıyor?\n\nBütçe 2026 notuna göre aylık gelirler burs 6.000 TL ve yarı zamanlı iş 9.000 TL'dir [[Bütçe 2026]]. Ücretin ne zaman hesaba geçeceği hakkında doğrudan bilgi bulunmamaktadır."
+  }
+ ]
+}

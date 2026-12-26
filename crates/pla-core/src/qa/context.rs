@@ -194,10 +194,25 @@ pub fn build(
     recall: &Recall,
     memory_folder: &str,
 ) -> rusqlite::Result<Context> {
-    build_with(cache, question, turns, now, memory, reports, LINKED, recall, memory_folder)
+    build_with(cache, question, turns, now, memory, reports, Limits::default(), recall, memory_folder)
 }
 
-/// `build` with at most `linked` notes brought in by links (0: none), for measuring what they add.
+/// How much of what was found the model reads.
+#[derive(Debug, Clone, Copy)]
+pub struct Limits {
+    /// Notes brought in by links (0: none).
+    pub linked: usize,
+    /// Tokens of found text, where the found share has room for more.
+    pub found: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Self { linked: LINKED, found: usize::MAX }
+    }
+}
+
+/// `build` within `limits`: the phone's, or to measure what links and more text add.
 #[allow(clippy::too_many_arguments)]
 pub fn build_with(
     cache: &Connection,
@@ -206,7 +221,7 @@ pub fn build_with(
     now: DateTime<FixedOffset>,
     memory: Memory<'_>,
     reports: &str,
-    linked: usize,
+    limits: Limits,
     recall: &Recall,
     memory_folder: &str,
 ) -> rusqlite::Result<Context> {
@@ -231,6 +246,8 @@ pub fn build_with(
         kept.insert(0, t.clone());
     }
 
+    found_budget = found_budget.min(limits.found);
+
     let (recent, in_recent) = recent_notes(cache, now, memory_folder)?;
 
     // FR-MEM-005: chunks from the hybrid search (keywords alone until the embedding model is there)
@@ -244,8 +261,8 @@ pub fn build_with(
     let mut hits = crate::memory::hybrid(cache, question, memory, reports, 12)?;
     // before the links: a memory file must neither lend its links nor take a seed slot
     hits.retain(|h| !is_active_memory(&h.note_path, memory_folder));
-    if linked > 0 {
-        hits = with_linked(cache, question, memory, hits, linked, memory_folder)?;
+    if limits.linked > 0 {
+        hits = with_linked(cache, question, memory, hits, limits.linked, memory_folder)?;
     }
     for h in hits {
         if in_recent.contains(&h.note_path) {
@@ -355,7 +372,7 @@ mod tests {
         index::index_note(&conn, "notes/Kararlar.md", "# Kararlar\n\nÖnbellek tek bir SQLite dosyasında.", old, 10).unwrap();
         index::index_note(&conn, "notes/Mutfak.md", "# Mutfak\n\nMercimek çorbası.", old, 10).unwrap();
         let q = "PLA'da veritabanı için ne seçtik?";
-        let without = build_with(&conn, q, &[], now(), None, "reports", 0, &Recall::default(), "memory").unwrap();
+        let without = build_with(&conn, q, &[], now(), None, "reports", Limits { linked: 0, ..Limits::default() }, &Recall::default(), "memory").unwrap();
         assert!(!without.found.contains("SQLite"), "words alone miss it: {}", without.found);
         let with = build(&conn, q, &[], now(), None, "reports", &Recall::default(), "memory").unwrap();
         assert!(with.found.contains("SQLite"), "{}", with.found);

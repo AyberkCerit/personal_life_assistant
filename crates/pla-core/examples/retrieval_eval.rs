@@ -1,8 +1,9 @@
 //! What the assistant gets to read for a question (FR-MEM-005/009), with and without the notes
 //! the best hits link to: does every fact a case needs reach the context?
-//!   cargo run --release -p pla-core --example retrieval_eval -- <label> [--no-memory] [--fixture=<vault.json>]
+//!   cargo run --release -p pla-core --example retrieval_eval -- <label> [--no-memory] [--fixture=<vault.json>] [--found=<tokens>]
 //! The fixture's `memory` is written to a temp vault as the assistant's memory files and loaded, so
 //! the memory block's tokens come out of the found share; `--no-memory` passes an empty memory.
+//! `--found` gives the found text at most so many tokens, as on the phone (`qa::context::Limits`).
 //! Vault and cases: `tests/retrieval/vault.json`, or an older copy of it with `--fixture`.
 //! With PLA_LLAMA_SERVER and PLA_EMBED_MODEL set (EmbeddingGemma) it measures the hybrid search too;
 //! without them, keywords alone.
@@ -22,7 +23,7 @@ use chrono::{DateTime, FixedOffset};
 use pla_core::index::key;
 use pla_core::llm::{ModelHost, ServerConfig};
 use pla_core::memory::{self, Embedder};
-use pla_core::qa::context::{build_with, LINKED};
+use pla_core::qa::context::{build_with, Limits, LINKED};
 use pla_core::util::tokens;
 use serde_json::{json, Value};
 
@@ -58,8 +59,10 @@ fn score<'a>(rows: impl Iterator<Item = &'a Row<'a>>) -> String {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(flag) = std::env::args().skip(1).find(|a| a.starts_with('-') && a != "--no-memory" && !a.starts_with("--fixture=")) {
-        return Err(format!("unknown flag {flag}; usage: retrieval_eval <label> [--no-memory] [--fixture=<vault.json>]").into());
+    if let Some(flag) =
+        std::env::args().skip(1).find(|a| a.starts_with('-') && a != "--no-memory" && !a.starts_with("--fixture=") && !a.starts_with("--found="))
+    {
+        return Err(format!("unknown flag {flag}; usage: retrieval_eval <label> [--no-memory] [--fixture=<vault.json>] [--found=<tokens>]").into());
     }
     let with_memory = !std::env::args().any(|a| a == "--no-memory");
     let label = std::env::args().skip(1).find(|a| !a.starts_with("--")).unwrap_or_else(|| "run".into());
@@ -133,6 +136,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let model_id = host.as_ref().map(|h| h.model_id().to_owned()).unwrap_or_default();
 
+    let most_found = std::env::args().find_map(|a| a.strip_prefix("--found=")?.parse().ok()).unwrap_or(usize::MAX);
     let mut modes: Vec<(&str, bool, usize)> = vec![("kelime", false, 0), ("kelime+bag", false, LINKED)];
     if host.is_some() {
         modes.extend([("hibrit", true, 0), ("hibrit+bag", true, LINKED)]);
@@ -152,7 +156,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         for (name, hybrid, linked) in &modes {
             let memory = if *hybrid { vector.as_deref().map(|v| (v, model_id.as_str())) } else { None };
             let t = Instant::now();
-            let ctx = build_with(&dbs.cache, q, &[], now(), memory, "reports", *linked, &recall, &memory_folder)?;
+            let ctx = build_with(&dbs.cache, q, &[], now(), memory, "reports", Limits { linked: *linked, found: most_found }, &recall, &memory_folder)?;
             let took = t.elapsed();
             let read = key(&format!("{}\n{}", ctx.recent, ctx.found));
             let missing: Vec<&str> = case["facts"].as_array().unwrap().iter().map(|f| f.as_str().unwrap()).filter(|f| !read.contains(&key(f))).collect();

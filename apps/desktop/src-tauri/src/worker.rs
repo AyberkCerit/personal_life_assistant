@@ -1287,8 +1287,10 @@ impl Worker {
             // a server that could not start is not asked again for the question (final review I2)
             let server_down = matches!(pending, Err(pla_core::memory::EmbedError::Model(ref e)) if !matches!(e, LlmError::Status(_) | LlmError::Cancelled));
             if !server_down {
-                if let Ok(mut v) = embedder.embed(&[pla_core::memory::query_text(&question)], &cancel) {
-                    vector = v.pop().map(|v| (v, embedder.model_id().to_owned()));
+                match embedder.embed(&[pla_core::memory::query_text(&question)], &cancel) {
+                    Ok(mut v) => vector = v.pop().map(|v| (v, embedder.model_id().to_owned())),
+                    Err(LlmError::Cancelled) => {}
+                    Err(e) => crate::applog::error(&format!("the question got no vector, searching by words: {e}")),
                 }
             }
             // the chat model answers next; both together are the RAM peak, worth a cold start next

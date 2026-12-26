@@ -223,3 +223,18 @@ Telefon (b)'nin sınırlarını kaldıramazsa konu Ayberk'e geri döner. 6.7'ye 
 - Ölçülen, olgunun bağlama girmesidir; modelin doğru cevap vermesi değil. Telefonda fazladan ~750 token'ın
   okunma süresi de ölçülmedi.
 - Bağlı notlar yalnız eski 12 vakada sınanıyor. 40 yeni vakada bağ hiçbir modda sonuç değiştirmedi.
+
+## Telefonda ne kadar metin okunsun (M6 Task 6.7, 2026-12-26)
+
+Anlamsal arama her soruda payı doldurur; telefon bulunan metni iki kez okur (karar ve cevap, ~45 token/s) ve ilk denemede ilk kelime ~40 s yerine ~95 s sonra geldi. `retrieval_eval --found=<token>` aynı 62 vakayla (bellek dosyaları dahil) paya üst sınır koyunca (`results/m6-found-*.jsonl`):
+
+| Üst sınır | Kelime + bağ, bulunan / 62 | Ort. token | Hibrit + bağ, bulunan / 62 | Ort. token |
+|---|---|---|---|---|
+| 400 | 31 | 258 | 51 | 371 |
+| 600 | 34 | 371 | 55 | 571 |
+| **800** | 35 | 479 | **58** | **768** |
+| 1000 | 36 | 576 | 60 | 965 |
+| 1300 | 36 | 700 | 60 | 1242 |
+| yok (masaüstü) | 36 | 824 | 61 | 1580 |
+
+Telefon için 800 seçildi (`engine::PHONE_FOUND_TOKENS`): kelime aramasının bugün okuttuğu kadar metinle (824) 36 yerine 58 vaka. Kaybın üçü de bağlı vakalarda; başka sözle 20/20, günlük 20/20. Sınır: sayı, sınanan sorularla aynı sorularda seçildi; masaüstünde pay değişmedi.

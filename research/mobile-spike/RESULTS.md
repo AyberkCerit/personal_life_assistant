@@ -184,3 +184,30 @@ The four-use run again with the fix (debug build of this branch, PLA in front, `
 | Note extraction, 3 notes of 10 blocks | 3,405 / 3,416 | 2,584 / **2,544** | 2,857 |
 
 NFR-MOB-PERF-005 (peak RSS ≤ 3.0 GB) holds with ~400 MB to spare. The assistant's first token after the warm-up came at 26–39 s (with tools 26.2 / 34.5 / 32.2 s, without 38.6 / 35.7 s), as before (26–39 s); the three notes were done at 132 / 185 / 244 s against 132 / 190 / 254 s. Idle and writing stayed at 289 / 310 MB.
+
+## M6 semantic search on the phone (Task 6.6 b, 2026-12-26)
+
+Same phone. `m6-embed.py` starts the installed PLA's own `libllama_server.so` (b11280) with `ServerConfig::embedding`'s flags (4 threads) and EmbeddingGemma 300M Q8_0 (334 MB), beside PLA in the background; "beside the chat model" means Gemma 4 E2B Q4_0 is up with the app's flags and has just answered on ~3,150 tokens of notes. Screen on, on the charger. Times are taken on the PC over `adb forward`, so they are slightly too high. "Cold start" is process start to the question's vector, half of the runs with the model file dropped from the page cache. Raw: `results/m6-embed.jsonl`, `results/m6-embed-*.csv`; `results/m6-embed-first/` is a first round while the phone was partly in use (a call, another app), not used here.
+
+| | Limit | App's flags | With `--no-repack` |
+|---|---|---|---|
+| Cold start + question vector, alone, p50 / p95 | p95 ≤ 3 s | 2.26 / 2.73 s (20 runs; 2.57 / **3.79 s** on a warm phone) | 0.89 / 1.07 s (10 runs) |
+| Same beside the chat model | p95 ≤ 3 s | 3.14 / **3.97 s** (20) | 1.02 / **1.65 s** (20); on the hot phone 1.27 / 1.80 s (10) |
+| Lowest `MemAvailable` beside the chat model | ≥ 1,536 MB | **1,426 MB**; 1,192 MB with groups of 8 chunks | **1,787 MB**; hot phone 1,827 MB |
+| Embedding server for a question: private / peak RSS | – | 431 / 762 MB | 68 / 387 MB |
+| Question vector on a running server, p95 | – | 0.05 s | 0.07 s |
+| Chunks per second, last 2 of 10 minutes | – | 4.67 | 1.47 |
+| 2,000-note reference vault (3,343 chunks) at that speed | ≤ 60 min | 12 min | **38 min** |
+| Thermal status / battery in those 10 minutes | below SEVERE (3) | 2 / 44.6 °C (started at 38.8) | 1 / 40.2 °C (started at 22.4) |
+
+Findings:
+
+1. **With the flags as they were, two limits fail beside the chat model; with `--no-repack` all hold.** llama.cpp rewrites Q8_0 weights into a faster layout when it loads: about 1.3 s of work and ~360 MB of private memory that Android cannot drop. Without it the weights stay mapped file pages.
+2. **The price is indexing speed** (about a third), which stays inside the limit. Groups of 2 chunks are as fast as groups of 8 (1.56 against 1.81 chunks/s, the first on a warmer phone), and a question waits ~1.3 s for one instead of ~5 s.
+3. `--no-warmup` and a smaller `-ub`/`-c` did not shorten the start in the first round.
+4. The two 10-minute sessions started at different temperatures, so their heat is not a fair comparison; both stay below SEVERE.
+5. Android killed no process that was doing something, only empty cached ones, as it also does without PLA.
+
+6. With `--no-repack` a question's vector took at most 132 MB from `MemAvailable` (17 runs the sampler caught), against 238–787 MB with the app's flags: file pages stay available.
+
+The switch is therefore on (`memory_cmds::SEMANTIC_ON_PHONE`).

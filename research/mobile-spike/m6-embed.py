@@ -134,6 +134,7 @@ def main():
     a.add_argument("--chat", action="store_true")
     a.add_argument("--runs", type=int, default=20)
     a.add_argument("--groups", type=int, default=5)
+    a.add_argument("--size", type=int, default=8, help="chunks in one group (warm)")
     a.add_argument("--minutes", type=float, default=10)
     a.add_argument("--threads", type=int, default=4)
     a.add_argument("--texts")
@@ -180,9 +181,11 @@ def main():
             embed(question(0))
         if a.phase == "warm":
             out["question"] = stats([embed(question(i))[0] for i in range(a.runs)])
-            groups = [embed(texts[i * 8:i * 8 + 8]) for i in range(5, 5 + a.groups)]
-            out["chunks_per_s"] = round(8 * len(groups) / sum(g[0] for g in groups), 2)
-            out["tokens_per_chunk"] = round(sum(g[1] for g in groups) / 8 / len(groups))
+            n = a.size
+            groups = [embed(texts[40 + i * n:40 + i * n + n]) for i in range(a.groups)]
+            out["group_size"] = n
+            out["chunks_per_s"] = round(n * len(groups) / sum(g[0] for g in groups), 2)
+            out["tokens_per_chunk"] = round(sum(g[1] for g in groups) / n / len(groups))
             out["group_s"] = stats([g[0] for g in groups])
         if a.phase == "index":
             done, log, end = [], [], time.monotonic() + a.minutes * 60
@@ -194,7 +197,7 @@ def main():
                     print(json.dumps(log[-1]), flush=True)
                     halt.wait(15)
 
-            w = threading.Thread(target=watch)
+            w = threading.Thread(target=watch, daemon=True)
             w.start()
             i = 0
             while time.monotonic() < end:

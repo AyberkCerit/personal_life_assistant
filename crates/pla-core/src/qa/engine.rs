@@ -6,7 +6,7 @@ use std::sync::atomic::AtomicBool;
 use chrono::{DateTime, FixedOffset};
 use serde_json::{json, Value};
 
-use super::context::{self, Context, ANSWER_TOKENS};
+use super::context::{self, Context, Limits, ANSWER_TOKENS};
 use super::done::{in_the_past, is_getting, is_light, own_words, past_stem, Did, IRREGULAR};
 use super::intent::{self, one_of, Act, Claim, Form, Kind, Message};
 use super::period;
@@ -20,6 +20,13 @@ use crate::tasks::TaskView;
 
 /// Tool calls one question may make.
 pub const MAX_CALLS: usize = 3;
+
+/// The phone's share of found text (M6 Task 6.7). The search by meaning always fills the share, and
+/// the phone reads what it finds twice, to decide and to answer: with the desktop's share the first
+/// token came after 95 s instead of 40. With 800 tokens it reads as much as the word search gave it
+/// (768 against 824 on average) and still finds 58 of 62 facts against 36
+/// (`research/retrieval-eval/RESULTS.md`).
+pub const PHONE_FOUND_TOKENS: usize = 800;
 
 /// Mobile M3 Task 3.12: the phone reads a prompt at ~45 tokens/s (the desktop at ~200), and the
 /// decision instructions are read again for every step, so the phone gets shorter instructions,
@@ -1193,7 +1200,8 @@ fn answer_as(
     }
     let none = Recall::default();
     let folders = &env.vault.config.folders;
-    let built = context::build(env.cache, question, turns, env.now, memory, &folders.reports, recall.unwrap_or(&none), &folders.memory)?;
+    let limits = Limits { found: if compact { PHONE_FOUND_TOKENS } else { usize::MAX }, ..Limits::default() };
+    let built = context::build_with(env.cache, question, turns, env.now, memory, &folders.reports, limits, recall.unwrap_or(&none), &folders.memory)?;
     let done = meant(&message, turns, &tools::open_tasks(env));
     let ctx = Context { persona: persona.clone(), compact, done, ..built };
     let mut calls: Vec<ToolRecord> = Vec::new(); // as the model sees them
@@ -1531,6 +1539,30 @@ mod tests {
         assert_eq!(ds.matches(" -> {").count(), 6);
         assert!(ds.len() < df.len(), "{} vs {} bytes", ds.len(), df.len());
         assert!(ds.ends_with("The user's last message: \"Bugün hangi görevlerim var?\"\nYour JSON:"));
+    }
+
+    #[test]
+    fn the_phone_reads_less_of_what_was_found() {
+        // M6 Task 6.7: what is found is read twice, at ~45 tokens a second
+        let e = env();
+        let old = now().timestamp_millis() - 30 * 86_400_000;
+        for i in 0..12 {
+            let text = format!("# Bahçe {i}\n\n{}", "Bahçedeki domatesler bu hafta sulandı ve gübre verildi. ".repeat(12));
+            crate::index::index_note(&e.cache, &format!("notes/Bahçe {i}.md"), &text, old, 10).unwrap();
+        }
+        let tool_env = ToolEnv { vault: &e.vault, pla: &e.pla, cache: &e.cache, now: now(), validation: ValidationSettings::default() };
+        let read = |compact: bool| {
+            let mut model = scripted(&["{\"tool\":\"answer\"}"], "Sulandı.");
+            let q =
+                Question { text: "Bahçedeki domatesler sulandı mı?", turns: &[], memory: None, recall: None, ui_lang: "tr", persona: &Persona::default() };
+            answer_as(&mut model, &tool_env, &q, &AtomicBool::new(false), &mut |_| {}, compact).unwrap();
+            let all = model.bodies.last().unwrap()["messages"].to_string();
+            let found = all.split("## Notes found for this question").nth(1).unwrap().split("Time now:").next().unwrap().to_owned();
+            crate::util::tokens(&found)
+        };
+        let (phone, desktop) = (read(true), read(false));
+        assert!(phone > PHONE_FOUND_TOKENS / 2 && phone <= PHONE_FOUND_TOKENS + 20, "{phone}");
+        assert!(desktop > 2 * phone, "{desktop} on the desktop, {phone} on the phone");
     }
 
     #[test]
