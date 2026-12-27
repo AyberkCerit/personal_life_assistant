@@ -45,6 +45,8 @@ pub struct Strings {
     /// The phone's foreground service (mobile M3 plan, Task 3.5): its channel, title, line, button.
     pub runtime_channel: &'static str,
     pub runtime_title: &'static str,
+    /// The title while it carries a question instead of notes.
+    pub runtime_answering: &'static str,
     /// `{n}` is the number of notes waiting.
     pub runtime_queued: &'static str,
     pub runtime_stop: &'static str,
@@ -87,6 +89,7 @@ const TR: Strings = Strings {
     report_week: "Hafta",
     runtime_channel: "Not işleme",
     runtime_title: "PLA notları işliyor",
+    runtime_answering: "PLA cevap hazırlıyor",
     runtime_queued: "Sırada {n} not",
     runtime_stop: "Durdur",
     widget_title: "Bugün",
@@ -124,6 +127,7 @@ const EN: Strings = Strings {
     report_week: "Week",
     runtime_channel: "Note processing",
     runtime_title: "PLA is reading your notes",
+    runtime_answering: "PLA is preparing an answer",
     runtime_queued: "{n} notes waiting",
     runtime_stop: "Stop",
     widget_title: "Today",

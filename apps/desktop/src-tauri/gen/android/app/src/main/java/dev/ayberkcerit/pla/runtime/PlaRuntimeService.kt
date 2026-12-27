@@ -25,7 +25,7 @@ import org.json.JSONObject
 /**
  * The `dataSync` foreground service (mobile spec §8.2, İK-19; MOB-BG-001, -003, -006, -007): while
  * it runs, the model may finish this device's edits after PLA goes to the background. The worker
- * asks for it (runtime plugin); it reads the phone every ten seconds and hands the reading to Rust,
+ * asks for it (runtime plugin), and so does leaving PLA before a question is answered; it reads the phone every ten seconds and hands the reading to Rust,
  * which pauses model work or says the session is over. Stop on the notification, Android's time
  * limit (`onTimeout`) and an empty queue all end it; what is left stays queued for the next one.
  */
@@ -53,7 +53,7 @@ class PlaRuntimeService : Service() {
     NotificationManagerCompat.from(this).createNotificationChannel(
       NotificationChannel(RuntimeNotice.CHANNEL, t.getString("channel"), NotificationManager.IMPORTANCE_LOW)
     )
-    ServiceCompat.startForeground(this, RuntimeNotice.NOTIFICATION_ID, notification(""), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+    ServiceCompat.startForeground(this, RuntimeNotice.NOTIFICATION_ID, notification(t.getString("title"), ""), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
     val thread = HandlerThread("pla-runtime").also { it.start() }
     worker = thread
     handler = Handler(thread.looper).also { it.post(::read) }
@@ -77,7 +77,7 @@ class PlaRuntimeService : Service() {
       return
     }
     NotificationManagerCompat.from(this).let { manager ->
-      if (manager.areNotificationsEnabled()) manager.notify(RuntimeNotice.NOTIFICATION_ID, notification(answer.getString("text")))
+      if (manager.areNotificationsEnabled()) manager.notify(RuntimeNotice.NOTIFICATION_ID, notification(answer.getString("title"), answer.getString("text")))
     }
     handler?.postDelayed(::read, RuntimeNotice.SAMPLE_MILLIS)
   }
@@ -107,10 +107,10 @@ class PlaRuntimeService : Service() {
     TodayWidget.refreshLater(this)
   }
 
-  private fun notification(text: String) =
+  private fun notification(title: String, text: String) =
     NotificationCompat.Builder(this, RuntimeNotice.CHANNEL)
       .setSmallIcon(R.drawable.ic_stat_pla)
-      .setContentTitle(texts?.optString("title") ?: "PLA")
+      .setContentTitle(title)
       .setContentText(text)
       .setOngoing(true)
       .setOnlyAlertOnce(true)

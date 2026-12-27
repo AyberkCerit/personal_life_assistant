@@ -903,7 +903,8 @@ pub fn set_paused(app: AppHandle, paused: bool) -> Result<(), String> {
 }
 
 /// The phone's page came to the front or went behind (mobile M3 plan, Task 3.3): the model may
-/// run while it is in front, or in its service (Task 3.5).
+/// run while it is in front, or in its service (Task 3.5), which also carries on a question left
+/// before its answer.
 #[tauri::command]
 pub fn runtime_foreground(state: State<AppState>, on: bool) {
     let permit = crate::permit::shared();
@@ -913,10 +914,17 @@ pub fn runtime_foreground(state: State<AppState>, on: bool) {
     }
     // in front: queued work goes on; behind: a note of this device's waits, so the worker asks
     // for the service while Android still allows it (`LEFT_FRONT_GRACE`)
+    let mut asking = false;
     if let Ok(guard) = state.session.lock() {
         if let Some(session) = guard.as_ref() {
+            asking = !on && session.worker.left_front();
             session.worker.send(Command::Wake);
         }
+    }
+    // the worker is busy answering, so the service is asked for here; the session is unlocked, as
+    // the service reads it when it starts
+    if permit.wants_service(asking) {
+        crate::runtime::start_service();
     }
 }
 

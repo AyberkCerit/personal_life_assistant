@@ -73,12 +73,18 @@ impl ModelPermit {
 
     /// Whether the model may be called now.
     pub fn allows(&self) -> bool {
-        self.always || (self.block().is_none() && (self.foreground.load(Ordering::SeqCst) || self.service_running()))
+        self.always || (self.block().is_none() && self.present())
+    }
+
+    /// Whether PLA is in front or its service runs, whatever else holds model work back.
+    pub fn present(&self) -> bool {
+        self.always || self.foreground.load(Ordering::SeqCst) || self.service_running()
     }
 
     /// Whether the phone should start its foreground service: PLA is in front (or just left), the service is not
     /// running, nothing holds model work back and an edit made here waits (MOB-BG-008). A note
-    /// left this way is finished in the service when PLA goes to the background (MOB-BG-001).
+    /// left this way is finished in the service when PLA goes to the background (MOB-BG-001), and so
+    /// is the answer to a question.
     pub fn wants_service(&self, interactive_waiting: bool) -> bool {
         self.wants_service_at(interactive_waiting, Instant::now())
     }
@@ -130,6 +136,7 @@ mod tests {
         assert!(p.allows(), "the service carries it in the background");
         p.set_block(Some(PauseReason::Hot));
         assert!(!p.allows(), "the policy wins over presence");
+        assert!(p.present(), "held back, but not behind");
         p.set_block(None);
         assert!(p.allows());
     }

@@ -1,0 +1,158 @@
+{
+ "tag": "old-after",
+ "at": "2026-12-27 13:20",
+ "cases": {
+  "after": {
+   "question": {
+    "question": "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?",
+    "first_token_ms": 106158.10000002384,
+    "done_ms": 109889.90000003576,
+    "tool": false,
+    "tokens": 34,
+    "failed": null
+   },
+   "answered_before_look_s": 39.1,
+   "counted_before_leaving_s": [
+    120.7
+   ],
+   "look_after_s": 8.6,
+   "survived": false,
+   "server_gone_s": 8.7,
+   "service_s": null,
+   "seen": [
+    {
+     "t": 0.2,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 0.9,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 1.6,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 2.2,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 2.9,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 3.6,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 4.3,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 5.0,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 5.7,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 6.5,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 7.2,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 8.0,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": [
+      120.7
+     ]
+    },
+    {
+     "t": 8.7,
+     "pla": true,
+     "server": false,
+     "service": false,
+     "counted_s": [
+      365.0
+     ]
+    },
+    {
+     "t": 9.4,
+     "pla": false,
+     "server": false,
+     "service": false,
+     "counted_s": [
+      365.0
+     ]
+    }
+   ],
+   "android_says": [
+    "12-27 13:24:35.785  1846  1924 I ActivityManager: Killing PhantomProcessRecord {8b876a4 30877:28325:libllama_server.so/u0a368}: excessive cpu 364970 during 300114 dur=7594 limit=25",
+    "12-27 13:24:35.786  1846  1924 I am_kill : [0,30877,libllama_server.so,0,excessive cpu 364970 during 300114 dur=7594 limit=25,1217360]",
+    "12-27 13:24:35.787  1846  1924 I ActivityManager: Killing 28325:dev.ayberkcerit.pla/u0a368 (adj 700): Caused by child process: excessive cpu 364970 during 300114 dur=7594 limit=25",
+    "12-27 13:24:35.787  1846  1924 I am_kill : [0,28325,dev.ayberkcerit.pla,700,Caused by child process: excessive cpu 364970 during 300114 dur=7594 limit=25,107484]"
+   ]
+  }
+ }
+}

@@ -50,11 +50,21 @@ pub struct RuntimeProgress {
     pub finished: bool,
 }
 
-/// What the worker has left: notes queued and whether one is being read now.
+/// What the worker has left: notes queued, whether one is being read now, and whether a question
+/// is being answered.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Work {
     pub queued: usize,
     pub busy: bool,
+    pub asking: bool,
+}
+
+impl Work {
+    /// While background AI is paused the notes wait for the user, not for this session (a question
+    /// starts it then too): they must not keep it going.
+    pub fn of(status: &crate::worker::WorkerStatus, asking: bool) -> Self {
+        Self { queued: if status.paused { 0 } else { status.queued }, busy: status.busy, asking }
+    }
 }
 
 /// One service session at a time: when it started, and the policy's memory of the last headroom.
@@ -76,9 +86,10 @@ impl ServiceSession {
         permit.set_service(true);
     }
 
-    /// A reading: applies the policy to the permit and says whether the service is done.
+    /// A reading: applies the policy to the permit and says whether the service is done. The policy
+    /// holds back the notes only: a question the user asked is answered first, as in front.
     pub fn reading(&mut self, permit: &ModelPermit, s: &DeviceState, class: DeviceClass, prefs: Prefs, work: Work, now: Instant) -> RuntimeProgress {
-        let Work { queued, busy } = work;
+        let Work { queued, busy, asking } = work;
         self.charging = self.started.map(|_| s.charging); // a reading may land just after the stop
         let elapsed = self.started.map_or(Duration::ZERO, |t| now.saturating_duration_since(t));
         let paused = match self.policy.decide(s, class, prefs, elapsed) {
@@ -89,7 +100,7 @@ impl ServiceSession {
             permit.set_block(paused);
         }
         let paused = permit.block();
-        RuntimeProgress { queued_notes: queued, busy, paused, finished: paused.is_some() || (queued == 0 && !busy) }
+        RuntimeProgress { queued_notes: queued, busy, paused, finished: !asking && (paused.is_some() || (queued == 0 && !busy)) }
     }
 
     /// The running service's latest word on the charger; `None` without a service or a reading yet.
@@ -178,7 +189,7 @@ mod tests {
     }
 
     fn read(s: &mut ServiceSession, p: &ModelPermit, d: DeviceState, queued: usize, at: Instant) -> RuntimeProgress {
-        s.reading(p, &d, DeviceClass::Full, Prefs::default(), Work { queued, busy: false }, at)
+        s.reading(p, &d, DeviceClass::Full, Prefs::default(), Work { queued, ..Work::default() }, at)
     }
 
     #[test]
@@ -219,7 +230,7 @@ mod tests {
         let t = Instant::now();
         s.started(&p, t);
         assert!(!read(&mut s, &p, COOL, 2, t).finished);
-        let busy = s.reading(&p, &COOL, DeviceClass::Full, Prefs::default(), Work { queued: 0, busy: true }, t);
+        let busy = s.reading(&p, &COOL, DeviceClass::Full, Prefs::default(), Work { busy: true, ..Work::default() }, t);
         assert!(!busy.finished, "the last note is still being read");
         assert!(read(&mut s, &p, COOL, 0, t).finished);
     }
@@ -247,6 +258,36 @@ mod tests {
         assert!(!read(&mut s, &p, COOL, 5, t + Duration::from_secs(599)).finished);
         let late = read(&mut s, &p, COOL, 5, t + Duration::from_secs(600));
         assert_eq!((late.paused, late.finished), (Some(PauseReason::SessionLimit), true));
+    }
+
+    #[test]
+    fn a_question_is_answered_before_the_session_ends() {
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        let t = Instant::now();
+        s.started(&p, t);
+        let mut read_asking = |d: DeviceState, asking: bool| s.reading(&p, &d, DeviceClass::Full, Prefs::default(), Work { asking, ..Work::default() }, t);
+        assert!(!read_asking(COOL, true).finished, "no notes wait, but the question does");
+        let hot = read_asking(DeviceState { headroom: Some(0.97), ..COOL }, true);
+        assert_eq!((hot.paused, hot.finished), (Some(PauseReason::Hot), false), "the heat holds back the notes only");
+        assert!(read_asking(COOL, false).finished);
+    }
+
+    #[test]
+    fn notes_held_by_the_users_pause_do_not_keep_the_session() {
+        // seen on the phone: a question left behind started the service, and 64 paused notes held it for minutes
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        let t = Instant::now();
+        s.started(&p, t);
+        let mut status =
+            crate::worker::WorkerStatus { queued: 64, model: crate::worker::ModelState::Off, busy: false, last_error: None, added: 0, paused: true };
+        let mut done =
+            |status: &crate::worker::WorkerStatus, asking| s.reading(&p, &COOL, DeviceClass::Full, Prefs::default(), Work::of(status, asking), t).finished;
+        assert!(!done(&status, true), "the question comes first");
+        assert!(done(&status, false));
+        status.paused = false;
+        assert!(!done(&status, false), "not paused, the notes are read");
     }
 
     #[test]

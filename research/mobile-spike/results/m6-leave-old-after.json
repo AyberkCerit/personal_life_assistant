@@ -1,0 +1,234 @@
+{
+ "tag": "old-after",
+ "at": "2026-12-27 14:05",
+ "cases": {
+  "after": {
+   "question": {
+    "question": "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?",
+    "first_token_ms": 87141.89999997616,
+    "done_ms": 89951.60000002384,
+    "tool": false,
+    "tokens": 34,
+    "failed": null
+   },
+   "answered_before_look_s": 59.1,
+   "counted_before_leaving_s": [],
+   "look_after_s": 8.7,
+   "survived": true,
+   "server_gone_s": null,
+   "service_s": null,
+   "seen": [
+    {
+     "t": 0.2,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 0.8,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 1.5,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 2.1,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 2.6,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 3.3,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 3.8,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 4.5,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 5.0,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 5.7,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 6.4,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 7.1,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 7.8,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 8.5,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 9.2,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 10.0,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 10.7,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 11.4,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 12.1,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 12.9,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 13.6,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 14.3,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 15.0,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 15.8,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 16.5,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 17.3,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 18.0,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    },
+    {
+     "t": 18.7,
+     "pla": true,
+     "server": true,
+     "service": false,
+     "counted_s": []
+    }
+   ],
+   "android_says": [],
+   "last_turn": {
+    "question": "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?",
+    "status": "done",
+    "answer": "Toplantıya önceden gündemi ve hedefleri netleştir. Hazırlıklı gelmek, konuşmalarını daha odaklı ve etkili hale getirir."
+   },
+   "back_again": {
+    "question": "Kısa bir not almanın en iyi yolu nedir?",
+    "first_token_ms": 42848.10000002384,
+    "done_ms": 48185.89999997616,
+    "tool": false,
+    "tokens": 49,
+    "failed": null
+   }
+  }
+ }
+}
