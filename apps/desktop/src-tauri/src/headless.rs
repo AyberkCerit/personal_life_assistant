@@ -322,7 +322,7 @@ pub fn gate_runtime_state(state: &crate::runtime_policy::DeviceState) -> Result<
     let work = match session::shared().lock().expect("session lock").as_ref() {
         Some(session) => {
             let status = session.status.lock().expect("status lock");
-            crate::runtime::Work { queued: status.queued, busy: status.busy, asking: session.worker.asking() }
+            crate::runtime::Work::of(&status, session.worker.asking())
         }
         None => crate::runtime::Work::default(),
     };

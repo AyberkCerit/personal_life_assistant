@@ -1,6 +1,6 @@
 """Does Android end PLA when it is left right after, or during, one question? (mobile M6)
 
-Usage: python3 m6-leave.py <tag> --vault <folder on the phone> [--only after|during|edit]
+Usage: python3 m6-leave.py <tag> --vault <folder on the phone> [--only after|during|edit|stay]
   phone on USB, screen unlocked, PLA debug build with the chat model; the vault is opened through the app and
   stays open afterwards (put settings.json back yourself).
 Android looks every five minutes at what the processes of apps behind have computed (ActivityManagerService,
@@ -8,8 +8,10 @@ checkExcessivePowerUsage). When it looked last is in `dumpsys activity processes
 a few seconds before the next look instead of waiting for luck:
   after    one question, answered; leave; back in front one more question (what coming back costs)
   during   leave while the model works on the question; is the answer there on coming back?
-  edit     one note edited; leave: the service still reads it, and the model ends with the service
-Every case starts PLA anew. Output: results/m6-leave-<tag>.json
+  edit     one note edited; leave: the service still reads it, and the model ends with the service (use a vault
+           with few notes: they are read first)
+  stay     two questions without leaving: what the second one costs then
+Every case starts PLA anew; all but edit pause background AI (in settings.json too). Output: results/m6-leave-<tag>.json
 """
 import argparse
 import importlib
@@ -23,7 +25,7 @@ ASK_JS = importlib.import_module("m3-assistant").ASK_JS
 PERIOD = 300.0
 QUESTION = "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?"
 SECOND = "Kısa bir not almanın en iyi yolu nedir?"
-LEAVE_BEFORE = 9.0  # as in the case seen on 2026-12-26 (dur=8937)
+LEAVE_BEFORE = {"after": 9.0, "during": 40.0, "edit": 9.0}  # 9 s: the case seen on 2026-12-26 (dur=8937)
 
 
 def seconds(text):
@@ -32,11 +34,24 @@ def seconds(text):
     return sum(int(n) * unit[u] for n, u in re.findall(r"(\d+)(ms|[dhms])", text))
 
 
+_asleep = None  # /proc/uptime minus SystemClock.uptimeMillis: the phone does not sleep while this runs
+
+
 def until_look():
-    """Seconds until Android looks again, on its own clock (SystemClock.uptimeMillis)."""
+    """Seconds until Android looks again. `dumpsys meminfo` gives its clock but also makes Android take a CPU
+    sample, from which it counts, so that is asked once, before the model runs."""
+    global _asleep
+    boot = lambda: float(adb("shell", "cat", "/proc/uptime").split()[0])
+    if _asleep is None:
+        _asleep = boot() - int(re.search(r"Uptime: (\d+)", adb("shell", "dumpsys", "meminfo", "-s", PKG)).group(1)) / 1000
     last = seconds(re.search(r"mLastPowerCheckUptime=(\S+)", adb("shell", "dumpsys activity -a processes | grep mLastPowerCheckUptime")).group(1))
-    now = int(re.search(r"Uptime: (\d+)", adb("shell", "dumpsys", "meminfo", "-s", PKG)).group(1)) / 1000
-    return PERIOD - (now - last) % PERIOD
+    return PERIOD - (boot() - _asleep - last) % PERIOD
+
+
+def counted():
+    """CPU seconds Android counts against PLA's servers: since it first saw each, or its last look while behind."""
+    dump = adb("shell", "dumpsys activity -a processes | grep -A2 'PhantomProcessRecord.*libllama_server'", check=False)
+    return [round(seconds(x), 1) for x in re.findall(r"timeUsed=(\S+)", dump)]
 
 
 def pids():
@@ -88,7 +103,7 @@ def watch_behind(left_at, look_in):
             service_until = t
         if server_gone is None and not now["server"]:
             server_gone = round(t, 1)
-        seen.append({"t": round(t, 1), **{k: bool(v) for k, v in now.items()}, "service": on})
+        seen.append({"t": round(t, 1), **{k: bool(v) for k, v in now.items()}, "service": on, "counted_s": counted()})
         if now["pla"] != first["pla"]:
             break
         time.sleep(0.4)
@@ -103,9 +118,9 @@ def main():
     a.add_argument("--vault", required=True)
     a.add_argument("--only")
     a = a.parse_args()
-    out = {"tag": a.tag, "at": time.strftime("%Y-%m-%d %H:%M"), "leave_before_s": LEAVE_BEFORE, "cases": {}}
+    out = {"tag": a.tag, "at": time.strftime("%Y-%m-%d %H:%M"), "cases": {}}
     path = HERE / "results" / f"m6-leave-{a.tag}.json"
-    need = {"after": 95, "during": 60, "edit": 45}
+    need = {"after": 150, "during": 70, "edit": 45}
     with sync_playwright() as p:
         for case in [a.only] if a.only else ["after", "during"]:
             print(case, flush=True)
@@ -114,32 +129,50 @@ def main():
             time.sleep(6)
             page = page_of(p)
             call(page, "open_vault", {"path": a.vault})
+            # paused: no notes read and none indexed meanwhile, so the model's CPU time is the question's alone
+            call(page, "set_paused", {"paused": case != "edit"})
             time.sleep(3)
+            if case == "edit":
+                while (s := call(page, "worker_status"))["queued"] or s["busy"]:
+                    wake()
+                    time.sleep(2)
+            if case == "stay":
+                r = {"question": page.evaluate(ASK_JS, [QUESTION, 200_000]), "again": page.evaluate(ASK_JS, [SECOND, 200_000])}
+                out["cases"][case] = r
+                path.write_text(json.dumps(out, ensure_ascii=False, indent=1))
+                print(json.dumps(r, ensure_ascii=False), flush=True)
+                continue
             wait_for_slot(need[case])
-            adb("logcat", "-c")
-            r = {}
+            adb("logcat", "-b", "all", "-c", check=False)
+            r, before = {}, LEAVE_BEFORE[case]
             if case == "after":
                 r["question"] = page.evaluate(ASK_JS, [QUESTION, 200_000])
                 left = until_look()
                 r["answered_before_look_s"] = round(left, 1)
-                if left < LEAVE_BEFORE:
+                if left < before:
                     print("  answered too late for this look", flush=True)
-                time.sleep(max(0, left - LEAVE_BEFORE))
+                time.sleep(max(0, left - before))
             elif case == "during":
-                wait_for_slot(LEAVE_BEFORE + 15)
+                wait_for_slot(before + 15)
                 call(page, "qa_ask", {"question": QUESTION, "newTopic": True})
-                time.sleep(max(0, until_look() - LEAVE_BEFORE))
+                time.sleep(max(0, until_look() - before))
+                # Android counts from its first CPU sample of the server; other apps cause those now and then,
+                # here it is asked for, so that the case does not depend on it
+                adb("shell", "dumpsys", "meminfo", "no.such.process", check=False)
             else:
                 rel = call(page, "create_note", {"folder": "notes", "title": f"Ayrılma {time.time():.0f}"})
                 call(page, "save_note", {"path": rel, "text": "Yarın saat 10'da dişçi randevum var.\n", "expectedHash": call(page, "read_note", {"path": rel})["hash"]})
                 call(page, "queue_note", {"path": rel})
-                time.sleep(max(0, until_look() - LEAVE_BEFORE))
+                time.sleep(max(0, until_look() - before))
+            # an attached Playwright keeps the page "visible" behind too, and PLA would not learn that it was left
+            page.context.browser.close()
+            r["counted_before_leaving_s"] = counted()
             look_in = until_look()
             left_at = time.time()
             adb("shell", "input", "keyevent", "KEYCODE_HOME")
             r |= {"look_after_s": round(look_in, 1), **watch_behind(left_at, look_in)}
             log = adb("logcat", "-d", "-b", "all")
-            r["android_says"] = [x.strip()[:220] for x in log.splitlines() if re.search(r"[Ee]xcessive cpu", x)][:4]
+            r["android_says"] = [x.strip()[:220] for x in log.splitlines() if re.search(r"Killing.*[Ee]xcessive cpu", x)][:4]
             front()
             time.sleep(5)
             page = page_of(p)

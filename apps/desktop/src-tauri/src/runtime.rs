@@ -59,6 +59,14 @@ pub struct Work {
     pub asking: bool,
 }
 
+impl Work {
+    /// While background AI is paused the notes wait for the user, not for this session (a question
+    /// starts it then too): they must not keep it going.
+    pub fn of(status: &crate::worker::WorkerStatus, asking: bool) -> Self {
+        Self { queued: if status.paused { 0 } else { status.queued }, busy: status.busy, asking }
+    }
+}
+
 /// One service session at a time: when it started, and the policy's memory of the last headroom.
 #[derive(Debug, Default)]
 pub struct ServiceSession {
@@ -263,6 +271,23 @@ mod tests {
         let hot = read_asking(DeviceState { headroom: Some(0.97), ..COOL }, true);
         assert_eq!((hot.paused, hot.finished), (Some(PauseReason::Hot), false), "the heat holds back the notes only");
         assert!(read_asking(COOL, false).finished);
+    }
+
+    #[test]
+    fn notes_held_by_the_users_pause_do_not_keep_the_session() {
+        // seen on the phone: a question left behind started the service, and 64 paused notes held it for minutes
+        let p = phone_in_background();
+        let mut s = ServiceSession::default();
+        let t = Instant::now();
+        s.started(&p, t);
+        let mut status =
+            crate::worker::WorkerStatus { queued: 64, model: crate::worker::ModelState::Off, busy: false, last_error: None, added: 0, paused: true };
+        let mut done =
+            |status: &crate::worker::WorkerStatus, asking| s.reading(&p, &COOL, DeviceClass::Full, Prefs::default(), Work::of(status, asking), t).finished;
+        assert!(!done(&status, true), "the question comes first");
+        assert!(done(&status, false));
+        status.paused = false;
+        assert!(!done(&status, false), "not paused, the notes are read");
     }
 
     #[test]
