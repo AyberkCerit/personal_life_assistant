@@ -872,8 +872,8 @@ impl Worker {
     /// The model does not outlive PLA's time in front or its service. Android checks every five
     /// minutes what the processes of an app behind have computed, and for a process an app started
     /// itself it counts everything since that process began, also what it did while PLA was in front.
-    /// One answered question is over that limit (25 % of five minutes), so a model that waits here for
-    /// the next question gets PLA ended ("excessive cpu"). An edit whose service may still start keeps
+    /// One answered question can be over that limit (25 % of five minutes), so a model that waits here
+    /// for the next question gets PLA ended ("excessive cpu"). An edit whose service may still start keeps
     /// the model. Called about a second after leaving, when what the page saves then has arrived.
     fn stop_model_behind(&mut self) {
         let Some(permit) = self.phone_permit() else { return };
@@ -2891,8 +2891,8 @@ mod tests {
         handle.shutdown();
     }
 
-    /// A model whose server runs from its first use until it is stopped; it answers a question once
-    /// `go` says so (or at once without one) and gives up when cancelled.
+    /// A model whose server runs from its first use until it is stopped; it answers at once, or
+    /// when `hold` ends, and gives up when cancelled.
     #[derive(Clone, Default)]
     struct Server {
         running: Arc<AtomicBool>,
