@@ -1,0 +1,24 @@
+{
+ "tag": "final-stay",
+ "at": "2026-12-27 14:24",
+ "cases": {
+  "stay": {
+   "question": {
+    "question": "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?",
+    "first_token_ms": 102408,
+    "done_ms": 104974.59999996424,
+    "tool": false,
+    "tokens": 31,
+    "failed": null
+   },
+   "again": {
+    "question": "Kısa bir not almanın en iyi yolu nedir?",
+    "first_token_ms": 54405.69999998808,
+    "done_ms": 60011.10000002384,
+    "tool": false,
+    "tokens": 58,
+    "failed": null
+   }
+  }
+ }
+}

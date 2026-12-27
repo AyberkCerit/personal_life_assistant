@@ -1,0 +1,2654 @@
+{
+ "tag": "new-during",
+ "at": "2026-12-27 13:56",
+ "cases": {
+  "during": {
+   "counted_before_leaving_s": [],
+   "look_after_s": 39.4,
+   "survived": true,
+   "server_gone_s": 172.3,
+   "service_s": 239.3,
+   "seen": [
+    {
+     "t": 0.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 1.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 2.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 2.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 3.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 4.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 4.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 5.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 5.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 6.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 7.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 7.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 8.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 9.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 10.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 10.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 11.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 12.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 12.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 13.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 14.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 14.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 15.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 16.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 16.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 17.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 18.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 19.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 19.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 20.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 21.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 21.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 22.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 23.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 24.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 24.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 25.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 26.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 27.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 27.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 28.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 29.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 30.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 30.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 31.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 32.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 33.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 33.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 34.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 35.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 36.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 36.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 37.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 38.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 39.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 39.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 40.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 41.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 42.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 42.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 43.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 44.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 45.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 45.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 46.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 47.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 47.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 48.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 49.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 50.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 50.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 51.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 52.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 52.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 53.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 54.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 54.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 55.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 56.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 57.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 57.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 58.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 59.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 59.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 60.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 61.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 62.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 62.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 63.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 64.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 64.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 65.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 66.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 66.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 67.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 68.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 69.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 69.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 70.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 71.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 71.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 72.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 73.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 73.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 74.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 75.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 75.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 76.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 77.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 78.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 78.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 79.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 80.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 80.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 81.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 82.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 83.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 83.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 84.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 85.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 86.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 87.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 87.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 88.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 89.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 90.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 91.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 92.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 92.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 93.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 94.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 95.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 96.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 96.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 97.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 98.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 99.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 99.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 100.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 101.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 102.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 102.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 103.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 104.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 105.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 106.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 106.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 107.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 108.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 109.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 109.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 110.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 111.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 112.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 112.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 113.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 114.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 115.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 115.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 116.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 117.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 118.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 118.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 119.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 120.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 121.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 121.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 122.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 123.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 124.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 124.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 125.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 126.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 127.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 127.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 128.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 129.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 130.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 130.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 131.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 132.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 133.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 133.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 134.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 135.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 136.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 137.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 137.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 138.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 139.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 140.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 140.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 141.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 142.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 143.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 143.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 144.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 145.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 146.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 146.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 147.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 148.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 149.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 149.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 150.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 151.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 152.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 152.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 153.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 154.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 155.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 155.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 156.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 157.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 158.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 158.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      0
+     ]
+    },
+    {
+     "t": 159.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 160.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 160.9,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 161.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 162.5,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 163.2,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 164.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 164.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 165.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 166.4,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 167.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 167.8,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 168.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 169.3,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 170.0,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 170.6,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 171.1,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 171.7,
+     "pla": true,
+     "server": true,
+     "service": true,
+     "counted_s": [
+      167.5
+     ]
+    },
+    {
+     "t": 172.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 172.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 173.5,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 174.2,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 174.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 175.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 176.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 177.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 177.8,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 178.5,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 179.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 180.0,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 180.8,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 181.5,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 182.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 183.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 183.8,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 184.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 185.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 186.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 186.8,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 187.5,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 188.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 189.0,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 189.8,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 190.5,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 191.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 192.0,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 192.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 193.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 194.4,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 195.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 195.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 196.7,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 197.5,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 198.2,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 199.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 199.8,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 200.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 201.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 202.0,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 202.8,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 203.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 204.4,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 205.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 205.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 206.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 207.4,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 208.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 208.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 209.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 210.4,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 211.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 211.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 212.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 213.4,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 214.2,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 214.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 215.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 216.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 217.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 217.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 218.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 219.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 220.0,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 220.7,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 221.4,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 222.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 222.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 223.7,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 224.4,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 225.2,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 225.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 226.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 227.4,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 228.2,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 229.0,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 229.7,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 230.5,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 231.2,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 231.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 232.7,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 233.5,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 234.2,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 234.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 235.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 236.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 237.1,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 237.9,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 238.6,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    },
+    {
+     "t": 239.3,
+     "pla": true,
+     "server": false,
+     "service": true,
+     "counted_s": []
+    }
+   ],
+   "android_says": [],
+   "last_turn": {
+    "question": "Bir toplantıdan önce nasıl hazırlanırım, iki cümleyle anlatır mısın?",
+    "status": "done",
+    "answer": "Toplantıya önceden gündemi ve beklenen çıktıları netleştir. Ardından, sunumun ana mesajını ve destekleyici verileri hazırlayarak kendini ifade etmeye odaklan."
+   }
+  }
+ }
+}

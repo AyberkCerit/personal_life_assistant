@@ -117,6 +117,7 @@ def main():
     a.add_argument("tag")
     a.add_argument("--vault", required=True)
     a.add_argument("--only")
+    a.add_argument("--any-time", action="store_true", help="during: do not wait for Android's next look")
     a = a.parse_args()
     out = {"tag": a.tag, "at": time.strftime("%Y-%m-%d %H:%M"), "cases": {}}
     path = HERE / "results" / f"m6-leave-{a.tag}.json"
@@ -142,7 +143,8 @@ def main():
                 path.write_text(json.dumps(out, ensure_ascii=False, indent=1))
                 print(json.dumps(r, ensure_ascii=False), flush=True)
                 continue
-            wait_for_slot(need[case])
+            if not a.any_time:
+                wait_for_slot(need[case])
             adb("logcat", "-b", "all", "-c", check=False)
             r, before = {}, LEAVE_BEFORE[case]
             if case == "after":
@@ -153,9 +155,10 @@ def main():
                     print("  answered too late for this look", flush=True)
                 time.sleep(max(0, left - before))
             elif case == "during":
-                wait_for_slot(before + 15)
+                if not a.any_time:
+                    wait_for_slot(before + 15)
                 call(page, "qa_ask", {"question": QUESTION, "newTopic": True})
-                time.sleep(max(0, until_look() - before))
+                time.sleep(15 if a.any_time else max(0, until_look() - before))
                 # Android counts from its first CPU sample of the server; other apps cause those now and then,
                 # here it is asked for, so that the case does not depend on it
                 adb("shell", "dumpsys", "meminfo", "no.such.process", check=False)
@@ -167,11 +170,11 @@ def main():
             # an attached Playwright keeps the page "visible" behind too, and PLA would not learn that it was left
             page.context.browser.close()
             r["counted_before_leaving_s"] = counted()
-            look_in = until_look()
+            look_in = 5 if a.any_time else until_look()
             left_at = time.time()
             adb("shell", "input", "keyevent", "KEYCODE_HOME")
             r |= {"look_after_s": round(look_in, 1), **watch_behind(left_at, look_in)}
-            log = adb("logcat", "-d", "-b", "all")
+            log = adb("logcat", "-d", "-b", "main,system", check=False)
             r["android_says"] = [x.strip()[:220] for x in log.splitlines() if re.search(r"Killing.*[Ee]xcessive cpu", x)][:4]
             front()
             time.sleep(5)

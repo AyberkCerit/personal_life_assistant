@@ -239,4 +239,23 @@ Thermal status was 2 (moderate) after the 800-token rounds and after the final b
 2. **The question has to stay beside the instructions.** `nl_eval --compact` on the RTX 4050, 172 assistant cases (`../nl-eval/results/m6-phone-prompt-*.jsonl`): 163 with one message, 154 with notes and question together before the instructions, 163 with only the notes before (chosen). With 600 tokens 162: `heldout-gym-closed` is lost against the old prompt. Most of these cases find few notes.
 3. **600 tokens instead of 800** brings the answers without a tool under the limit, by about a second on a warm phone. It finds 55 of 62 facts instead of 58 (`../retrieval-eval/RESULTS.md`); word search finds 36.
 4. The model does not always use what the search finds. Six questions are too few to rate that.
-5. That round ended because the camera was opened on the phone: once PLA was not in front, Android ended it for "excessive CPU" of the chat model's server (754 s in 300 s, limit 25 %), after nine questions back to back. The rule is about the chat model, not the search. Whether one normal question just before leaving PLA is enough for it was not tested.
+5. That round ended because the camera was opened on the phone: once PLA was not in front, Android ended it for "excessive CPU" of the chat model's server (754 s in 300 s, limit 25 %), after nine questions back to back. The rule is about the chat model, not the search. One question can be enough: see the next section.
+
+## M6 leaving PLA after a question (2026-12-27)
+
+`m6-leave.py` asks one question, leaves PLA (home) about 9 s before Android's next look at the CPU use of apps behind, and follows PLA and the model's server. S25 FE, Android 17, a synthetic vault of 64 notes, background AI paused so that only the question uses the model.
+
+| Build | Case | Server behind | Android counted | PLA |
+|---|---|---|---|---|
+| Before (4a831ae) | question answered, left | stays | 365 s | **ended** |
+| Before, again | same | stays | nothing yet | lives |
+| Fixed | question answered, left | gone after 1.5 s | nothing | lives |
+| Fixed | left 15 s into the question | in the service until the answer | up to 168 s | lives, answer complete |
+| Fixed | one note edited, left | in the service, gone 1.5 s after it | nothing | lives, note read |
+
+1. **Why one question is enough.** Every five minutes Android compares what each process has computed with 25 % of five minutes (75 s) and ends an app behind that is over it (`checkExcessivePowerUsage`). For the app's own process the count starts anew when the app goes behind; for a process it started itself, as llama-server is, it does not. So the time spent in front counts too, as if it had been spent in those five minutes.
+2. **Why not every time.** The count starts at Android's first CPU sample of the server, which other apps cause now and then. In the second run of the old build no sample fell into the question. The server also has to be up at the look: it used to stay for 90 s of every 300 s.
+3. **The service is exempt**, so an answer may go on in it. In the case above 168 s were counted at most, over the limit of 75 s; Android's look at 39 s came before that, so an over-limit look during the service was not observed. That it is exempt is from the source (`PROCESS_STATE_HOME`) and from the long note sessions of M3.
+4. **What it costs.** Back within 90 s, the next question used to find the model as it was: first word after 42.8 s (54.4 s without leaving). Now the model starts again: 106 s. Read-ahead while typing was off in these runs (it is part of background AI) and takes some of that. After 90 s nothing changes, the model was gone then before too.
+5. The first runs were wrong: a page Playwright is attached to stays "visible" when PLA is behind, so PLA never heard that it was left. The first row is from such a run (`-attached`); the old build does nothing on leaving that would matter there. The script now lets go of the page first.
+6. Found on the way: with background AI paused, waiting notes kept the service up after the answer. They no longer count; the service then ended with the answer (89.9 s after leaving) and the server 2 s later (`m6-leave-final-during.json`).
